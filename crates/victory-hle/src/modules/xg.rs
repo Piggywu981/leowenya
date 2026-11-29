@@ -15,7 +15,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use victory_formats::texture::{Dimension, Error, Layout, Swizzle, Texture, TextureDesc};
 
+/// One-shot call counters for the XG exports, so a run's log shows whether
+/// the title actually reaches these two entry points (diagnoses why a real
+/// DLL might never be consulted).
+static XG_SUGGEST_CALLS: AtomicU32 = AtomicU32::new(0);
+static XG_CREATE_CALLS: AtomicU32 = AtomicU32::new(0);
+fn xg_diag(counter: &AtomicU32, name: &str) {
+    let n = counter.fetch_add(1, Ordering::Relaxed);
+    if n < 3 {
+        tracing::warn!(call = n + 1, "xg export reached: {name}");
+    }
+}
+
 use super::xasync::{E_INVALIDARG, E_NOTIMPL};
+use super::xg_oracle;
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
@@ -71,9 +84,16 @@ fn suggested(desc: &ResourceDesc) -> Swizzle {
 /// result in the description's layout field.
 pub extern "system" fn XGSuggestSwizzleMode(
     desc: *const ResourceDesc,
-    _flags: u32,
+    flags: u32,
     out: *mut u32,
 ) -> HRESULT {
+    xg_diag(&XG_SUGGEST_CALLS, "XGSuggestSwizzleMode");
+    // VICTORY_XG_MODE=real: serve the title from Microsoft's own library.
+    if let Some(o) = xg_oracle::get()
+        && o.real
+    {
+        return o.suggest(desc, flags, out);
+    }
     // SAFETY: the title passes a description and room for the layout
     // (either may be null).
     match unsafe { (desc.as_ref(), out.as_mut()) } {
@@ -105,6 +125,14 @@ pub extern "system" fn XGCreateTextureComputer(
     desc: *const ResourceDesc,
     out: *mut This,
 ) -> HRESULT {
+    xg_diag(&XG_CREATE_CALLS, "XGCreateTextureComputer");
+    // VICTORY_XG_MODE=real: the real library's computer carries its own
+    // vtable, so all later method calls land in it too.
+    if let Some(o) = xg_oracle::get()
+        && o.real
+    {
+        return o.create(desc, out.cast());
+    }
     // SAFETY: the title passes a description and room for a pointer.
     let (Some(&desc), false) = (unsafe { desc.as_ref() }, out.is_null()) else {
         return E_INVALIDARG;
