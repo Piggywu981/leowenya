@@ -22,7 +22,7 @@ use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
-use super::xasync::E_INVALIDARG;
+use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleModule, hle_export};
 
@@ -42,6 +42,8 @@ struct Block {
     size: usize,
     apu: u32,
     layout: Layout,
+    /// From the non-cached heap (`APU_ALLOC_NONCACHED`).
+    non_cached: bool,
 }
 
 struct Heap {
@@ -195,13 +197,18 @@ pub extern "system" fn ApuAlloc(
     apu: *mut u32,
     size: u32,
     align: u32,
-    _flags: u32,
+    flags: u32,
 ) -> HRESULT {
     if out.is_null() || size == 0 || align < 4 || !align.is_power_of_two() {
         return E_INVALIDARG;
     }
-    let Some((ptr, address)) = heap_alloc(size as usize, align as usize) else {
-        return E_OUTOFMEMORY;
+    const NON_CACHED: u32 = 2;
+    let (ptr, address) = match heap_alloc(size as usize, align as usize, flags & NON_CACHED != 0) {
+        Ok(block) => block,
+        Err(refusal) => {
+            refusal.report();
+            return E_OUTOFMEMORY;
+        }
     };
     // SAFETY: checked non-null; optional out parameter checked below.
     unsafe {
@@ -210,6 +217,52 @@ pub extern "system" fn ApuAlloc(
             apu.write(address);
         }
     }
+    S_OK
+}
+
+/// `ApuHeapState`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ApuHeapState {
+    pub bytes_free: u32,
+    pub bytes_allocated: u32,
+    pub bytes_lost: u32,
+    pub largest_free_block: u32,
+    pub allocations: u32,
+}
+
+/// `ApuHeapGetState(state out, APU_ALLOC_CACHED or _NONCACHED)`: what the
+/// title allocated from that heap; free is what is left of the size it
+/// created the heap with (nothing for a heap made by the first
+/// allocation), lost what blocks were rounded up by.
+// shortcut: blocks are separate host allocations, so the free space is one
+// block, as large as all of it.
+pub extern "system" fn ApuHeapGetState(state: *mut ApuHeapState, flags: u32) -> HRESULT {
+    const NOT_ALLOCATED: HRESULT = 0x8ACA_0002_u32 as i32;
+    let non_cached = match flags {
+        1 => false,
+        2 => true,
+        _ => return E_INVALIDARG,
+    };
+    if state.is_null() {
+        return E_INVALIDARG;
+    }
+    let heap = lock(&HEAP);
+    if !heap.created {
+        return NOT_ALLOCATED;
+    }
+    let mut s = ApuHeapState::default();
+    let mut used = 0u64;
+    for block in heap.blocks.values().filter(|b| b.non_cached == non_cached) {
+        s.allocations += 1;
+        s.bytes_allocated = s.bytes_allocated.saturating_add(block.size as u32);
+        s.bytes_lost = s.bytes_lost.saturating_add((block.layout.size() - block.size) as u32);
+        used += block.layout.size() as u64;
+    }
+    s.bytes_free = u64::from(heap.sizes[usize::from(non_cached)]).saturating_sub(used) as u32;
+    s.largest_free_block = s.bytes_free;
+    // SAFETY: checked non-null.
+    unsafe { state.write(s) };
     S_OK
 }
 
@@ -259,9 +312,14 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
         if counts[i] == 0 {
             continue;
         }
-        let Some((ptr, apu)) = heap_alloc(counts[i] as usize * CONTEXT_BYTES[i], 256) else {
-            arrays.iter().for_each(|&p| heap_free(p.cast()));
-            return E_OUTOFMEMORY;
+        let (ptr, apu) = match heap_alloc(counts[i] as usize * CONTEXT_BYTES[i], 256, false) {
+            Ok(block) => block,
+            Err(refusal) => {
+                arrays.iter().for_each(|&p| heap_free(p.cast()));
+                drop(allocated);
+                refusal.report();
+                return E_OUTOFMEMORY;
+            }
         };
         (arrays[i], addresses[i]) = (ptr.cast(), apu);
     }
@@ -765,6 +823,15 @@ pub struct Acp {
     state: Mutex<State>,
 }
 
+/// Past the methods we know: a newer title's.
+extern "system" fn beyond<const SLOT: usize>(_: *mut Acp) -> HRESULT {
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "audio coprocessor method not implemented"
+    );
+    E_NOTIMPL
+}
+
 #[repr(C)]
 struct AcpMethods {
     connect: extern "system" fn(*mut Acp, u32, u32) -> HRESULT,
@@ -773,6 +840,9 @@ struct AcpMethods {
     pop_message: extern "system" fn(*mut Acp, *mut Message) -> bool,
     message_count: extern "system" fn(*mut Acp) -> u32,
     release: extern "system" fn(*mut Acp),
+    /// So that a method a newer title adds logs instead of jumping into
+    /// whatever follows the table.
+    spare: [extern "system" fn(*mut Acp) -> HRESULT; 8],
 }
 
 static ACP_METHODS: AcpMethods = AcpMethods {
@@ -782,6 +852,16 @@ static ACP_METHODS: AcpMethods = AcpMethods {
     pop_message,
     message_count,
     release,
+    spare: [
+        beyond::<0x30>,
+        beyond::<0x38>,
+        beyond::<0x40>,
+        beyond::<0x48>,
+        beyond::<0x50>,
+        beyond::<0x58>,
+        beyond::<0x60>,
+        beyond::<0x68>,
+    ],
 };
 
 fn state(this: *mut Acp) -> MutexGuard<'static, State> {
@@ -911,6 +991,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(ApuAlloc),
             hle_export!(ApuCreateHeap),
             hle_export!(ApuFree),
+            hle_export!(ApuHeapGetState),
             hle_export!(ApuIsVirtualAddressValid),
             hle_export!(ApuMapApuAddress),
             hle_export!(ApuMapVirtualAddress),
@@ -921,6 +1002,28 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_coprocessor_table_has_room_after_its_last_method() {
+        let bytes = size_of::<AcpMethods>();
+        assert!(bytes >= (6 + 8) * 8, "{bytes} bytes of table");
+        let table = std::ptr::from_ref(&ACP_METHODS).cast::<*const ()>();
+        let mut seen = Vec::new();
+        for index in 6..6 + 8 {
+            // SAFETY: a `repr(C)` table of function pointers, of at least this many.
+            let entry = unsafe { table.add(index).read() };
+            assert!(!entry.is_null(), "entry {index}");
+            assert!(!seen.contains(&entry), "entry {index} repeats");
+            seen.push(entry);
+            type Spare = extern "system" fn(*mut Acp) -> HRESULT;
+            // SAFETY: a spare entry, which takes the object and returns a result.
+            let spare: Spare = unsafe { std::mem::transmute(entry) };
+            assert_eq!(
+                spare(std::ptr::null_mut()),
+                crate::modules::xasync::E_NOTIMPL
+            );
+        }
+    }
 
     #[test]
     fn heap_maps_every_byte_of_a_block() {
@@ -1168,5 +1271,17 @@ mod tests {
         assert_eq!((m.message_count)(acp), 1, "disconnected");
         (m.release)(acp);
         assert_eq!(AcpHalReleaseShapeContexts(), S_OK);
+    }
+}
+
+/// Sizes and offsets as the console lays them out.
+#[cfg(test)]
+mod abi {
+    use super::*;
+
+    #[test]
+    fn layouts_match_the_console() {
+        assert_layout!(ShapeContexts, 96, { counts: 0, arrays: 24, apu: 72 });
+        assert_layout!(Message, 28, { kind: 0, dropped: 4, usec: 8, data: 12 });
     }
 }

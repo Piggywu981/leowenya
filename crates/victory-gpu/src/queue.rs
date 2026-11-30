@@ -3,9 +3,14 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
 
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, QUEUE, S_OK, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
+
+#[cfg(windows)]
+mod behind;
 
 const QUEUE_IIDS: [Iid; 4] = [
     guid(
@@ -447,6 +452,8 @@ pub(crate) extern "system" fn create(
         return E_INVALIDARG;
     };
     tracing::debug!(?desc, "command queue");
+    #[cfg(windows)]
+    let kind = desc.kind;
     let queue = Box::new(Queue {
         object: if crate::device::newer() {
             Object::new(&NEWER_FUNCTIONS)
@@ -458,7 +465,66 @@ pub(crate) extern "system" fn create(
         #[cfg(windows)]
         held: Default::default(),
     });
-    object::hand_out(QUEUE, queue, iid, &QUEUE_IIDS, out)
+    let made = object::hand_out(QUEUE, queue, iid, &QUEUE_IIDS, out);
+    #[cfg(windows)]
+    if made == S_OK
+        // SAFETY: the out pointer was written.
+        && let Some(&queue_at) = unsafe { out.as_ref() }
+    {
+        let mut kinds = lock(&KINDS);
+        kinds.retain(|k| k.0 != queue_at as usize);
+        kinds.push((queue_at as usize, kind));
+    }
+    made
+}
+
+/// The title's queues (their addresses) and their list types, for what is
+/// done with a queue's submission later, on another thread, when the
+/// queue may have been let go ([`kind_of`]).
+#[cfg(windows)]
+static KINDS: std::sync::Mutex<Vec<(usize, u32)>> = std::sync::Mutex::new(Vec::new());
+
+/// The list type of the title's queue at `queue`, if it is one.
+#[cfg(windows)]
+pub(crate) fn kind_of(queue: usize) -> Option<u32> {
+    lock(&KINDS).iter().find(|k| k.0 == queue).map(|k| k.1)
+}
+
+/// The console's queue description: an engine or pipe and a queue on it
+/// in place of PC's priority and node mask.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct QueueDescX {
+    kind: u32,
+    flags: u32,
+    engine_or_pipe: u32,
+    queue: u32,
+}
+
+/// Device method `CreateCommandQueueX`. The host picks engines itself, so
+/// the queue is created as on PC.
+pub(crate) extern "system" fn create_x(
+    this: This,
+    desc: *const QueueDescX,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
+    // SAFETY: the title passes a description (null is tolerated).
+    let Some(&x) = (unsafe { desc.as_ref() }) else {
+        return E_INVALIDARG;
+    };
+    if census() {
+        tracing::info!(kind = %kind_name(x.kind), engine_or_pipe = x.engine_or_pipe, queue = x.queue, flags = x.flags, "the title makes a queue (all run on our one direct queue)");
+    } else {
+        tracing::debug!(desc = ?x, "console command queue");
+    }
+    let desc = QueueDesc {
+        kind: x.kind,
+        priority: 0,
+        flags: x.flags,
+        nodes: 1,
+    };
+    create(this, &desc, iid, out)
 }
 
 /// The console's queue description: an engine or pipe and a queue on it
@@ -517,6 +583,13 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if lists.is_null() {
         return;
     }
+    let _called = crate::timeline::span("the title's ExecuteCommandLists");
+    #[cfg(windows)]
+    if census() && !this.is_null() {
+        count_submission(this, count);
+    }
+    #[cfg(all(windows, feature = "diagnostics"))]
+    crate::timeline::title_thread();
     #[cfg(windows)]
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
@@ -752,10 +825,62 @@ pub(crate) fn presented() -> u64 {
 
 /// Shows the first plane's first resource in our window.
 ///
-/// shortcut: one plane, no scaling or placement, the source expected in
-/// the common state.
+/// The title asks for four GPU timestamps a frame, in pairs of 16 bytes, the
+/// start in the second eight and the end in the first. All of them are written
+/// when the frame's last submissions land, within microseconds, so every pair
+/// says the card did nothing.
+fn gpu_load() -> u64 {
+    static LOAD: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *LOAD.get_or_init(|| {
+        let ms = std::env::var("VICTORY_GPU_LOAD_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        ms * (TIMESTAMP_FREQUENCY / 1000)
+    })
+}
+
+/// The timestamp written at `at` when the clock says `now`, if a pair's start
+/// is to lie `load` ticks before its end.
+fn as_loaded(now: u64, at: usize, load: u64) -> u64 {
+    if at & 8 != 0 {
+        now.saturating_sub(load).max(1)
+    } else {
+        now
+    }
+}
+
+fn system_timestamp() -> u64 {
+    #[cfg(windows)]
+    {
+        let mut count = 0;
+        // SAFETY: a valid out pointer.
+        unsafe { windows_sys::Win32::System::Performance::QueryPerformanceCounter(&mut count) };
+        count as u64
+    }
+    #[cfg(not(windows))]
+    0
+}
+
+/// Frames presented so far.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Frames presented so far (also for `crate::host::awake`, in every build).
+pub(crate) fn presented() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
+
+/// The frame a list recorded now will be presented with. Used to lease movie
+/// frame generation off in presents, not wall-clock milliseconds.
+pub(crate) fn frame_count() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
+
+/// Shows the first plane's first resource in our window, the second plane's
+/// over it, each from its source rectangle into its place on the screen.
+///
+/// shortcut: two planes at most, one resource (view) of each, linear
+/// filtering whatever the plane's scale filter, and no colour-space
+/// conversion between planes.
 extern "system" fn present(
-    _: This,
+    this: This,
     planes: u32,
     plane_parameters: *const Plane,
     _parameters: *const u8,
@@ -779,6 +904,12 @@ extern "system" fn present(
     #[cfg(windows)]
     release_held(forces());
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    #[cfg(all(windows, feature = "diagnostics"))]
+    crate::capture::poll_request(frame);
+    #[cfg(windows)]
+    crate::world_frame(crate::draw::drawn());
+    #[cfg(all(windows, feature = "diagnostics"))]
+    planes_seen(frame, planes, plane_parameters);
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();
         #[cfg(windows)]
@@ -857,6 +988,11 @@ extern "system" fn present(
     }
     #[cfg(not(windows))]
     let _ = (planes, plane_parameters);
+    called.end();
+    #[cfg(all(windows, feature = "diagnostics"))]
+    frame_ends();
+    #[cfg(all(windows, feature = "ab", not(feature = "diagnostics")))]
+    ab_frame_ends();
     S_OK
 }
 /// Diagnostics: logs a presented frame that is black after one that was
@@ -1036,6 +1172,136 @@ mod tests {
         } else {
             0x70
         }
+    }
+
+    #[test]
+    fn the_queue_table_has_room_after_its_last_method() {
+        crate::object::assert_room::<QUEUE, 46>(&super::FUNCTIONS, 38);
+    }
+
+    #[test]
+    fn the_newer_queue_table_has_room_after_its_last_method() {
+        crate::object::assert_room::<QUEUE, 46>(&super::NEWER_FUNCTIONS, 38);
+    }
+
+    /// Only rectangles inside the texture or the screen, with an area, are
+    /// kept: anything else (including what follows a caller's short prefix)
+    /// leaves the plane whole.
+    #[test]
+    fn present_rectangles_are_kept_only_when_they_make_sense() {
+        assert_eq!(source_rect([0, 0, 1280, 720], 1920, 1080), Some([0, 0, 1280, 720]));
+        assert_eq!(source_rect([0, 0, 1920, 1080], 1920, 1080), Some([0, 0, 1920, 1080]));
+        for bad in [[0, 0, 1921, 1080], [0, 0, 1920, 1081], [-1, 0, 10, 10], [10, 0, 10, 10], [0, 10, 10, 5]] {
+            assert_eq!(source_rect(bad, 1920, 1080), None, "{bad:?}");
+        }
+        assert_eq!(dest_rect([0.0, 0.0, 1.0, 1.0]), Some([0.0, 0.0, 1.0, 1.0]));
+        assert_eq!(dest_rect([0.125, 0.0, 0.875, 1.0]), Some([0.125, 0.0, 0.875, 1.0]));
+        for bad in [[0.0, 0.0, 1.5, 1.0], [-0.1, 0.0, 1.0, 1.0], [0.5, 0.0, 0.5, 1.0], [f32::NAN, 0.0, 1.0, 1.0]] {
+            assert_eq!(dest_rect(bad), None, "{bad:?}");
+        }
+        assert_eq!(size_of::<RetailPlane>(), 72);
+        assert_eq!(std::mem::offset_of!(RetailPlane, source_rects), 0x18);
+        assert_eq!(std::mem::offset_of!(RetailPlane, destination), 0x20);
+        assert_eq!(std::mem::offset_of!(RetailPlane, color_space), 0x28);
+    }
+
+    /// Both queue tables reach the console's last slot: `EnableLiveDebuggingX`
+    /// 0x120 and `WaitX` 0x128 fail as unwritten slots do instead of
+    /// jumping through what follows the table. The methods we answer sit
+    /// where the console's `ID3D12CommandQueue` puts them in the
+    /// newer layout.
+    #[test]
+    fn queue_tables_cover_every_console_slot() {
+        // The newer table answers `WaitX` at 0x128 (`wait_x`).
+        for (table, offsets) in [(&FUNCTIONS, &[0x120, 0x128][..]), (&NEWER_FUNCTIONS, &[0x120][..])] {
+            for &offset in offsets {
+                // SAFETY: an unwritten slot holds `object::missing`, which
+                // takes no arguments.
+                let f: extern "system" fn() -> HRESULT =
+                    unsafe { std::mem::transmute(table.0[offset / 8]) };
+                assert_eq!(f(), object::E_NOTIMPL, "{offset:#x}");
+            }
+        }
+        let at = |offset: usize| NEWER_FUNCTIONS.0[offset / 8];
+        #[rustfmt::skip]
+        let slots = [
+            (0x08, object::add_ref as *const (), "AddRef"),
+            (0x10, release as *const (), "Release"),
+            (0x50, execute as *const (), "ExecuteCommandLists"),
+            (0x80, signal as *const (), "Signal"),
+            (0x88, wait as *const (), "Wait"),
+            (0x90, timestamp_frequency as *const (), "GetTimestampFrequency"),
+            (0xe0, desc as *const (), "GetDesc"),
+            (0xf8, copy_page_mappings as *const (), "CopyPageMappingsBatchX"),
+            (0x100, present as *const (), "PresentX"),
+            (0x110, signal2_x as *const (), "Signal2X"),
+            (0x118, execute_x as *const (), "ExecuteCommandLists2X"),
+            (0x128, wait_x as *const (), "WaitX"),
+        ];
+        for (offset, method, name) in slots {
+            assert_eq!(at(offset), method, "{name} at {offset:#x}");
+        }
+    }
+
+    /// Where a queue's signal is: newer layouts have it two slots later.
+    /// Another test may switch layouts while this one runs, so the queue's
+    /// own table decides.
+    fn signal_slot(q: This) -> usize {
+        // SAFETY: one of our queues; its first field is the table.
+        let table = unsafe { *q.cast::<*const *const ()>() };
+        if table == NEWER_FUNCTIONS.0.as_ptr() {
+            0x80
+        } else {
+            0x70
+        }
+    }
+
+    #[test]
+    fn a_queue_is_stuck_when_it_gave_up_nothing_between_presents() {
+        let before: std::collections::HashMap<usize, u64> = [(1, 4), (2, 9)].into();
+        let now = |q: usize| match q {
+            1 => 4,  // stood still
+            2 => 10, // moved
+            _ => 0,  // held nothing at the last present
+        };
+        assert_eq!(stuck_since(&before, &[1, 2, 3], now), [1]);
+    }
+
+    /// Another queue's wait is kept across one present and run at the next;
+    /// a present on the queue that holds runs it at once.
+    #[cfg(windows)]
+    #[test]
+    fn a_present_keeps_another_queues_wait_for_one_frame() {
+        let null = std::ptr::null();
+        let desc = QueueDesc { kind: 0, priority: 0, flags: 0, nodes: 0 };
+        let compute = QueueDesc { kind: 2, ..desc };
+        let (mut presenting, mut other) = (null, null);
+        assert_eq!(create(null, &desc, &QUEUE_IIDS[0], &mut presenting), S_OK);
+        assert_eq!(create(null, &compute, &QUEUE_IIDS[0], &mut other), S_OK);
+        let fence = || {
+            let mut f = null;
+            assert_eq!(crate::fence::create(null, 0, 0, &crate::fence::FENCE_IIDS[0], &mut f), S_OK);
+            f
+        };
+        let (never, done) = (fence(), fence());
+        let value = |f: This| slot::<extern "system" fn(This) -> u64>(f, 0x40)(f);
+        let wait = slot::<extern "system" fn(This, This, u64) -> HRESULT>(other, signal_slot(other) + 8);
+        let signal = slot::<extern "system" fn(This, This, u64) -> HRESULT>(other, signal_slot(other));
+
+        // The other queue waits for a value nothing writes, then signals.
+        assert_eq!(wait(other, never, 1), S_OK);
+        assert_eq!(signal(other, done, 5), S_OK);
+        assert_eq!(value(done), 0, "held behind the wait");
+        release_at_present(presenting);
+        assert_eq!(value(done), 0, "kept across one present");
+        release_at_present(presenting);
+        assert_eq!(value(done), 5, "run at the next");
+
+        // Held on the presenting queue itself: run at that present.
+        assert_eq!(wait(other, never, 1), S_OK);
+        assert_eq!(signal(other, done, 6), S_OK);
+        release_at_present(other);
+        assert_eq!(value(done), 6);
     }
 
     #[test]

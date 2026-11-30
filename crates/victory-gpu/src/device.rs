@@ -279,10 +279,7 @@ extern "system" fn check_feature_support(
         FEATURE_LEVELS => size_of::<FeatureLevels>(),
         FORMAT_SUPPORT => 12,
         MULTISAMPLE => 16,
-        _ => {
-            tracing::warn!(feature, size, "device feature query not implemented");
-            return E_NOTIMPL;
-        }
+        _ => return more_features(feature, data, size),
     };
     if data.is_null() || size as usize != expected {
         return E_INVALIDARG;
@@ -306,11 +303,9 @@ extern "system" fn check_feature_support(
         FORMAT_SUPPORT => {
             // SAFETY: checked size and non-null.
             let q = unsafe { &mut *data.cast::<[u32; 3]>() };
-            // shortcut: every use of every format; answer from the host
-            // device once there is one.
-            q[1] = 0x7fff_ffff;
-            q[2] = 0xffff;
-            S_OK
+            let hr = format_support(q, host_format_support);
+            log_format_query(q, hr);
+            hr
         }
         MULTISAMPLE => {
             // SAFETY: checked size and non-null.
@@ -321,6 +316,223 @@ extern "system" fn check_feature_support(
             S_OK
         }
         _ => feature_levels(data),
+    }
+}
+
+/// The queries past the first five, as the console answers them (the
+/// console's layouts; values of the consoles' RDNA 2 GPUs, and what is
+/// always so on Xbox). Each data block is 32-bit words: what the title
+/// fills in is read, the rest written.
+fn more_features(feature: u32, data: *mut c_void, size: u32) -> HRESULT {
+    let words = |n: usize| -> Option<&mut [u32]> {
+        // SAFETY: the title's `size` bytes at `data`, checked to be `n` words.
+        (!data.is_null() && size as usize == n * 4).then(|| unsafe { std::slice::from_raw_parts_mut(data.cast::<u32>(), n) })
+    };
+    let answer = |n: usize, f: &dyn Fn(&mut [u32]) -> HRESULT| match words(n) {
+        Some(w) => f(w),
+        None => E_INVALIDARG,
+    };
+    let fixed = |values: &'static [u32]| {
+        answer(values.len(), &|w| {
+            w.copy_from_slice(values);
+            S_OK
+        })
+    };
+    match feature {
+        // FORMAT_INFO: format in, plane count out (a byte; the word's other
+        // three bytes are padding).
+        5 => answer(2, &|w| match planes(w[0]) {
+            Some(n) => {
+                w[1] = n;
+                S_OK
+            }
+            None => E_INVALIDARG,
+        }),
+        // GPU_VIRTUAL_ADDRESS_SUPPORT: bits per resource (as OPTIONS says)
+        // and per process.
+        6 => fixed(&[40, 44]),
+        // SHADER_MODEL: the highest asked for, up to 6.7.
+        7 => answer(1, &|w| {
+            if w[0] < 0x51 {
+                return E_INVALIDARG;
+            }
+            w[0] = w[0].min(0x67);
+            S_OK
+        }),
+        // OPTIONS1: wave ops, 32 to 64 lanes, lanes in all (64 per compute
+        // unit: 52 on Series X, 20 on Series S), expanded compute states,
+        // 64-bit integers.
+        8 => answer(6, &|w| {
+            let units = match crate::console::current() {
+                crate::console::Console::SeriesX => 52,
+                crate::console::Console::SeriesS => 20,
+            };
+            w.copy_from_slice(&[1, 32, 64, units * 64, 1, 1]);
+            S_OK
+        }),
+        // ROOT_SIGNATURE: the highest asked for, up to 1.1.
+        12 => answer(1, &|w| {
+            if w[0] == 0 {
+                return E_INVALIDARG;
+            }
+            w[0] = w[0].min(2);
+            S_OK
+        }),
+        // ARCHITECTURE1: one node; not tile-based, cache-coherent unified
+        // memory, an isolated MMU.
+        16 => answer(5, &|w| {
+            if w[0] != 0 {
+                return E_INVALIDARG;
+            }
+            w[1..].copy_from_slice(&[0, 1, 1, 1]);
+            S_OK
+        }),
+        // OPTIONS2: depth bounds test, programmable sample positions tier 2.
+        18 => fixed(&[1, 2]),
+        // SHADER_CACHE: single pipelines and libraries.
+        19 => fixed(&[0x1 | 0x2]),
+        // COMMAND_QUEUE_PRIORITY: normal and high on every type, not global
+        // realtime.
+        20 => answer(3, &|w| {
+            w[2] = u32::from(matches!(w[1], 0 | 100));
+            S_OK
+        }),
+        // OPTIONS3: copy-queue timestamps, casting fully typed formats,
+        // immediate buffer writes on direct, compute and copy lists, view
+        // instancing tier 1, barycentrics.
+        21 => fixed(&[1, 1, 0x1 | 0x4 | 0x8, 1, 1]),
+        // EXISTING_HEAPS: not on the console.
+        22 => fixed(&[0]),
+        // OPTIONS4: 64 KiB-aligned MSAA textures, no shared resource tier,
+        // native 16-bit shader operations.
+        23 => fixed(&[1, 0, 1]),
+        // OPTIONS5: SRV-only tiled resource tier 3, render passes tier 0,
+        // ray tracing tier 1.1.
+        27 => fixed(&[1, 0, 11]),
+        // OPTIONS6, as the console has it: no additional shading
+        // rates, per-primitive rates with viewport indexing, variable rate
+        // shading tier 2, 8x8 shading rate tiles, no background processing.
+        30 => fixed(&[0, 1, 2, 8, 0]),
+        // OPTIONS7: mesh shaders tier 1, sampler feedback tier 1.0.
+        32 => fixed(&[10, 100]),
+        _ => {
+            tracing::warn!(feature, size, "device feature query not implemented");
+            E_NOTIMPL
+        }
+    }
+}
+
+/// `E_FAIL`: what D3D12 answers a format query for a format the device does
+/// not support, with both support words zero.
+const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
+
+/// What the host device answers for a format: `None` without a host
+/// device, `Some(None)` for a format it does not support.
+type HostFormatSupport = fn(u32) -> Option<Option<(u32, u32)>>;
+
+/// Formats the console has that PC's DXGI has not, or has as another
+/// format (191 is PC's A4B4G4R4_UNORM): R10G10B10_7E3_A2_FLOAT,
+/// R10G10B10_6E4_A2_FLOAT, R10G10B10_SNORM_A2_UNORM, R4G4_UNORM,
+/// R24G8_UNORM. The host cannot be asked about them. (The 16-bit depth
+/// with stencil ones are asked as their 24-bit stand-ins.)
+const CONSOLE_ONLY_FORMATS: [u32; 5] = [116, 117, 189, 190, 191];
+
+/// `D3D12_FEATURE_DATA_FORMAT_SUPPORT` (format in, `Support1`, `Support2`
+/// out), from the host device. A format the host does not support fails
+/// as D3D12 does. Where the host renders to a stand-in for the format
+/// (`resource::target_format`), the stand-in's render target and unordered
+/// access uses count too: those are what we give the title. Without a
+/// host device, and for formats the host cannot be asked about, every use
+/// is claimed, as before (shortcut: which uses the console's GPU has
+/// for each format is not known).
+fn format_support(q: &mut [u32; 3], host: HostFormatSupport) -> HRESULT {
+    let format = q[0];
+    let claim_all = |q: &mut [u32; 3]| {
+        q[1] = 0x7fff_ffff;
+        q[2] = 0xffff;
+        S_OK
+    };
+    if CONSOLE_ONLY_FORMATS.contains(&format) {
+        return claim_all(q);
+    }
+    let Some(found) = host(resource::pc_format(format)) else {
+        return claim_all(q);
+    };
+    let Some((mut one, mut two)) = found else {
+        q[1] = 0;
+        q[2] = 0;
+        return E_FAIL;
+    };
+    let stand_in = resource::target_format(format);
+    if stand_in != format
+        && let Some(Some((s1, s2))) = host(stand_in)
+    {
+        // RENDER_TARGET, BLENDABLE, MULTISAMPLE_RESOLVE and _RENDERTARGET,
+        // TYPED_UNORDERED_ACCESS_VIEW; UAV typed load and store.
+        one |= s1 & (0x4000 | 0x8000 | 0x4_0000 | 0x20_0000 | 0x200_0000);
+        two |= s2 & (0x40 | 0x80);
+    }
+    q[1] = one;
+    q[2] = two;
+    S_OK
+}
+
+#[cfg(windows)]
+fn host_format_support(format: u32) -> Option<Option<(u32, u32)>> {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT, D3D12_FEATURE_FORMAT_SUPPORT,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+    let host = crate::host::host()?;
+    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+        Format: DXGI_FORMAT(format as i32),
+        ..Default::default()
+    };
+    // SAFETY: a plain query into our own structure.
+    let asked = unsafe {
+        host.device.CheckFeatureSupport(
+            D3D12_FEATURE_FORMAT_SUPPORT,
+            (&raw mut support).cast(),
+            size_of_val(&support) as u32,
+        )
+    };
+    let words = (support.Support1.0 as u32, support.Support2.0 as u32);
+    Some(asked.ok().map(|()| words))
+}
+
+#[cfg(not(windows))]
+fn host_format_support(_: u32) -> Option<Option<(u32, u32)>> {
+    None
+}
+
+/// Each format the title asks about, once (the first 64), with the answer.
+fn log_format_query(q: &[u32; 3], hr: HRESULT) {
+    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() < 64 && !seen.contains(&q[0]) {
+        seen.push(q[0]);
+        tracing::info!(
+            format = q[0],
+            support1 = format_args!("{:#x}", q[1]),
+            support2 = format_args!("{:#x}", q[2]),
+            hr = format_args!("{:#x}", hr),
+            "format support asked"
+        );
+    }
+}
+
+/// `D3D12_FEATURE_DATA_FORMAT_INFO`'s plane count: two for depth with
+/// stencil and the two-plane video formats, one for any other format.
+fn planes(format: u32) -> Option<u32> {
+    match format {
+        0 => None,
+        // R32G8X24_TYPELESS, D32_FLOAT_S8X24_UINT, R32_FLOAT_X8X24_TYPELESS,
+        // X32_TYPELESS_G8X24_UINT, R24G8_TYPELESS, D24_UNORM_S8_UINT,
+        // R24_UNORM_X8_TYPELESS, X24_TYPELESS_G8_UINT; NV12, P010, P016,
+        // 420_OPAQUE, NV11, P208.
+        19..=22 | 44..=47 | 103..=106 | 110 | 130 => Some(2),
+        f if f < 0x1_0000 => Some(1),
+        _ => None,
     }
 }
 
@@ -431,6 +643,7 @@ static FUNCTIONS: Table<160> = {
     f[28] = resource::create_heap as *const (); // 0xe0
     f[29] = resource::create_placed as *const (); // 0xe8
     f[36] = fence::create as *const (); // 0x120
+    f[37] = removed_reason as *const (); // 0x128
     f[38] = resource::copyable_footprints as *const (); // 0x130
     f[39] = query::create as *const (); // 0x138
     f[41] = signature::create as *const (); // 0x148
@@ -458,11 +671,92 @@ static FUNCTIONS: Table<160> = {
     f[133] = resource::create_at_address as *const (); // 0x428
     Table(f)
 };
+const _: () = assert!(object::slots(&FUNCTIONS) >= object::console_slots::DEVICE);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    /// Every slot the device fills sits where the console's `ID3D12Device11`
+    /// puts the method it answers, named here by that
+    /// method's name. The two deserialize slots are generic functions,
+    /// whose address need not be unique, so they are called instead: both
+    /// fail and leave no pipeline.
+    #[test]
+    fn device_slots_are_where_the_console_puts_them() {
+        let at = |offset: usize| FUNCTIONS.0[offset / 8];
+        #[rustfmt::skip]
+        let slots = [
+            (0x0, query_interface as *const (), "QueryInterface"),
+            (0x8, object::add_ref as *const (), "AddRef"),
+            (0x38, node_count as *const (), "GetNodeCount"),
+            (0x40, queue::create as *const (), "CreateCommandQueue"),
+            (0x48, list::create_allocator as *const (), "CreateCommandAllocator"),
+            (0x50, pipeline::create_graphics as *const (), "CreateGraphicsPipelineState"),
+            (0x58, pipeline::create_compute as *const (), "CreateComputePipelineState"),
+            (0x60, list::create_list as *const (), "CreateCommandList"),
+            (0x68, check_feature_support as *const (), "CheckFeatureSupport"),
+            (0x70, descriptor::create_heap as *const (), "CreateDescriptorHeap"),
+            (0x78, descriptor::increment_size as *const (), "GetDescriptorHandleIncrementSize"),
+            (0x80, root::create as *const (), "CreateRootSignature"),
+            (0x88, descriptor::create_cbv as *const (), "CreateConstantBufferView"),
+            (0x90, descriptor::create_srv as *const (), "CreateShaderResourceView"),
+            (0x98, descriptor::create_uav as *const (), "CreateUnorderedAccessView"),
+            (0xa0, descriptor::create_rtv as *const (), "CreateRenderTargetView"),
+            (0xa8, descriptor::create_dsv as *const (), "CreateDepthStencilView"),
+            (0xb0, descriptor::create_sampler as *const (), "CreateSampler"),
+            (0xb8, descriptor::copy as *const (), "CopyDescriptors"),
+            (0xc0, descriptor::copy_simple as *const (), "CopyDescriptorsSimple"),
+            (0xc8, resource::allocation_info as *const (), "GetResourceAllocationInfo"),
+            (0xd0, resource::custom_heap_properties as *const (), "GetCustomHeapProperties"),
+            (0xd8, resource::create_committed as *const (), "CreateCommittedResource"),
+            (0xe0, resource::create_heap as *const (), "CreateHeap"),
+            (0xe8, resource::create_placed as *const (), "CreatePlacedResource"),
+            (0x120, fence::create as *const (), "CreateFence"),
+            (0x128, removed_reason as *const (), "GetDeviceRemovedReason"),
+            (0x130, resource::copyable_footprints as *const (), "GetCopyableFootprints"),
+            (0x138, query::create as *const (), "CreateQueryHeap"),
+            (0x148, signature::create as *const (), "CreateCommandSignature"),
+            (0x180, queue::create_x as *const (), "CreateCommandQueueX"),
+            (0x1e8, descriptor::create_sampler_x as *const (), "CreateSamplerX"),
+            (0x1f0, pipeline::create_compute_x as *const (), "CreateComputePipelineStateX"),
+            (0x228, object::ignore as *const (), "SetDebugErrorFilterX"),
+            (0x230, descriptor::create_placed_srv as *const (), "CreatePlacedRawShaderResourceViewX"),
+            (0x238, descriptor::create_placed_uav as *const (), "CreatePlacedRawUnorderedAccessViewX"),
+            (0x248, list::create_list_x as *const (), "CreateCommandListX"),
+            (0x250, resource::register_page_pool as *const (), "RegisterPagePoolX"),
+            (0x258, resource::unregister_page_pool as *const (), "UnregisterPagePoolX"),
+            (0x260, resource::create_committed as *const (), "CreateCommittedResourceX"),
+            (0x270, frame::set_interval as *const (), "SetFrameIntervalX"),
+            (0x278, frame::schedule as *const (), "ScheduleFrameEventX"),
+            (0x280, frame::wait as *const (), "WaitFrameEventX"),
+            (0x288, frame::statistics as *const (), "GetFrameStatisticsX"),
+            (0x2b0, pipeline::create_stream as *const (), "CreatePipelineState"),
+            (0x360, resource::allocation_info2 as *const (), "GetResourceAllocationInfo2"),
+            (0x3f8, resource::create_committed3 as *const (), "CreateCommittedResource3"),
+            (0x428, resource::create_at_address as *const (), "CreatePlacedResourceX1"),
+        ];
+        for (offset, method, name) in slots {
+            assert_eq!(at(offset), method, "{name} at {offset:#x}");
+        }
+        type Deserialize = extern "system" fn(This, *const u8, *const Iid, *mut This) -> HRESULT;
+        for (offset, name, refused) in [
+            (0x1c8, "DeserializeGraphicsPipelineStateX", E_NOTIMPL),
+            // Refused as unloaded while `VICTORY_DESERIALIZE_COMPUTE` is off (the default).
+            (0x218, "DeserializeComputePipelineStateX", E_NOTIMPL),
+        ] {
+            // SAFETY: both slots take (device, description, iid, out).
+            let f: Deserialize = unsafe { std::mem::transmute(at(offset)) };
+            let mut out = std::ptr::dangling::<Object>();
+            assert_eq!(
+                f(std::ptr::null(), std::ptr::null(), &IID, &mut out),
+                refused,
+                "{name}"
+            );
+            assert!(out.is_null(), "{name} leaves no pipeline");
+        }
+    }
 
     fn create_as(iid: &Iid) -> (HRESULT, This) {
         let version = CHECKED_VERSION;

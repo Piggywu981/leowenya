@@ -1,7 +1,7 @@
 //! XUser: one offline local user, signed in, never a guest, with every
 //! privilege. Served as the user provider's objects from `QueryApiImpl`;
-//! adding a user completes through `xasync` like any other async call. No
-//! input device is associated with the user (there are none, `gameinput`).
+//! adding a user completes through `xasync` like any other async call. The
+//! input devices `gameinput` hands out are the user's.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{c_char, c_void};
@@ -262,9 +262,14 @@ extern "system" fn unregister(_: This, _token: u64, _wait: bool) -> bool {
     true
 }
 
-/// No input device belongs to a user.
-extern "system" fn find_for_device(_: This, _device: *const c_void, _: *mut Handle) -> HRESULT {
-    USER_NOT_FOUND
+/// The default user is signed in silently, and the system's devices are
+/// that user's (`XUserAddAsync`): every device `gameinput` hands out.
+extern "system" fn find_for_device(_: This, device: *const [u8; 32], out: *mut Handle) -> HRESULT {
+    // SAFETY: the title passes its APP_LOCAL_DEVICE_ID (null tolerated).
+    match unsafe { device.as_ref() } {
+        Some(id) => found(super::gameinput::is_device_id(id), out),
+        None => xasync::E_INVALIDARG,
+    }
 }
 
 // Unset slots (no title seen calls them): maximum users, gamer pictures,
@@ -307,20 +312,25 @@ static VTABLE: Methods<35> = Methods([
     unregister as *const (),               // 0x110
 ]);
 
-static GAMERTAG_VTABLE: Methods<4> = Methods([
+static GAMERTAG_VTABLE: Methods<12> = with_spare([
     missing::<0> as *const (),
     add_ref as *const (),
     add_ref as *const (),
     get_gamertag as *const (), // 0x18
 ]);
 
-static DEVICE_VTABLE: Methods<6> = Methods([
+static DEVICE_VTABLE: Methods<19> = with_spare([
     missing::<0> as *const (),
     add_ref as *const (),
     add_ref as *const (),
     find_for_device as *const (), // 0x18
     register as *const (),        // 0x20 device association changed
     unregister as *const (),      // 0x28
+    missing::<6> as *const (),    // 0x30 XUserGetDefaultAudioEndpointUtf16
+    register as *const (),        // 0x38 XUserRegisterForDefaultAudioEndpointUtf16Changed (never)
+    unregister as *const (),      // 0x40 XUserUnregisterForDefaultAudioEndpointUtf16Changed
+    missing::<9> as *const (),    // 0x48 XUserFindControllerForUserWithUiAsync
+    missing::<10> as *const (),   // 0x50 XUserFindControllerForUserWithUiResult
 ]);
 
 #[cfg(test)]

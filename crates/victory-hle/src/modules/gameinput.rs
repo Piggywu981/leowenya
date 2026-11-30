@@ -881,8 +881,8 @@ static INPUT: Table<22> = Table([
     temporal_reading as *const (),    // 0x38
     register_reading as *const (),    // 0x40
     register_device as *const (),     // 0x48
-    register_other as *const (),      // 0x50 guide button
-    register_other as *const (),      // 0x58 keyboard layout
+    register_button as *const (),     // 0x50 guide button
+    register_layout as *const (),     // 0x58 keyboard layout
     stop_callback as *const (),       // 0x60
     unregister_callback as *const (), // 0x68
     create_dispatcher as *const (),   // 0x70
@@ -893,6 +893,288 @@ static INPUT: Table<22> = Table([
     find_device as *const (),         // 0x98 by platform string
     enable_oem_device as *const (),   // 0xa0
     set_focus_policy as *const (),    // 0xa8
+    beyond_input::<0xb0> as *const (),
+    beyond_input::<0xb8> as *const (),
+    beyond_input::<0xc0> as *const (),
+    beyond_input::<0xc8> as *const (),
+    beyond_input::<0xd0> as *const (),
+    beyond_input::<0xd8> as *const (),
+    beyond_input::<0xe0> as *const (),
+    beyond_input::<0xe8> as *const (),
+]);
+
+extern "system" fn device_info(this: *const Device) -> *const DeviceInfo {
+    // SAFETY: one of our devices.
+    unsafe { &(*this).info }
+}
+extern "system" fn device_status(this: *const Device) -> u32 {
+    // SAFETY: one of our devices.
+    let device = unsafe { &*this };
+    if device.hub().state().slots[device.index].connected {
+        STATUS_CONNECTED
+    } else {
+        0
+    }
+}
+// shortcut: trigger motors are dropped (XInput has none). The host API that
+// drives them without a redistributable is Windows.Gaming.Input (WinRT
+// `Gamepad.Vibration`), which needs WinRT bindings this crate lacks outside
+// diagnostics builds; the title sends trigger levels in slot 0x50.
+/// `GameInputBatteryState`: four rates and capacities, then the status.
+#[repr(C)]
+struct BatteryState {
+    charge_rate: f32,
+    max_charge_rate: f32,
+    remaining_capacity: f32,
+    full_charge_capacity: f32,
+    status: i32,
+}
+
+/// `GetBatteryState`: XInput does not say, so the status is
+/// `GameInputBatteryUnknown` with no figures.
+extern "system" fn battery_state(_: *const Device, out: *mut BatteryState) {
+    const UNKNOWN: i32 = -1;
+    if !out.is_null() {
+        // SAFETY: the title passes room for the structure.
+        unsafe {
+            out.write(BatteryState {
+                charge_rate: 0.0,
+                max_charge_rate: 0.0,
+                remaining_capacity: 0.0,
+                full_charge_capacity: 0.0,
+                status: UNKNOWN,
+            });
+        }
+    }
+}
+
+/// `IsForceFeedbackMotorPoweredOn`: no force-feedback motors are reported.
+extern "system" fn motor_powered_on(_: *const Device, _motor: u32) -> bool {
+    false
+}
+
+/// `AcquireExclusiveRawDeviceAccess`: raw device access is not offered.
+extern "system" fn exclusive_raw_access(_: *const Device, _timeout_us: u64) -> bool {
+    false
+}
+
+extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
+    // SAFETY: one of our devices.
+    let device = unsafe { &*this };
+    let one_pad = device.hub().one_pad;
+    if device.index >= PADS && !(one_pad && device.index == FALLBACK) {
+        return;
+    }
+    let [low, high, ..] = if params.is_null() {
+        [0.0; 4]
+    } else {
+        // SAFETY: checked non-null; four motor levels.
+        unsafe { *params }
+    };
+    let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
+    let mut source = lock(&device.hub().source);
+    if one_pad {
+        // The one pad is every host pad.
+        for slot in 0..PADS {
+            if source.pad(slot).is_some() {
+                source.rumble(slot, speed(low), speed(high));
+            }
+        }
+    } else {
+        source.rumble(device.index, speed(low), speed(high));
+    }
+}
+extern "system" fn unsupported<const SLOT: usize>(_: *const c_void) -> HRESULT {
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "input device method not implemented"
+    );
+    E_NOTIMPL
+}
+
+/// Past the methods we know, so that a method a newer title adds logs
+/// instead of jumping into whatever follows the table. The input object's.
+extern "system" fn beyond_input<const SLOT: usize>(_: *const c_void) -> HRESULT {
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "input object method not implemented"
+    );
+    E_NOTIMPL
+}
+
+/// The same for a device's.
+extern "system" fn beyond_device<const SLOT: usize>(_: *const c_void) -> HRESULT {
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "input device method not implemented"
+    );
+    E_NOTIMPL
+}
+
+/// The same for a reading's. Its methods return a bool, a count, a value or
+/// nothing, never a result code, so this answers 0 like the unwritten ones.
+extern "system" fn beyond_reading<const SLOT: usize>(_: *const c_void) -> usize {
+    tracing::warn!(
+        slot = format_args!("{SLOT:#x}"),
+        "input reading method not implemented"
+    );
+    0
+}
+
+static DEVICE: Table<29> = Table([
+    no_interface as *const (),        // 0x00
+    add_ref as *const (),             // 0x08 AddRef
+    add_ref as *const (),             // 0x10 Release
+    device_info as *const (),         // 0x18
+    device_status as *const (),       // 0x20
+    battery_state as *const (),       // 0x28 battery
+    unsupported::<0x30> as *const (), // force feedback
+    motor_powered_on as *const (),    // 0x38 force feedback motor powered on
+    unsupported::<0x40> as *const (), //
+    unsupported::<0x48> as *const (), // haptics
+    set_rumble as *const (),          // 0x50
+    unsupported::<0x58> as *const (), // input synchronization
+    unsupported::<0x60> as *const (), //
+    unsupported::<0x68> as *const (), // power off
+    unsupported::<0x70> as *const (), // raw device access
+    unsupported::<0x78> as *const (), //
+    unsupported::<0x80> as *const (), //
+    unsupported::<0x88> as *const (), //
+    unsupported::<0x90> as *const (), //
+    unsupported::<0x98> as *const (), //
+    exclusive_raw_access as *const (), // 0xa0 exclusive raw device access
+    beyond_device::<0xa8> as *const (),
+    beyond_device::<0xb0> as *const (),
+    beyond_device::<0xb8> as *const (),
+    beyond_device::<0xc0> as *const (),
+    beyond_device::<0xc8> as *const (),
+    beyond_device::<0xd0> as *const (),
+    beyond_device::<0xd8> as *const (),
+    beyond_device::<0xe0> as *const (),
+]);
+
+fn reading<'a>(this: *const Reading) -> &'a Reading {
+    // SAFETY: a reading we handed out and the title still holds.
+    unsafe { &*this }
+}
+extern "system" fn reading_add_ref(this: *const Reading) -> u32 {
+    reading(this).refs.fetch_add(1, Ordering::Relaxed) + 1
+}
+extern "system" fn reading_release(this: *const Reading) -> u32 {
+    let left = reading(this).refs.fetch_sub(1, Ordering::AcqRel) - 1;
+    if left == 0 {
+        // SAFETY: the last reference is gone; `Ref::new` boxed it.
+        drop(unsafe { Box::from_raw(this.cast_mut()) });
+    }
+    left
+}
+extern "system" fn input_kind(this: *const Reading) -> u32 {
+    reading(this).kind()
+}
+extern "system" fn sequence_number(this: *const Reading, kind: u32) -> u64 {
+    let reading = reading(this);
+    if reading.kind() & kind != 0 {
+        reading.sequence
+    } else {
+        0
+    }
+}
+extern "system" fn reading_timestamp(this: *const Reading) -> u64 {
+    reading(this).timestamp
+}
+extern "system" fn reading_device(this: *const Reading, out: *mut *const Device) {
+    if !out.is_null() {
+        // SAFETY: checked non-null; devices need no reference.
+        unsafe { out.write(reading(this).device) };
+    }
+}
+extern "system" fn key_count(this: *const Reading) -> u32 {
+    match &reading(this).value {
+        Value::Keys(keys) => keys.len() as u32,
+        _ => 0,
+    }
+}
+extern "system" fn key_state(this: *const Reading, count: u32, out: *mut KeyState) -> u32 {
+    let Value::Keys(keys) = &reading(this).value else {
+        return 0;
+    };
+    if out.is_null() {
+        return 0;
+    }
+    let n = keys.len().min(count as usize);
+    // SAFETY: the title passes room for `count` keys.
+    unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), out, n) };
+    n as u32
+}
+extern "system" fn gamepad_state(this: *const Reading, out: *mut PadState) -> bool {
+    let r = reading(this);
+    match &r.value {
+        Value::Pad(state) if !out.is_null() => {
+            // SAFETY: checked non-null.
+            unsafe { out.write(*state) };
+            PAD_DELIVERED_TS.fetch_max(r.timestamp, Ordering::Relaxed);
+            true
+        }
+        _ => false,
+    }
+}
+extern "system" fn mouse_state(this: *const Reading, out: *mut MouseState) -> bool {
+    if let Value::Mouse(state) = &reading(this).value && !out.is_null() {
+        // SAFETY: the caller supplies room for one v0 mouse state.
+        unsafe { out.write(*state) };
+        return true;
+    }
+    false
+}
+/// `GetRawReport`: no raw reports; the out pointer is cleared so a title
+/// never reads a stale one.
+extern "system" fn raw_report(_: *const c_void, out: *mut *mut c_void) -> bool {
+    if !out.is_null() {
+        // SAFETY: the title passes room for a pointer or null.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    false
+}
+
+/// Kinds our devices do not have: no count, no state.
+extern "system" fn nothing(_: *const c_void) -> usize {
+    0
+}
+
+static READING: Table<33> = Table([
+    no_interface as *const (),      // 0x00
+    reading_add_ref as *const (),   // 0x08
+    reading_release as *const (),   // 0x10
+    input_kind as *const (),        // 0x18
+    sequence_number as *const (),   // 0x20
+    reading_timestamp as *const (), // 0x28
+    reading_device as *const (),    // 0x30
+    raw_report as *const (),        // 0x38 raw report
+    nothing as *const (),           // 0x40 controller axes, buttons, switches
+    nothing as *const (),           // 0x48
+    nothing as *const (),           // 0x50
+    nothing as *const (),           // 0x58
+    nothing as *const (),           // 0x60
+    nothing as *const (),           // 0x68
+    key_count as *const (),         // 0x70
+    key_state as *const (),         // 0x78
+    mouse_state as *const (),       // 0x80 mouse
+    nothing as *const (),           // 0x88 touch
+    nothing as *const (),           // 0x90
+    nothing as *const (),           // 0x98 motion
+    nothing as *const (),           // 0xa0 arcade stick
+    nothing as *const (),           // 0xa8 flight stick
+    gamepad_state as *const (),     // 0xb0
+    nothing as *const (),           // 0xb8 racing wheel
+    nothing as *const (),           // 0xc0 UI navigation
+    beyond_reading::<0xc8> as *const (),
+    beyond_reading::<0xd0> as *const (),
+    beyond_reading::<0xd8> as *const (),
+    beyond_reading::<0xe0> as *const (),
+    beyond_reading::<0xe8> as *const (),
+    beyond_reading::<0xf0> as *const (),
+    beyond_reading::<0xf8> as *const (),
+    beyond_reading::<0x100> as *const (),
 ]);
 
 extern "system" fn device_info(this: *const Device) -> *const DeviceInfo {
@@ -1568,7 +1850,196 @@ mod tests {
             This,
             *const Device,
             u32,
+            f32,
+            *mut c_void,
+            *const c_void,
+            *mut u64,
+        ) -> HRESULT;
+        let register = slot::<Register, _>(&hub.object, 0x40);
+        let mut token = 0xdead_beef_u64;
+        assert_eq!(
+            register(
+                &hub.object,
+                std::ptr::null(),
+                0,
+                0.0,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &mut token
+            ),
+            E_NOTIMPL
+        );
+        assert_eq!(token, 0, "the token is cleared");
+    }
+
+    #[test]
+    fn the_stand_in_pad_reads_letters_by_their_place() {
+        // An AZERTY keyboard: the key above S is marked Z, the one left of S is Q.
+        let at = |scan_code, virtual_key| KeyState { scan_code, virtual_key, ..Default::default() };
+        let pad = fallback(&[at(0x11, b'Z'), at(0x1E, b'Q')]);
+        assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (-1.0, 1.0, 0.0));
+        // Its key marked W is in the bottom row, where the left trigger is; the one marked A is
+        // the left shoulder's.
+        let pad = fallback(&[at(0x2C, b'W'), at(0x10, b'A')]);
+        assert_eq!((pad.left_x, pad.left_y, pad.left_trigger), (0.0, 0.0, 1.0));
+        assert_eq!(pad.buttons, LEFT_SHOULDER);
+        // A letter in none of the pad's places presses nothing (Dvorak's S, right of L).
+        assert_eq!(fallback(&[at(0x27, b'S')]), PadState::default());
+        // Keys that are no letters are the same on every layout.
+        assert_eq!(fallback(&[at(0x1C, 0x0D)]).buttons, A);
+    }
+
+    #[test]
+    fn a_host_pad_feeds_the_one_pad_which_never_goes() {
+        let (hub, host) = fake_with(true);
+        let log = Log::default();
+        register(hub, GAMEPAD_KIND, 2, &log);
+        assert_eq!(*log.lock().unwrap(), [(FALLBACK, STATUS_CONNECTED, 0)]);
+        let pad = |hub: &Hub| match &hub.state().slots[FALLBACK].history.back().unwrap().value {
+            Value::Pad(p) => *p,
+            _ => unreachable!(),
+        };
+        host.lock().unwrap().keys = vec![key(b'D')];
+        hub.poll();
+        assert_eq!(pad(hub).left_x, 1.0);
+        // A pad is switched on, in any slot: its input arrives, beside the
+        // keyboard's, and no device comes or goes.
+        host.lock().unwrap().pads[2] = Some(PadState { buttons: A, left_y: -0.5, ..Default::default() });
+        hub.poll();
+        let p = pad(hub);
+        assert_eq!((p.buttons, p.left_x, p.left_y), (A, 1.0, -0.5));
+        let device: *const Device = &hub.devices[FALLBACK];
+        set_rumble(device, &[1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(host.lock().unwrap().rumble, [(2, u16::MAX, 0)]);
+        // And off again.
+        host.lock().unwrap().pads[2] = None;
+        host.lock().unwrap().keys.clear();
+        hub.poll();
+        assert_eq!(pad(hub), PadState::default());
+        assert_eq!(log.lock().unwrap().len(), 1);
+        assert!(!hub.state().slots[2].connected);
+    }
+
+    #[test]
+    fn async_enumeration_waits_for_the_poll_and_unregistering_stops_callbacks() {
+        let (hub, host) = fake();
+        let log = Log::default();
+        let token = register(hub, GAMEPAD_KIND, ASYNC_ENUMERATION, &log);
+        assert!(log.lock().unwrap().is_empty());
+        hub.poll();
+        assert_eq!(*log.lock().unwrap(), [(FALLBACK, STATUS_CONNECTED, 0)]);
+
+        let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
+        assert!(unregister(&hub.object, token, 5000));
+        host.lock().unwrap().pads[0] = Some(PadState::default());
+        hub.poll();
+        assert_eq!(log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unregistering_waits_for_a_running_callback() {
+        use std::sync::atomic::AtomicBool;
+        static INSIDE: AtomicBool = AtomicBool::new(false);
+        static LEAVE: AtomicBool = AtomicBool::new(false);
+        static FROM_INSIDE: AtomicU32 = AtomicU32::new(0);
+        extern "system" fn slow(
+            token: u64,
+            context: *mut c_void,
+            _: *const Device,
+            _: u64,
+            _: u32,
+            _: u32,
+        ) {
+            // From inside its own callback, unregistering fails at once.
+            let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(context, 0x68);
+            if !unregister(context.cast(), token, 0) {
+                FROM_INSIDE.fetch_add(1, Ordering::SeqCst);
+            }
+            INSIDE.store(true, Ordering::SeqCst);
+            while !LEAVE.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let (hub, host) = fake();
+        type Register = extern "system" fn(
+            This,
+            *const Device,
             u32,
+            u32,
+            u32,
+            *mut c_void,
+            Option<DeviceCallback>,
+            *mut u64,
+        ) -> HRESULT;
+        let register = slot::<Register, _>(&hub.object, 0x48);
+        let mut token = 0;
+        let context = (&raw const hub.object).cast_mut().cast();
+        assert_eq!(
+            register(&hub.object, std::ptr::null(), GAMEPAD_KIND, 1, 0, context, Some(slow), &mut token),
+            S_OK
+        );
+        // A pad with input is a device: the registration's callback runs
+        // when it connects.
+        host.lock().unwrap().pads[1] = Some(PadState {
+            buttons: A,
+            ..Default::default()
+        });
+        let poller = std::thread::spawn(|| hub.poll());
+        while !INSIDE.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
+        assert!(!unregister(&hub.object, token, 5000), "times out while it runs");
+        let leave = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            LEAVE.store(true, Ordering::SeqCst);
+        });
+        let start = Instant::now();
+        assert!(unregister(&hub.object, token, u64::MAX), "waits for it");
+        assert!(start.elapsed() >= Duration::from_millis(40));
+        assert_eq!(FROM_INSIDE.load(Ordering::SeqCst), 1);
+        poller.join().unwrap();
+        leave.join().unwrap();
+    }
+
+    #[test]
+    fn devices_are_found_by_id_and_rumble_reaches_the_host() {
+        let (hub, host) = fake();
+        host.lock().unwrap().pads[2] = Some(PadState::default());
+        hub.poll();
+        let device = &hub.devices[2] as *const Device;
+        let info = slot::<extern "system" fn(*const Device) -> *const u8, _>(device, 0x18);
+        // SAFETY: the info has the id at +0x20.
+        let id = unsafe { *(info(device).add(0x20) as *const [u8; 32]) };
+        assert_ne!(id, [0; 32]);
+
+        type Find = extern "system" fn(This, *const [u8; 32], Out) -> HRESULT;
+        let find = slot::<Find, _>(&hub.object, 0x80);
+        let mut out = std::ptr::null();
+        assert_eq!(find(&hub.object, &id, &mut out), S_OK);
+        assert_eq!(out, device.cast());
+        assert_eq!(find(&hub.object, &[1; 32], &mut out), DEVICE_NOT_FOUND);
+        assert!(out.is_null());
+
+        type Rumble = extern "system" fn(*const Device, *const [f32; 4]);
+        let rumble = slot::<Rumble, _>(device, 0x50);
+        rumble(device, &[0.5, 1.0, 1.0, 1.0]);
+        rumble(&hub.devices[FALLBACK], &[1.0; 4]);
+        rumble(device, std::ptr::null());
+        assert_eq!(host.lock().unwrap().rumble, [(2, 32767, 65535), (2, 0, 0)]);
+    }
+
+    /// RegisterSystemButtonCallback (slot 0x50) takes six arguments: the button
+    /// filter comes before the context and the callback. It used to share the
+    /// five-argument keyboard-layout handler, so its fifth argument (the
+    /// title's callback) was taken for the token out: the token was written
+    /// over the title's callback instead of into the title's token.
+    #[test]
+    fn a_system_button_registration_writes_its_token_and_not_the_callback() {
+        let (hub, _host) = fake();
+        type Register = extern "system" fn(
+            This,
+            *const Device,
             u32,
             *mut c_void,
             Option<DeviceCallback>,

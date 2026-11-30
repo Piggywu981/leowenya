@@ -193,27 +193,60 @@ impl Bools {
         }
     }
 
-    fn ite(&mut self, f: Bool, g: Bool, h: Bool) -> Bool {
+    fn known_ite(&self, f: Bool, g: Bool, h: Bool) -> Option<Bool> {
         if f == Bool::TRUE || g == h {
-            return g;
+            return Some(g);
         }
         if f == Bool::FALSE {
-            return h;
+            return Some(h);
         }
         if (g, h) == (Bool::TRUE, Bool::FALSE) {
-            return f;
+            return Some(f);
         }
-        if let Some(&r) = self.memo.get(&(f, g, h)) {
-            return r;
+        self.memo.get(&(f, g, h)).copied()
+    }
+
+    /// Evaluates an if-then-else without making native recursion proportional
+    /// to the ordered decision diagram's depth. Adapted from ghptc's
+    /// trustno1-coder/VIctory-NVIDIA#1103, commit 1a35cb3.
+    fn ite(&mut self, mut f: Bool, mut g: Bool, mut h: Bool) -> Bool {
+        struct Branch {
+            key: (Bool, Bool, Bool),
+            variable: u32,
+            high: (Bool, Bool, Bool),
+            low_result: Option<Bool>,
         }
-        let top = |b: Bool| self.nodes[b.0 as usize].0;
-        let v = top(f).min(top(g)).min(top(h));
-        let ((f0, f1), (g0, g1), (h0, h1)) = (self.split(f, v), self.split(g, v), self.split(h, v));
-        let lo = self.ite(f0, g0, h0);
-        let hi = self.ite(f1, g1, h1);
-        let r = self.mk(v, lo, hi);
-        self.memo.insert((f, g, h), r);
-        r
+
+        let mut pending: Vec<Branch> = Vec::new();
+        'descend: loop {
+            let Some(mut result) = self.known_ite(f, g, h) else {
+                let top = |b: Bool| self.nodes[b.0 as usize].0;
+                let variable = top(f).min(top(g)).min(top(h));
+                let (f0, f1) = self.split(f, variable);
+                let (g0, g1) = self.split(g, variable);
+                let (h0, h1) = self.split(h, variable);
+                pending.push(Branch {
+                    key: (f, g, h),
+                    variable,
+                    high: (f1, g1, h1),
+                    low_result: None,
+                });
+                (f, g, h) = (f0, g0, h0);
+                continue;
+            };
+            while let Some(branch) = pending.last_mut() {
+                if let Some(low) = branch.low_result {
+                    result = self.mk(branch.variable, low, result);
+                    self.memo.insert(branch.key, result);
+                    pending.pop();
+                } else {
+                    branch.low_result = Some(result);
+                    (f, g, h) = branch.high;
+                    continue 'descend;
+                }
+            }
+            return result;
+        }
     }
 
     fn and(&mut self, a: Bool, b: Bool) -> Bool {
@@ -792,6 +825,9 @@ impl<'a> Lanes<'a> {
             .iter()
             .enumerate()
             .map(|(n, block)| {
+                // Reachability is fixed within the block. Vector instructions
+                // with the same EXEC therefore need the same guard.
+                let mut last_guard = None;
                 block
                     .insts
                     .iter()
@@ -801,8 +837,16 @@ impl<'a> Lanes<'a> {
                         | (_, Fields::Sop { .. } | Fields::Sopp { .. } | Fields::Smem { .. }) => {
                             None
                         }
-                        (&Some(e), _) if b.implies(cond[n], e) => None,
-                        (&Some(e), _) => Some(b.given(e, cond[n])),
+                        (&Some(e), _) => {
+                            if let Some((prev, guard)) = last_guard
+                                && prev == e
+                            {
+                                return guard;
+                            }
+                            let guard = (!b.implies(cond[n], e)).then(|| b.given(e, cond[n]));
+                            last_guard = Some((e, guard));
+                            guard
+                        }
                     })
                     .collect()
             })
@@ -897,6 +941,19 @@ impl<'a> Lanes<'a> {
         if let Some(&m) = self.other.get(&k) {
             return (m, false);
         }
+        // A scalar pair can be parked in two VGPR lanes and restored one
+        // dword at a time. The spill pass turns these into scalar moves.
+        // Recover the original lane predicate only when the two words
+        // still come from the same known mask, in their original order.
+        if self.p.wave64 {
+            let source = (self.move_source(k.0), self.move_source(k.1));
+            if source != k
+                && let Some(&m) = self.masks.get(&source)
+            {
+                self.masks.insert(k, m);
+                return (m, true);
+            }
+        }
         let p = self.p;
         let (m, derived) = match self.join(k) {
             Some(join) => join,
@@ -937,6 +994,20 @@ impl<'a> Lanes<'a> {
         };
         cache.insert(k, m);
         (m, derived)
+    }
+
+    fn move_source(&self, mut value: Value) -> Value {
+        while let Some(&(b, i)) = self.defs.get(&value) {
+            let inst = &self.p.blocks[b].insts[i];
+            let [(Reg::S(_), source)] = inst.reads.as_slice() else {
+                break;
+            };
+            if inst.name() != "s_mov_b32" {
+                break;
+            }
+            value = *source;
+        }
+        value
     }
 
     /// A mask joined by phis at a block entry, and whether a mask coming in
@@ -1575,6 +1646,37 @@ mod tests {
         assert_eq!(s.guards[0][0], None, "the compare runs in every lane");
         let g = s.guards[0][1].expect("guard");
         assert!(matches!(s.bools.support(g)[..], [Atom::Lane(_)]));
+    }
+
+    #[test]
+    fn guards_follow_exec_and_block_reachability() {
+        let p = build(
+            &[
+                0x7DA4_0080, // v_cmpx_eq_u32 exec, 0, v0
+                0x7E02_0280, // v_mov_b32 v1, 0
+                0x7E04_0280, // v_mov_b32 v2, 0
+                0xBF88_0005, // s_cbranch_execz -> end
+                0x7E06_0280, // v_mov_b32 v3, 0
+                0x7DA4_0880, // v_cmpx_eq_u32 exec, 0, v4
+                0x7E06_0280, // v_mov_b32 v3, 0
+                0xBE82_0480, // s_mov_b64 s[2:3], 0
+                0x7E0A_0280, // v_mov_b32 v5, 0
+                S_ENDPGM,
+            ],
+            true,
+        );
+        let s = structure(&p).unwrap();
+        let lane = |block: usize, i: usize| {
+            Atom::Lane(p.blocks[block].insts[i].write(Reg::S(EXEC)).unwrap())
+        };
+        let a = s.guards[0][1].unwrap();
+        let b = s.guards[1][2].unwrap();
+        assert_eq!(s.bools.node(a), Some((lane(0, 0), Bool::FALSE, Bool::TRUE)));
+        assert_eq!(s.guards[0], [None, Some(a), Some(a), None]);
+        // The fallthrough already implies the first compare. Only the second
+        // compare needs testing, and the scalar move never needs a guard.
+        assert_eq!(s.bools.node(b), Some((lane(1, 1), Bool::FALSE, Bool::TRUE)));
+        assert_eq!(s.guards[1], [None, None, Some(b), None, Some(b)]);
     }
 
     #[test]

@@ -31,8 +31,18 @@ mod draw;
 #[cfg(windows)]
 mod heap_worker;
 pub mod dxgi;
+#[cfg(windows)]
+mod external;
 pub mod fence;
 pub mod frame;
+#[cfg(all(windows, feature = "diagnostics"))]
+mod book;
+#[cfg(windows)]
+mod gpudetile;
+#[cfg(windows)]
+mod heap_marks;
+#[cfg(windows)]
+pub mod heap_hooks;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]
@@ -48,7 +58,15 @@ pub mod pipeline;
 mod primitive;
 pub mod query;
 pub mod queue;
+#[cfg(all(windows, feature = "diagnostics"))]
+pub mod replay;
+#[cfg(windows)]
+mod residency;
+mod fetchmem;
+mod memguard;
+mod compilemem;
 pub mod resource;
+pub mod save_share;
 pub mod root;
 #[cfg(windows)]
 mod sampler;

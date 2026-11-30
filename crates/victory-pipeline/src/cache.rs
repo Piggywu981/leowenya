@@ -1,5 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use anyhow::{Context, Result};
 
@@ -21,6 +23,51 @@ impl CacheKey {
 
     pub fn to_hex(&self) -> String {
         self.0.to_hex().to_string()
+    }
+}
+
+// Only in-flight keys occupy the registry. A hit never takes this lock.
+type Gate = Mutex<()>;
+type Gates = HashMap<PathBuf, Weak<Gate>>;
+
+fn gates() -> &'static Mutex<Gates> {
+    static GATES: OnceLock<Mutex<Gates>> = OnceLock::new();
+    GATES.get_or_init(Mutex::default)
+}
+
+/// A lease keeps the per-output gate alive while the caller is working or
+/// waiting. The registry lock is never held during conversion or file I/O.
+struct Flight {
+    path: PathBuf,
+    gate: Option<Arc<Gate>>,
+}
+
+impl Flight {
+    fn acquire(path: &Path) -> Self {
+        let mut entries = gates().lock().unwrap_or_else(|e| e.into_inner());
+        let gate = entries.get(path).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let gate = Arc::new(Mutex::new(()));
+            entries.insert(path.to_owned(), Arc::downgrade(&gate));
+            gate
+        });
+        Self { path: path.to_owned(), gate: Some(gate) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.gate.as_ref().expect("live lease").lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        // Drop the strong reference while the registry is locked. Otherwise
+        // two simultaneous final drops could both observe another owner and
+        // leave a dead entry behind.
+        let mut entries = gates().lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.gate.take());
+        if entries.get(&self.path).is_some_and(|gate| gate.strong_count() == 0) {
+            entries.remove(&self.path);
+        }
     }
 }
 
@@ -52,6 +99,27 @@ impl Cache {
             tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache hit");
             return Ok(path);
         }
+        // Hash-identical misses in the same cache share one conversion.
+        // Canonicalize the existing root so independent Cache instances and
+        // root aliases converge, without changing the returned path.
+        let gate_path = std::fs::canonicalize(&self.root)?
+            .join(path.strip_prefix(&self.root).expect("cache key is under root"));
+        let flight = Flight::acquire(&gate_path);
+        let _guard = flight.lock();
+        // A preceding converter may have published while we were waiting.
+        if path.is_file() {
+            return Ok(path);
+        }
+        Self::publish(&path, converter, input)?;
+        Ok(path)
+    }
+
+    /// Convert and atomically publish without looking for an existing entry.
+    pub fn convert_and_store(&self, key: &CacheKey, converter: &dyn Converter, input: &[u8]) -> Result<()> {
+        Self::publish(&self.path_for(key), converter, input)
+    }
+
+    fn publish(path: &Path, converter: &dyn Converter, input: &[u8]) -> Result<()> {
         let output = converter
             .convert(input)
             .with_context(|| format!("converter {} v{}", converter.id(), converter.version()))?;
@@ -74,11 +142,49 @@ impl Cache {
     }
 }
 
-fn tempfile_in(dir: &Path) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
+fn publish_staging(
+    staging: &Path,
+    destination: &Path,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Err(error) = rename(staging, destination) {
+        let _ = std::fs::remove_file(staging);
+        // Another publisher may have won the rename race (notably on Windows).
+        // Return its file to the existing decode validation, but do not hide
+        // the rename error when no regular file was published.
+        if destination.is_file() {
+            return Ok(());
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn tempfile_in(dir: &Path) -> io::Result<(PathBuf, File)> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".tmp-{}-{n}", std::process::id()))
+    create_tempfile_in(dir, &COUNTER)
+}
+
+fn create_tempfile_in(dir: &Path, counter: &AtomicU64) -> io::Result<(PathBuf, File)> {
+    // An interrupted writer can leave a file behind, and process IDs are
+    // reused. Keep it intact and try a new name rather than failing a miss.
+    for _ in 0..128 {
+        let n = counter.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(".tmp-{}-{n}", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique cache staging file after 128 attempts",
+    ))
 }
 
 #[cfg(test)]

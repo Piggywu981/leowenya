@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::mem::offset_of;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
+use crate::object::{self, E_INVALIDARG, E_NOTIMPL, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
 const PIPELINE_IIDS: [Iid; 4] = [
@@ -659,7 +659,14 @@ fn hand_out(
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });
-    object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out)
+    #[cfg(windows)]
+    let pointer = std::ptr::from_ref(&*pipeline) as usize;
+    let result = object::hand_out(PIPELINE, pipeline, iid, &PIPELINE_IIDS, out);
+    #[cfg(windows)]
+    if let Some(trace) = trace {
+        trace.record(if result == crate::object::S_OK { pointer } else { 0 }, result);
+    }
+    result
 }
 
 /// Device method.
@@ -691,6 +698,10 @@ pub(crate) extern "system" fn create_compute(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    compute(desc, iid, out, false)
+}
+
+fn compute(desc: *const ComputeHead, iid: *const Iid, out: *mut This, _extended: bool) -> HRESULT {
     // SAFETY: the title passes a description (null is tolerated).
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
@@ -814,14 +825,88 @@ extern "system" fn release(this: This) -> u32 {
     object::release_boxed::<Pipeline>(this)
 }
 
+/// `GetInformationX(type, options, blob)` (0x58): the console
+/// driver's facts about the pipeline's own native shader, its scratch size
+/// per wave (type 0) or its symbol table (type 1). The host's translated
+/// shaders have neither, so this fails with the blob null, as `_Out_`
+/// asks (the generic stub left it as the caller had it); each type is
+/// logged once. AMD's upscaler asks on Series S.
+extern "system" fn information_x(
+    _: This,
+    kind: u32,
+    _options: u64,
+    out: *mut *mut std::ffi::c_void,
+) -> HRESULT {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    if !out.is_null() {
+        // SAFETY: the caller's out pointer.
+        unsafe { out.write(std::ptr::null_mut()) };
+    }
+    if kind < 32 && ASKED.fetch_or(1 << kind, Ordering::Relaxed) & (1 << kind) == 0 {
+        tracing::info!(
+            kind,
+            "GetInformationX: the console shader's information is not known here"
+        );
+    }
+    object::E_NOTIMPL
+}
+
 /// IUnknown 3, object 4, device child 1, pipeline 3.
 static FUNCTIONS: Table<24> = {
     let mut f = object::d3d12_object(object::missing_table::<PIPELINE, 24>());
     f[0] = query as *const ();
     f[2] = release as *const ();
     f[7] = object::parent_device as *const (); // 0x38
+    f[11] = information_x as *const (); // 0x58
     Table(f)
 };
+const _: () = assert!(object::slots(&FUNCTIONS) >= object::console_slots::PIPELINE);
+
+#[cfg(windows)]
+pub(crate) mod host;
+#[cfg(windows)]
+pub mod known;
+#[cfg(windows)]
+mod library;
+#[cfg(windows)]
+pub(crate) mod loose_trace;
+#[cfg(windows)]
+mod make;
+#[cfg(windows)]
+pub(crate) mod samplers;
+#[cfg(windows)]
+pub(crate) mod refused;
+
+/// Lets the pipeline library's mapped file go from memory when no pipeline
+/// has loaded for a while (`library::trim`); called by the host's sweep.
+#[cfg(windows)]
+pub(crate) fn trim_library() {
+    library::trim();
+}
+
+/// The pipeline library's part of the report when the host device is
+/// removed (`library::removal_note`).
+#[cfg(windows)]
+pub(crate) fn library_removal_note() -> String {
+    library::removal_note()
+}
+
+/// Keeps compiled host pipelines, and the list of title pipelines to start
+/// early, in `dir` (a folder of the cache) across runs.
+#[cfg(windows)]
+pub fn use_pipeline_cache(dir: std::path::PathBuf) {
+    library::use_pipeline_cache(dir);
+}
+
+/// Saves the pipeline cache now if anything was added (at the end of a
+/// title's run: a library grown too large is rebuilt with the pipelines the
+/// run used, `library::finish`).
+#[cfg(windows)]
+pub fn save_pipeline_cache() {
+    refused::summary(true);
+    library::finish();
+}
 
 #[cfg(windows)]
 pub(crate) mod host;

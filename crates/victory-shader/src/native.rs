@@ -1,14 +1,14 @@
 //! Native GFX10 programs that the console compiler stores in a `DXIL` part.
 //!
 //! An `XDAT` index after the program header lists blobs stored around the
-//! bitcode; one or more of them hold native programs, zlib-packed (a vertex
-//! shader can carry two: compiled for use with and without a geometry
-//! shader). Layout as observed in shipped titles (index offsets are relative
-//! to the part data):
+//! bitcode. Native program blobs are either raw or zlib-packed. A vertex
+//! shader can carry two, compiled for use with and without a geometry shader.
+//! Index offsets are relative to the part data.
 //!
 //! ```text
 //! +0x18 "XDAT"  u32 entry count, u32 (0x24 seen), then per entry:
 //!               u32 kind, u32 offset, u32 size
+//! kind 0x0c     raw FSSM blob
 //! kind 0x0d     "XBCH" u32 version (3), u64 packed size, u64 unpacked size,
 //!               zlib stream
 //! unpacked      "FSSM" u32 version (0x101), u64 payload size, payload
@@ -68,11 +68,14 @@
 //! 0x12 16-byte blobs (0x10 is the shader hash).
 //! Unknown versions are rejected so a format change shows up as an error.
 
+use std::borrow::Cow;
+
 use crate::ShaderError::{self, Malformed};
 use crate::dxbc::{u32_at, u64_at};
 
 const XDAT_OFFSET: usize = 0x18;
 const MAX_XDAT_ENTRIES: usize = 64;
+const KIND_NATIVE_UNPACKED: u32 = 0x0c;
 const KIND_NATIVE: u32 = 0x0d;
 const XBCH_VERSION: u32 = 3;
 const XBCH_HEADER: usize = 0x18;
@@ -411,6 +414,9 @@ pub struct UsedResource {
 
 /// The native programs in a `DXIL` part's data; empty for the PC layout.
 pub fn native_programs(part: &[u8]) -> Result<Vec<NativeProgram>, ShaderError> {
+    if part.starts_with(b"FSPX") {
+        return Ok(vec![fspx_program(part)?]);
+    }
     if part.get(XDAT_OFFSET..XDAT_OFFSET + 4) != Some(b"XDAT") {
         return Ok(Vec::new());
     }
@@ -421,15 +427,245 @@ pub fn native_programs(part: &[u8]) -> Result<Vec<NativeProgram>, ShaderError> {
     let mut out = Vec::new();
     for i in 0..count {
         let at = XDAT_OFFSET + 12 + 12 * i;
-        if u32_at(part, at)? != KIND_NATIVE {
+        let kind = u32_at(part, at)?;
+        if !matches!(kind, KIND_NATIVE_UNPACKED | KIND_NATIVE) {
             continue;
         }
         let offset = u32_at(part, at + 4)?.into();
         let size = u32_at(part, at + 8)?.into();
         let blob = bytes(part, offset, size).ok_or(Malformed("XDAT entry out of bounds"))?;
-        out.extend(programs(&unpack(blob)?)?);
+        if kind == KIND_NATIVE {
+            out.extend(programs(&unpack(blob)?)?);
+        } else {
+            out.extend(programs(blob)?);
+        }
     }
     Ok(out)
+}
+
+/// The compute program of an `ACCC` part, which a container carries in place
+/// of `DXIL` when another compiler made the native code (the AMD
+/// FidelityFX upscaler's shaders). Layout as observed (offsets from "FSPX"):
+///
+/// ```text
+/// +0x00 "FSPX" u32 version (1), u32 entry count, u32 size; entries of 16 B
+///       from +0x10: u32 kind, u32 offset, u32 size, u32 0
+/// kind 0  pipeline registers, 0x1c B: +0x0c u16 x3 thread-group size,
+///         +0x12 u16 flags (bit 4 wave32), +0x14 COMPUTE_PGM_RSRC1,
+///         +0x18 COMPUTE_PGM_RSRC2
+/// kind 1  pipeline metadata (a hash); kind 6 the GFX10 code
+/// kind 7  program metadata: u32 0x403, u32 size - 0x14, u32 code dwords,
+///         u64 0, u8 0x40, u8 first user-data dword, u8 count of 0x41
+///         records, u8 0; then 32-byte records from +0x18, each a u32 tag:
+///   0x41  a resource the code reads: u8 resource type (as FSSM's used
+///         entries), u8 root type, u16 0, u32 table offset (dwords), u32
+///         register, u32 view dimension (1 buffer, 4 2D, 0 root view),
+///         u8 descriptor dwords, u8 user-data dword, u8 root slot, u8 0,
+///         u32 -1, u32 0
+///   0x42  a view declaration: u32 0, u8 1, u8 class (0 SRV, 1 UAV),
+///         u8 resource kind (DXIL's), u8 0, u32 register
+///   0x43  the shader hash (16 B); the last record
+/// ```
+pub fn fspx_program(part: &[u8]) -> Result<NativeProgram, ShaderError> {
+    if u32_at(part, 4)? != FSPX_VERSION {
+        return Err(Malformed("unknown FSPX version"));
+    }
+    let count = u32_at(part, 8)? as usize;
+    if count > MAX_XDAT_ENTRIES {
+        return Err(Malformed("implausible FSPX entry count"));
+    }
+    let entry = |kind: u32| -> Result<&[u8], ShaderError> {
+        for i in 0..count {
+            let at = FSPX_HEADER + 16 * i;
+            if u32_at(part, at)? == kind {
+                let (offset, size) = (u32_at(part, at + 4)?, u32_at(part, at + 8)?);
+                return bytes(part, offset.into(), size.into())
+                    .ok_or(Malformed("FSPX entry out of bounds"));
+            }
+        }
+        Err(Malformed("FSPX entry missing"))
+    };
+    let packet = entry(FSPX_PACKET)?;
+    let code = entry(FSPX_CODE)?;
+    let meta = entry(FSPX_METADATA)?;
+    if u32_at(meta, 8)? as usize * 4 != code.len() {
+        return Err(Malformed("FSPX code size disagrees"));
+    }
+    let wave64 = u16_at(packet, PACKET_FLAGS)? & PACKET_WAVE32 == 0;
+    // VGPRs in granules of 4 (wave64) or 8 (wave32).
+    let granules = (u32_at(packet, PACKET_RSRC1)? & 0x3F) + 1;
+    let vgprs = (granules * if wave64 { 4 } else { 8 }).min(256) as u16;
+    let threads = |i: usize| u16_at(packet, PACKET_THREADS + 2 * i).map(u32::from);
+    let (layout, used) = records(meta, FSPX_RECORDS)?;
+    Ok(NativeProgram {
+        stage: HwStage::Cs,
+        wave64,
+        vgprs,
+        layout,
+        used,
+        io: StageIo::Cs(ComputeIo {
+            rsrc2: u32_at(packet, PACKET_RSRC2)?,
+            threads: [threads(0)?, threads(1)?, threads(2)?],
+        }),
+        code: code.to_vec(),
+    })
+}
+
+/// The 0x41 records of program metadata from `from` on, as root parameters
+/// and the descriptors read; 0x42 records are skipped, a 0x43 record ends them.
+fn records(meta: &[u8], from: usize) -> Result<(Vec<RootParam>, Vec<UsedResource>), ShaderError> {
+    let mut layout: Vec<RootParam> = Vec::new();
+    let mut used = Vec::new();
+    for e in meta.get(from..).unwrap_or(&[]).as_chunks::<FSPX_RECORD>().0 {
+        match e[0] {
+            0x41 => {}
+            0x42 => continue,
+            0x43 => break,
+            _ => return Err(Malformed("unknown FSPX metadata record")),
+        }
+        let root = RootType::from_raw(e[5].into());
+        let u = UsedResource {
+            kind: match e[4] {
+                0 => ResourceType::Srv,
+                1 => ResourceType::Sampler,
+                2 => ResourceType::Cbv,
+                3 => ResourceType::Uav,
+                n => ResourceType::Other(n),
+            },
+            root,
+            table_offset_dwords: le32(e, 8),
+            lower_bound: le32(e, 12),
+            stride: 0,
+            dwords: e[20],
+            user_data: e[21],
+            slot: e[22],
+        };
+        let sgprs = match root {
+            RootType::Table => 1,
+            RootType::Descriptor => 2,
+            // Root constants: the descriptor dwords field counts them.
+            RootType::Constants => u32::from(e[20]),
+            // The code holds its words; no user data.
+            RootType::ImmediateSampler => 0,
+            _ => return Err(Malformed("an FSPX resource of an unknown root type")),
+        };
+        if sgprs > 0 && !layout.iter().any(|p| p.slot == u.slot) {
+            layout.push(RootParam {
+                root,
+                table_offset_dwords: 0,
+                sgprs,
+                base_register: u.lower_bound,
+                user_data: u.user_data,
+                slot: u.slot,
+            });
+        }
+        used.push(u);
+    }
+    Ok((layout, used))
+}
+
+/// Program metadata handed over on its own, outside a container (device
+/// methods 0x1c8 and 0x218). The records are FSPX kind 7's; the header is
+/// shorter, as observed in one title:
+///
+/// ```text
+/// version 2  u32 2, u32 size - 0xc, u32 code dwords, u8 0x40, u8 first
+///            user-data dword, u8 count of 0x41 records, u8 0; records
+///            from +0x10 (graphics stages)
+/// version 3  u32 3, u32 size - 0x14, u32 code dwords (0 seen), u32 0,
+///            16 bytes not decoded, u32 x6 not decoded; records from +0x38
+///            (the compute stage)
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LooseMetadata {
+    pub version: u32,
+    /// 0 when the metadata does not say.
+    pub code_dwords: u32,
+    pub layout: Vec<RootParam>,
+    pub used: Vec<UsedResource>,
+    /// Where the records start.
+    records: usize,
+}
+
+pub fn loose_metadata(meta: &[u8]) -> Result<LooseMetadata, ShaderError> {
+    let version = u32_at(meta, 0)?;
+    let (head, from) = match version {
+        2 => (0xc, 0x10),
+        3 => (0x14, 0x38),
+        _ => return Err(Malformed("unknown loose metadata version")),
+    };
+    if u32_at(meta, 4)? as usize + head != meta.len() {
+        return Err(Malformed("loose metadata size disagrees"));
+    }
+    let (layout, used) = records(meta, from)?;
+    Ok(LooseMetadata {
+        version,
+        code_dwords: u32_at(meta, 8)?,
+        layout,
+        used,
+        records: from,
+    })
+}
+
+/// A container holding a compute program handed over as loose parts: the
+/// pipeline registers (FSPX kind 0's 0x1c bytes), the code, and the program
+/// metadata ([`loose_metadata`]). The parts go into an `ACCC` part as the
+/// FSPX layout [`fspx_program`] reads, so the program takes the path a
+/// container's does. Refused unless the registers name a thread group of
+/// at most 1024 threads and the SGPRs it starts with, since a guessed one
+/// would run the code wrong.
+pub fn loose_compute(packet: &[u8], code: &[u8], meta: &[u8]) -> Result<Vec<u8>, ShaderError> {
+    if packet.len() != 0x1c {
+        return Err(Malformed("loose pipeline registers of an unknown size"));
+    }
+    let threads: u32 = (0..3)
+        .map(|i| u16_at(packet, PACKET_THREADS + 2 * i).map(u32::from))
+        .product::<Result<u32, _>>()?;
+    if threads == 0 || threads > 1024 || u32_at(packet, PACKET_RSRC2)? == 0 {
+        return Err(Malformed("loose pipeline registers without a thread group"));
+    }
+    let m = loose_metadata(meta)?;
+    // Code blobs are padded with s_code_end to 0x40 bytes.
+    let dwords = match m.code_dwords {
+        0 => code.len() / 4,
+        n => n as usize,
+    };
+    let code = code.get(..dwords * 4).ok_or(Malformed("loose code shorter than its metadata"))?;
+    let records = &meta[m.records..];
+    let mut kind7 = Vec::with_capacity(FSPX_RECORDS + records.len());
+    kind7.extend(0x403u32.to_le_bytes());
+    kind7.extend(((FSPX_RECORDS + records.len() - 0x14) as u32).to_le_bytes());
+    kind7.extend((dwords as u32).to_le_bytes());
+    kind7.extend([0; 8]);
+    kind7.extend([0x40, 0, 0, 0]);
+    kind7.extend(records);
+    let parts: [(u32, &[u8]); 3] = [(FSPX_PACKET, packet), (FSPX_CODE, code), (FSPX_METADATA, &kind7)];
+    let mut fspx = Vec::new();
+    fspx.extend(b"FSPX");
+    fspx.extend(FSPX_VERSION.to_le_bytes());
+    fspx.extend((parts.len() as u32).to_le_bytes());
+    fspx.extend([0; 4]);
+    let mut offset = FSPX_HEADER + 16 * parts.len();
+    for (kind, data) in parts {
+        for v in [kind, offset as u32, data.len() as u32, 0] {
+            fspx.extend(v.to_le_bytes());
+        }
+        offset += data.len().next_multiple_of(4);
+    }
+    for (_, data) in parts {
+        fspx.extend(data);
+        fspx.resize(fspx.len().next_multiple_of(4), 0);
+    }
+    let size = fspx.len() as u32;
+    fspx[12..16].copy_from_slice(&size.to_le_bytes());
+    fspx_program(&fspx)?;
+    Ok(crate::dxbc::build(&[(crate::FourCC::ACCC, &fspx)]))
+}
+
+fn u16_at(data: &[u8], at: usize) -> Result<u16, ShaderError> {
+    data.get(at..at + 2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .ok_or(Malformed("FSPX data out of bounds"))
 }
 
 fn unpack(blob: &[u8]) -> Result<Vec<u8>, ShaderError> {
@@ -807,6 +1043,117 @@ mod tests {
             out.extend_from_slice(blob);
         }
         out
+    }
+
+    #[test]
+    fn nv06_linked_pixel_preserves_mask_metadata() {
+        use crate::dxbc::{Container, FourCC};
+        use crate::emit::{self, USER_PIXEL_MASK};
+
+        let words = [
+            0x7E00_02F2u32,
+            0x7E02_02F2,
+            0x7E04_02F2,
+            0x7E06_02F2,
+            0xF800_180F,
+            0x0302_0100,
+            0xBF81_0000,
+        ];
+
+        let code: Vec<u8> = words
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+
+        let mut blob = fssm(&[(HwStage::Ps, &code)]);
+        let stage = stage_data_at(&blob, HwStage::Ps);
+
+        blob[stage + PS_INPUT_ADDR..][..4]
+            .copy_from_slice(&(1u32 << 1).to_le_bytes());
+
+        let native = part(&[(KIND_NATIVE, &xbch(&blob))]);
+
+        // One four-component float SV_Target signature row.
+        let mut output = Vec::new();
+
+        for value in [1u32, 8, 0, 40, 0, 64, 3, 0] {
+            output.extend_from_slice(&value.to_le_bytes());
+        }
+
+        output.extend_from_slice(&[15, 0, 0, 0]);
+        output.extend_from_slice(&0u32.to_le_bytes());
+        output.extend_from_slice(b"SV_Target\0");
+
+        let bytes = crate::dxbc::build(&[
+            (FourCC::DXIL, &native),
+            (FourCC::OSG1, &output),
+        ]);
+
+        let plain = emit::translate(&bytes).expect("plain pixel");
+        let linked = emit::link_pixel(&bytes).expect("linked pixel");
+
+        let masked = emit::with_pixel_mask(|| {
+            emit::translate(&bytes)
+        }).expect("masked pixel");
+
+        let linked_masked = emit::with_pixel_mask(|| {
+            emit::link_pixel(&bytes)
+        }).expect("linked masked pixel");
+
+        let has_mask = |shader: &emit::HostShader| {
+            shader.user_data.iter().any(|u| {
+                u.root == RootType::Other(USER_PIXEL_MASK)
+            })
+        };
+
+        assert!(!has_mask(&plain));
+        assert!(!has_mask(&linked));
+        assert!(has_mask(&masked));
+        assert!(has_mask(&linked_masked));
+
+        // Linking must preserve the original root-data ABI.
+        assert_eq!(plain.user_data, linked.user_data);
+        assert_eq!(masked.user_data, linked_masked.user_data);
+
+        assert_eq!(masked.root_cbvs, linked_masked.root_cbvs);
+        assert_eq!(masked.root_srvs, linked_masked.root_srvs);
+        assert_eq!(masked.root_uavs, linked_masked.root_uavs);
+        assert_eq!(masked.samplers, linked_masked.samplers);
+        assert_eq!(masked.static_samplers, linked_masked.static_samplers);
+        assert_eq!(masked.root_indexed_views, linked_masked.root_indexed_views);
+
+        assert_ne!(linked.dxil, linked_masked.dxil);
+
+        for shader in [&plain, &linked, &masked, &linked_masked] {
+            let container = Container::parse(&shader.dxil)
+                .expect("valid DXIL container");
+
+            assert!(container.part(FourCC::DXIL).is_some());
+            assert!(container.part(FourCC::PSV0).is_some());
+        }
+
+        // Scoped settings must not leak into later translations.
+        let after = emit::link_pixel(&bytes).expect("linked pixel again");
+        assert_eq!(linked, after);
+
+        #[cfg(windows)]
+        {
+            if let Ok(mut validator) = emit::validator::Validator::load(
+                emit::validator::Validator::default_path().as_deref(),
+            ) {
+                for shader in [&plain, &linked, &masked, &linked_masked] {
+                    let mut dxil = shader.dxil.clone();
+                    validator.validate(&mut dxil)
+                        .expect("DXIL validation");
+                }
+
+                eprintln!("NV06_DXIL_VALIDATOR_PASS");
+            } else {
+                eprintln!("NV06_DXIL_VALIDATOR_UNAVAILABLE");
+            }
+        }
+
+        eprintln!("NV06_TRANSLATION_COMPOSITION_PASS");
     }
 
     #[test]
