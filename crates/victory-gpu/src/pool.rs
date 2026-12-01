@@ -37,6 +37,10 @@ const SPARE_KEPT: usize = 64;
 /// this cache to 128 MiB of host RAM while idle;
 /// host-memory pressure reduces it further to one block or none.
 const STAGING_KEPT: usize = 2;
+/// Bytes of a texture block in the PC's memory ([`texture_pc`]): smaller
+/// than [`BLOCK`], so that one comes back whole sooner and the commit
+/// charge of a host under pressure does not hold 64 MiB at a time.
+const PC_BLOCK: u64 = 16 << 20;
 /// How many are kept now.
 static SPARES: AtomicUsize = AtomicUsize::new(SPARE);
 // CPU-visible pools must never inherit the texture/VRAM spare budget on
@@ -64,6 +68,14 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
         if let Ok(mut pool) = textures.try_lock() {
             pool.reclaim(tick, texture_limit, true);
         }
+    }
+    // The blocks of textures in the PC's memory are the PC's RAM: they go by
+    // the commit charge, not the card's. Ported from
+    // readmet3xt-lab/foxhound (GPL-3.0-or-later), commit 4349ab56's
+    // neighbourhood.
+    if let Ok(mut pool) = PC_TEXTURES.try_lock() {
+        let pc_limit = if critical { 0 } else if pressure || host_low { 1 } else { SPARE };
+        pool.reclaim(tick, pc_limit, true);
     }
     if let Ok(mut pool) = STAGING.try_lock() {
         pool.reclaim(tick, staging_limit, true);
@@ -593,6 +605,10 @@ static TEXTURES: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE_KEPT));
 /// Blocks of their own for the textures placed at multiples of 4 KiB
 /// ([`small_placement`], [`small_apart`]).
 static SMALL: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE_KEPT));
+/// Blocks of textures made in the PC's memory ([`texture_pc`]): the PC's
+/// RAM, not the card's, so they are kept apart from the blocks above and
+/// their own bytes never count against the card.
+static PC_TEXTURES: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE));
 
 /// Whether the textures placed at multiples of 4 KiB are cut from blocks of
 /// their own, never beside a texture of 64 KiB multiples
@@ -1227,6 +1243,75 @@ pub(crate) unsafe fn texture(
     if !on() {
         return None;
     }
+    // SAFETY: the caller's contract.
+    unsafe { texture_in(Location::Card, device, desc, state) }
+}
+
+/// A texture of `desc` like [`texture`], but in the PC's memory: the card
+/// reads it over the bus, slower to sample than one of its own, and it does
+/// not take the card's memory. For a texture that would otherwise wait for
+/// room it does not get.
+///
+/// Ported from readmet3xt-lab/foxhound (`resource.rs` `textures_in_pc`,
+/// `pool.rs` `texture_pc`; GPL-3.0-or-later). There, on a card at its line,
+/// the faces and some surfaces of the first scene stayed black while 2,700
+/// textures waited; read from the PC's memory they were slower to sample,
+/// not black, and the frame rate matched the run without them.
+///
+/// # Safety
+/// `desc` is a valid description.
+pub(crate) unsafe fn texture_pc(
+    device: &ID3D12Device,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: D3D12_RESOURCE_STATES,
+) -> Option<ID3D12Resource> {
+    // A switch of its own: the pool of the card's blocks may be off while
+    // this one is asked for.
+    // SAFETY: the caller's contract.
+    unsafe { texture_in(Location::Pc, device, desc, state) }
+}
+
+/// Where [`texture_in`] puts a texture: in the card's blocks, or in blocks
+/// of the PC's memory ([`texture_pc`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Location {
+    Card,
+    Pc,
+}
+
+impl Location {
+    fn pool(self) -> (&'static Mutex<Pool<ID3D12Heap>>, u64, D3D12_HEAP_PROPERTIES) {
+        match self {
+            Location::Card => (&TEXTURES, BLOCK, D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }),
+            // No CPU page: the card reads it, no one maps it.
+            Location::Pc => (
+                &PC_TEXTURES,
+                PC_BLOCK,
+                D3D12_HEAP_PROPERTIES {
+                    Type: D3D12_HEAP_TYPE_CUSTOM,
+                    CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE,
+                    MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+                    ..Default::default()
+                },
+            ),
+        }
+    }
+}
+
+/// [`texture`] or [`texture_pc`], by `where`: the pieces of both come from
+/// [`take_from`], and the tags of what was taken from is given back to.
+///
+/// # Safety
+/// `desc` is a valid description.
+unsafe fn texture_in(
+    place: Location,
+    device: &ID3D12Device,
+    desc: *const D3D12_RESOURCE_DESC,
+    state: D3D12_RESOURCE_STATES,
+) -> Option<ID3D12Resource> {
+    if place == Location::Card && !on() {
+        return None;
+    }
     // Small textures lie at multiples of 4 KiB where the host allows it
     // (the top mip is 64 KiB at most) and [`small_placement`] says so: 64 KiB
     // each otherwise.
@@ -1244,7 +1329,7 @@ pub(crate) unsafe fn texture(
     }
     // For the census ([`stats_on`]): what its piece would be at multiples of
     // 4 KiB, if it does not lie at those and the host would have it there.
-    let small = if stats_on() && info.Alignment > u64::from(D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT) {
+    let small = if place == Location::Card && stats_on() && info.Alignment > u64::from(D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT) {
         // SAFETY: the caller's description.
         let mut at = unsafe { *desc };
         at.Alignment = u64::from(D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT);
@@ -1254,12 +1339,19 @@ pub(crate) unsafe fn texture(
     } else {
         0
     };
-    let (pool, _) = pool_for(info.Alignment.max(1), small_apart());
+    let (pool, block_size, heap_props) = place.pool();
+    let pool = if place == Location::Card {
+        // Small textures have blocks of their own ([`small_apart`]).
+        let (pool, _) = pool_for(info.Alignment.max(1), small_apart());
+        pool
+    } else {
+        pool
+    };
     #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
     let (piece, heap, again) = take_from(pool, info.SizeInBytes, info.Alignment.max(1), Ripe::now, || {
         let desc = D3D12_HEAP_DESC {
-            SizeInBytes: BLOCK,
-            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            SizeInBytes: block_size,
+            Properties: heap_props,
             Alignment: 0,
             Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES | crate::host::fresh(1),
         };
@@ -1283,15 +1375,19 @@ pub(crate) unsafe fn texture(
     let result = unsafe { device.CreatePlacedResource(&heap, piece.start, &d, state, None, &mut made) };
     match (result, made) {
         (Ok(()), Some(made)) => {
-            HELD.fetch_add(piece.len, Ordering::Relaxed);
-            counted(piece, small, true);
+            if place == Location::Card {
+                HELD.fetch_add(piece.len, Ordering::Relaxed);
+                counted(piece, small, true);
+            }
             give_back_to(&made, piece, small, pool);
             made_now(&made);
             #[cfg(feature = "diagnostics")]
             {
-                crate::book::made(&made, || "a texture in a block".into());
+                crate::book::made(&made, || {
+                    if place == Location::Pc { "a texture in a PC block".into() } else { "a texture in a block".into() }
+                });
                 where_the_card_reads(&heap, &made, piece);
-                crate::book::block(&heap, &made, piece.start, BLOCK);
+                crate::book::block(&heap, &made, piece.start, block_size);
                 crate::book::note(made.as_raw() as usize, || {
                     let block = lock(pool).blocks.get(piece.block).and_then(Option::as_ref).map(|b| (b.made, b.since));
                     let (submission, since) = block.unwrap_or_default();
