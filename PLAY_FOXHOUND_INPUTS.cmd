@@ -7,7 +7,7 @@ REM   PLAY_FOXHOUND_INPUTS.cmd preview     - print the exact victory arguments, 
 setlocal
 set "PSH=powershell"
 where pwsh >nul 2>&1 && set "PSH=pwsh"
-set "MODE=%~1"
+set "MODE=coexist"
 set "EXTRA="
 if /I "%~1"=="native" set "MODE=native"
 if /I "%~1"=="gamepadlog" set "EXTRA=-GamepadLog"

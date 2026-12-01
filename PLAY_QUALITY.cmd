@@ -8,7 +8,7 @@ REM The fastest picture is PLAY_ALL_INPUTS.cmd (DLSS performance, 960x540).
 setlocal
 set "PSH=powershell"
 where pwsh >nul 2>&1 && set "PSH=pwsh"
-set "MODE=%~1"
+set "MODE=coexist"
 set "EXTRA="
 if /I "%~1"=="native" set "MODE=native"
 if /I "%~1"=="gamepadlog" set "EXTRA=-GamepadLog"
