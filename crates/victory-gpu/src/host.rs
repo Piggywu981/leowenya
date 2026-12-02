@@ -964,7 +964,7 @@ fn memory_now(video: Option<[u64; 4]>) {
     // SAFETY: our own process and a sized structure.
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
     let [budget, used, _, shared] = video.unwrap_or_default();
-    let breakdown = if std::env::var_os("VICTORY_CARD_BREAKDOWN").is_some() {
+    let breakdown = if std::env::var_os("VICTORY_CARD_BREAKDOWN").is_some() || crate::switch::on("VICTORY_CARD_BREAKDOWN") {
         format!("; {}", crate::resource::breakdown())
     } else {
         String::new()

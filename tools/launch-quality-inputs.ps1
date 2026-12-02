@@ -128,7 +128,13 @@ $victoryArgs = @(
   '--set', 'VICTORY_AMBIENT_AIR=1.5',
   '--set', 'VICTORY_AMBIENT_SPECULAR=1',
   '--set', 'VICTORY_EARLY_DEPTH=1',
-  '--set', 'VICTORY_PIPELINE_BOOK=1'
+  '--set', 'VICTORY_PIPELINE_BOOK=1',
+  # Foxhound's 8 GB fix: a texture the card has no room for is built in the PC's memory and
+  # read over the bus, instead of staying black while it waits (resource.rs 'pc_room').
+  # Copies that go idle move back once the card has room again ('back_to_card').
+  # These two lines passed to VictoryProd were the black-face fix; both are now in the default.
+  '--set', 'VICTORY_TEXTURES_IN_PC=1',
+  '--set', 'VICTORY_TEXTURES_BACK=1'
 )
 
 # Both modes force CONTROLS back to AUTO: the F1 menu may have saved "dualsense", which blanks
