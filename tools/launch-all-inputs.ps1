@@ -4,6 +4,9 @@ param(
   [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'VIctory-NVIDIA\highfps-8gb\data'),
   [string]$CacheDir = (Join-Path $env:LOCALAPPDATA 'VIctory-NVIDIA\highfps-8gb\cache'),
   [ValidateSet('coexist', 'native')][string]$InputMode = 'coexist',
+  [ValidateSet('series-s', 'series-x')][string]$Console = 'series-s',
+  [ValidateSet('off', 'dlaa', 'quality', 'balanced', 'performance', 'ultraperformance')][string]$Dlss = 'performance',
+  [ValidateSet('1440', '1080to1440', '4k')][string]$Res = '1440',
   [ValidateSet('off', 'hydra', 'low', 'custom')][string]$Detail = 'off',
   [string]$LodScale = '',
   [string]$SmallCull = '',
@@ -31,6 +34,16 @@ param(
 #     slots MNK leaves empty (gameinput.rs:2816-2834).
 #     => use this for a DualSense/generic pad + native mouse, or keyboard/mouse alone.
 # VICTORY_GAMEPAD_LOG=1 (-GamepadLog) prints, per slot, which XInput path answered once.
+#
+# Console and picture (play.rs:557-597):
+#   series-s (default): --series-s, a 1280x720 scene; the DLSS mode is derived from the menu's
+#     VICTORY_MENU_S_RES, so this script writes the matching size (quality 720, balanced 626,
+#     performance 540, ultraperformance 360).
+#   series-x: no --series-s; --res 1440 sets VICTORY_NATIVE_1440P, so the scene is 2560x1440 and
+#     DLSS balanced renders about 1485x835 into it.
+# The F1 menu's file is read first and wins over both --series-s and --dlss (play.rs:557-560),
+# so this script writes the console, DLSS mode and resolution lines there before starting (the
+# previous file is kept beside it as .bak).
 
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $GameExe)) { throw "game executable not found: $GameExe" }
@@ -42,9 +55,13 @@ $env:VICTORY_DATA_DIR = $DataDir
 $env:VICTORY_CACHE_DIR = $CacheDir
 $env:VICTORY_D3D12_DRED = '1'
 
+# The Series S scene size for each DLSS mode (play.rs:228 S_SIZES), and the room the texture
+# stack gets: the Series X 1440p scene wants more of an 8 GB card than the Series S 720p one.
+$sSizes = @{ 'quality' = '720'; 'balanced' = '626'; 'performance' = '540'; 'ultraperformance' = '360' }
+$textureRoom = if ($Console -eq 'series-x') { '60' } else { '65' }
+
 $victoryArgs = @(
   'play', $GameExe,
-  '--series-s',
   '--fg-type', 'dlss',
   '--fps', '30',
   # Submission and copy machinery
@@ -67,19 +84,19 @@ $victoryArgs = @(
   '--set', 'VICTORY_SLOT_EVICT_MB=512',
   '--set', 'VICTORY_WC_NO_BACK_MIN_KB=1024',
   '--set', 'VICTORY_WARMUP_RESTART=0',
-  # Frame generation + DLSS performance, with room held back for FG
+  # Frame generation + DLSS, with room held back for FG
   '--framegen', '2',
   '--set', 'VICTORY_ASYNC_SUBMIT=1',
   '--set', 'VICTORY_TEXTURE_CATCHUP=1',
   '--set', 'VICTORY_TEXTURE_STAGE_MS=32',
   '--set', 'VICTORY_LEVELS_ON_DEMAND=1',
-  '--set', 'VICTORY_TEXTURE_ROOM_PERCENT=65',
+  '--set', "VICTORY_TEXTURE_ROOM_PERCENT=$textureRoom",
   '--set', 'VICTORY_CARD_ROOM_FOR_BUFFERS=1',
   '--set', 'VICTORY_THIN=1',
   '--set', 'VICTORY_JOIN_PARTS=8',
   '--set', 'VICTORY_LATE_WAIT=3',
-  '--dlss', 'performance',
-  '--set', 'VICTORY_DLSS_MODE=performance',
+  '--dlss', $Dlss,
+  '--set', "VICTORY_DLSS_MODE=$Dlss",
   '--set', 'VICTORY_GPU_RO_SKIP=1',
   '--set', 'VICTORY_RELAY_COPY=1',
   '--set', 'VICTORY_WIDE_BACK=1',
@@ -115,6 +132,9 @@ $victoryArgs = @(
   '--set', 'VICTORY_EARLY_DEPTH=1',
   '--set', 'VICTORY_PIPELINE_BOOK=1'
 )
+
+# The console: --series-s is the Series S profile; Series X is the default and takes --res.
+if ($Console -eq 'series-s') { $victoryArgs += @('--series-s') } else { $victoryArgs += @('--res', $Res) }
 
 # Both modes force CONTROLS back to AUTO: the F1 menu may have saved "dualsense", which blanks
 # the keyboard (gameinput.rs:2872). An empty value means AUTO in the menu (menu.rs:248) and in
@@ -170,12 +190,23 @@ if ($Detail -ne 'off') {
   $detailNote = if ($said.Count) { "detail: $Detail ($($said -join ', '))" } else { 'detail: off (custom given no values)' }
 }
 
+$sceneNote = if ($Console -eq 'series-s') {
+  $size = if ($sSizes.ContainsKey($Dlss)) { $sSizes[$Dlss] } else { '720' }
+  "console: Series S, DLSS $Dlss (scene ${size}p inside)"
+} else {
+  "console: Series X, --res $Res, DLSS $Dlss (scene 2560x1440, about 1485x835 rendered)"
+}
+
 if ($PreviewOnly) {
   [pscustomobject]@{
     victoryExe = $VictoryExe
     dataDir = $DataDir
     cacheDir = $CacheDir
     inputMode = $InputMode
+    console = $Console
+    dlss = $Dlss
+    res = $Res
+    scene = $sceneNote
     detail = $detailNote
     note = $note
     argCount = $victoryArgs.Count
@@ -184,8 +215,38 @@ if ($PreviewOnly) {
   return
 }
 
+# The menu's file is read before the options and wins over them (play.rs:557-560), so the lines
+# this start must not be overridden by are written there. The file the F1 menu saves is left
+# whole otherwise; the previous one is kept as .bak.
+$menuFile = Join-Path $env:LOCALAPPDATA 'victory\victory-settings.txt'
+$menuLines = [System.Collections.Generic.List[string]]::new()
+if (Test-Path -LiteralPath $menuFile) {
+  foreach ($line in [System.IO.File]::ReadAllLines($menuFile)) { $menuLines.Add($line) }
+} else {
+  $menuLines.Add('# Saved by the F1 menu; applied over the play settings at every start (an empty value: unset).')
+}
+function Set-MenuLine([System.Collections.Generic.List[string]]$lines, [string]$key, [string]$value) {
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i].StartsWith($key + '=')) { $lines[$i] = $key + '=' + $value; return }
+  }
+  $lines.Add($key + '=' + $value)
+}
+$menuBefore = $menuLines -join "`n"
+Set-MenuLine $menuLines 'VICTORY_MENU_CONSOLE' $Console
+Set-MenuLine $menuLines 'VICTORY_MENU_DLSS' $Dlss
+Set-MenuLine $menuLines 'VICTORY_MENU_RES' $Res
+if ($Console -eq 'series-s' -and $sSizes.ContainsKey($Dlss)) {
+  Set-MenuLine $menuLines 'VICTORY_MENU_S_RES' $sSizes[$Dlss]
+}
+if (($menuLines -join "`n") -ne $menuBefore) {
+  if (Test-Path -LiteralPath $menuFile) { Copy-Item -LiteralPath $menuFile -Destination ($menuFile + '.bak') -Force }
+  New-Item -ItemType Directory -Path ([System.IO.Path]::GetDirectoryName($menuFile)) -Force | Out-Null
+  [System.IO.File]::WriteAllText($menuFile, (($menuLines -join "`r`n") + "`r`n"))
+}
+
 Write-Host $note
-  Write-Host $detailNote
+Write-Host $sceneNote
+Write-Host $detailNote
 $process = Start-Process -FilePath $VictoryExe -ArgumentList $victoryArgs -WorkingDirectory ([System.IO.Path]::GetDirectoryName($GameExe)) -PassThru
 [pscustomobject]@{
   pid = $process.Id
@@ -193,4 +254,6 @@ $process = Start-Process -FilePath $VictoryExe -ArgumentList $victoryArgs -Worki
   dataDir = $DataDir
   cacheDir = $CacheDir
   inputMode = $InputMode
+  console = $Console
+  dlss = $Dlss
 } | ConvertTo-Json
