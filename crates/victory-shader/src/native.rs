@@ -592,6 +592,10 @@ pub fn loose_metadata(meta: &[u8]) -> Result<LooseMetadata, ShaderError> {
     let (head, from) = match version {
         2 => (0xc, 0x10),
         3 => (0x14, 0x38),
+        // u32 0x403, u32 size - 0x14, u32 code dwords, u32 0, u32 0, u8 0x40,
+        // u8 first user-data dword, u8 count of 0x41 records, u8 0; records
+        // from +0x18 (compute, issue 3831).
+        0x403 => (0x14, FSPX_RECORDS),
         _ => return Err(Malformed("unknown loose metadata version")),
     };
     if u32_at(meta, 4)? as usize + head != meta.len() {

@@ -1,5 +1,5 @@
 @echo off
-rem One-click GTA VI on VIctory-NVIDIA (DLSS + frame generation). ASCII only.
+rem One-click GTA VI on leowenya (DLSS + frame generation). ASCII only.
 rem   PLAY_FRAMEGEN.cmd          menu
 rem   PLAY_FRAMEGEN.cmd 1..6     start that mode directly
 rem   PLAY_FRAMEGEN.cmd check    only show paths and what is ready
@@ -14,15 +14,16 @@ if not exist "%PS1%" (
 )
 if /i not "%~1"=="check" goto :menu
 %PSH% -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Check
+set "RC=%errorlevel%"
 pause
 rem The check's answer is what callers read: a failed check says so.
-exit /b %errorlevel%
+exit /b %RC%
 :menu
 set "PICK=%~1"
 if not "%PICK%"=="" goto :run
 
 echo ================================================
-echo   GTA VI - VIctory-NVIDIA, DLSS + frame generation
+echo   GTA VI - leowenya (Core Ultra 9 275HX + RTX 5070 Laptop 8 GB), DLSS + frame generation
 echo   (RTX 50: frame generation 4x automatically)
 echo ================================================
 echo   1. Series X 1440p + DLSS Quality + frame gen   (recommended)

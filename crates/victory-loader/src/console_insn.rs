@@ -4,12 +4,18 @@
 //!
 //! Ported from XCL (github.com/ivall/xcl, GPL-2.0-only): `insn.rs` (decoder, as
 //! `console_insn_decode.rs`, unchanged) and `eh.rs` `emulate_console_only`.
+//!
+//! A second thread can fault before the first replaces an instruction, but reach the handler
+//! after the replacement is installed (#2393). Take a snapshot under the patch lock and
+//! resume only through a replacement recorded at that address whose bytes still match.
 
 #[path = "console_insn_decode.rs"]
 mod decode;
 
 use decode::ConsoleOnly;
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use windows_sys::Win32::System::Diagnostics::Debug::CONTEXT;
 
@@ -123,8 +129,20 @@ pub(crate) unsafe fn emulate(ctx: &mut CONTEXT) -> i32 {
             n
         }
     };
-    // SAFETY: `n` bytes at `rip` are readable.
-    let code = unsafe { std::slice::from_raw_parts(rip as *const u8, n) };
+    let mut snapshot = [0u8; 16];
+    let code = &mut snapshot[..n];
+    {
+        let installed = PATCHING.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: `n` bytes at `rip` are readable; the patch lock excludes our code writes.
+        unsafe { std::ptr::copy_nonoverlapping(rip as *const u8, code.as_mut_ptr(), n) };
+        if let Some(replacement) = installed.get(&rip)
+            && code.starts_with(&replacement.bytes)
+        {
+            // Enter a jump's stub directly, or retry the now-replaced inline instruction.
+            ctx.Rip = replacement.resume as u64;
+            return CONTINUE_EXECUTION;
+        }
+    }
     let Some((what, len)) = decode::decode(code) else { return 0 };
     static SEEN: std::sync::Mutex<Vec<std::mem::Discriminant<ConsoleOnly>>> = std::sync::Mutex::new(Vec::new());
     if let Ok(mut seen) = SEEN.lock()

@@ -305,7 +305,7 @@ pub fn track(
                     ..
                 } if inst.name().contains("_load_") || inst.name().contains("_store_") => {
                     let address = t
-                        .smem_address(inst, base, *offset, soffset)
+                        .smem_address(inst, base, *offset, soffset, &t.site_known(site))
                         .or_else(|why| t.by_address(why))
                         .map_err(fail)?;
                     out.scalar.push((site, address));
@@ -317,7 +317,13 @@ pub fn track(
                     ..
                 } if inst.name().starts_with("global_") => {
                     let address = t
-                        .flat_address(inst, addr.as_ref(), saddr.as_ref(), *offset)
+                        .flat_address(
+                            inst,
+                            addr.as_ref(),
+                            saddr.as_ref(),
+                            *offset,
+                            &t.site_known(site),
+                        )
                         .or_else(|why| t.by_address(why))
                         .map_err(fail)?;
                     out.scalar.push((site, address));
@@ -429,6 +435,7 @@ const MAX_ROUNDS: usize = 64;
 const MAX_JOINS: usize = 8;
 /// VGPR values followed for one dword of a descriptor kept per lane.
 const MAX_COPIES: usize = 64;
+const SRC_SCC: u8 = 253;
 
 impl<'a> Tracer<'a> {
     fn new(
@@ -520,7 +527,10 @@ impl<'a> Tracer<'a> {
                 }
                 for inst in &block.insts {
                     for (k, &(_, v)) in inst.writes.iter().enumerate() {
-                        let new = match copy_source(inst, k).or_else(|| self.restored(inst, None)) {
+                        let new = match copy_source(inst, k)
+                            .or_else(|| self.restored(inst, None))
+                            .or_else(|| self.xor_cancelled(inst, k, &o))
+                        {
                             Some(Moved::Const(c)) => Some(Term::Const(c)),
                             Some(Moved::Value(s)) => o[s.0 as usize],
                             None => Some(Term::Value(v)),
@@ -561,6 +571,27 @@ impl<'a> Tracer<'a> {
 
     fn def(&self, v: Value) -> Option<&'a Inst> {
         self.defs[v.0 as usize].map(|s| self.inst(s))
+    }
+
+    /// The conditions every lane executing this instruction satisfies.
+    fn site_known(&self, site: Site) -> Known {
+        let Some(lanes) = self.lanes else {
+            return Vec::new();
+        };
+        let mut known = vec![(lanes.reach[site.0], true)];
+        known.extend(lanes.guards[site.0][site.1].map(|guard| (guard, true)));
+        known
+    }
+
+    /// Whether the definition can be followed for lanes satisfying `known`.
+    fn runs_value(&self, v: Value, known: &[(Bool, bool)]) -> bool {
+        if let Some(lanes) = self.lanes
+            && let Some(site) = self.defs[v.0 as usize]
+            && lanes.guards[site.0][site.1].is_some()
+        {
+            return self.runs(site, known).is_ok();
+        }
+        true
     }
 
     fn origin(&self, v: Value) -> Term {
@@ -642,7 +673,7 @@ impl<'a> Tracer<'a> {
         })
     }
 
-    fn sum(&self, t: Term) -> Sum {
+    fn sum(&self, t: Term, known: &[(Bool, bool)]) -> Sum {
         let v = match t {
             Term::Const(c) => {
                 return Sum {
@@ -680,7 +711,7 @@ impl<'a> Tracer<'a> {
         // `s_getpc_b64` its own offset in the code as its value, so the join is the
         // byte in the code whichever table a path took ([`Self::address`] adds no
         // base to it).
-        if let Some(pc) = self.code_join(v) {
+        if let Some(pc) = self.code_join(v, known) {
             return Sum {
                 base: Some(pc),
                 offset: 0,
@@ -696,7 +727,7 @@ impl<'a> Tracer<'a> {
         // `read_first_lane` a first-lane read of an index alone stays the
         // computed term ([`Self::first_lane_offset`]).
         if let Some(lane) = self.first_lane(v) {
-            let per_lane = self.sum(self.vorigin(lane));
+            let per_lane = self.sum(self.vorigin(lane, known), known);
             return if per_lane.base.is_some() || !self.read_first_lane.get() {
                 per_lane
             } else {
@@ -706,11 +737,11 @@ impl<'a> Tracer<'a> {
         let Some([a, b]) = self
             .sop2(v, &["s_add_u32", "s_add_i32"])
             .map(|(_, t)| t)
-            .or_else(|| self.vadd(v))
+            .or_else(|| self.vadd(v, known))
         else {
             return dynamic;
         };
-        let (x, y) = (self.sum(a), self.sum(b));
+        let (x, y) = (self.sum(a, known), self.sum(b, known));
         if x.base.is_some() && y.base.is_some() || x.dynamic.is_some() && y.dynamic.is_some() {
             return dynamic;
         }
@@ -727,17 +758,17 @@ impl<'a> Tracer<'a> {
     /// (the title's fog reconstruction reads its sample offsets from
     /// one of two tables, by the sample's number; refused, the lit frame was
     /// multiplied by a fog transmittance nothing had written).
-    fn code_join(&self, v: Value) -> Option<Value> {
+    fn code_join(&self, v: Value, known: &[(Bool, bool)]) -> Option<Value> {
         let (b, i) = self.phis[v.0 as usize]?;
         let mut base = None;
         for &a in &self.p.blocks[b].phis[i].args {
-            let Term::Value(x) = self.vorigin(a) else {
+            let Term::Value(x) = self.vorigin(a, known) else {
                 return None;
             };
             if x == v {
                 continue;
             }
-            let pc = self.code_base(x, 4)?;
+            let pc = self.code_base(x, 4, known)?;
             base = base.or(Some(pc));
         }
         base
@@ -766,14 +797,14 @@ impl<'a> Tracer<'a> {
 
     /// The `s_getpc_b64` low dword among the terms `v` adds up (`depth`
     /// additions deep; joins are not followed).
-    fn code_base(&self, v: Value, depth: u32) -> Option<Value> {
+    fn code_base(&self, v: Value, depth: u32, known: &[(Bool, bool)]) -> Option<Value> {
         if self.getpc(v).is_some() {
             return Some(v);
         }
         // Computed in VGPRs and taken from the first lane.
         if let Some(lane) = self.first_lane(v) {
-            return match self.vorigin(lane) {
-                Term::Value(x) => self.code_base(x, depth),
+            return match self.vorigin(lane, known) {
+                Term::Value(x) => self.code_base(x, depth, known),
                 Term::Const(_) => None,
             };
         }
@@ -783,9 +814,9 @@ impl<'a> Tracer<'a> {
         let terms = self
             .sop2(v, &["s_add_u32", "s_add_i32"])
             .map(|(_, t)| t)
-            .or_else(|| self.vadd(v))?;
+            .or_else(|| self.vadd(v, known))?;
         terms.into_iter().find_map(|t| match t {
-            Term::Value(x) => self.code_base(x, depth - 1),
+            Term::Value(x) => self.code_base(x, depth - 1, known),
             Term::Const(_) => None,
         })
     }
@@ -830,7 +861,10 @@ impl<'a> Tracer<'a> {
 
     /// The operands of a VALU addition (`v_add_co_u32`, `v_add_nc_u32`)
     /// writing `v`, through VGPR copies of scalars.
-    fn vadd(&self, v: Value) -> Option<[Term; 2]> {
+    fn vadd(&self, v: Value, known: &[(Bool, bool)]) -> Option<[Term; 2]> {
+        if !self.runs_value(v, known) {
+            return None;
+        }
         let inst = self.def(v)?;
         let Fields::Valu(f) = &inst.fields else {
             return None;
@@ -849,21 +883,21 @@ impl<'a> Tracer<'a> {
             return None;
         }
         Some([
-            self.vterm(inst, f.src.first()?)?,
-            self.vterm(inst, f.src.get(1)?)?,
+            self.vterm(inst, f.src.first()?, known)?,
+            self.vterm(inst, f.src.get(1)?, known)?,
         ])
     }
 
     /// The origin of a VALU operand.
-    fn vterm(&self, inst: &Inst, op: &Operand) -> Option<Term> {
+    fn vterm(&self, inst: &Inst, op: &Operand, known: &[(Bool, bool)]) -> Option<Term> {
         match *op {
-            Operand::Vector { reg, .. } => Some(self.vorigin(inst.read(Reg::V(reg))?)),
+            Operand::Vector { reg, .. } => Some(self.vorigin(inst.read(Reg::V(reg))?, known)),
             op => self.term(inst, &op),
         }
     }
 
     /// A VGPR value's origin through `v_mov_b32` copies.
-    fn vorigin(&self, v: Value) -> Term {
+    fn vorigin(&self, v: Value, known: &[(Bool, bool)]) -> Term {
         if let Some(inst) = self.def(v)
             && inst.name() == "v_mov_b32"
             && let Fields::Valu(f) = &inst.fields
@@ -871,7 +905,8 @@ impl<'a> Tracer<'a> {
             && f.neg == 0
             && f.sdwa.is_none()
             && f.dpp.is_none()
-            && let Some(t) = f.src.first().and_then(|s| self.vterm(inst, s))
+            && self.runs_value(v, known)
+            && let Some(t) = f.src.first().and_then(|s| self.vterm(inst, s, known))
         {
             return t;
         }
@@ -901,6 +936,7 @@ impl<'a> Tracer<'a> {
         addr: Option<&Operand>,
         saddr: Option<&Operand>,
         offset: i16,
+        known: &[(Bool, bool)],
     ) -> Result<Address, &'static str> {
         let Some(&Operand::Vector { reg, .. }) = addr else {
             return Err("a global address not in VGPRs");
@@ -913,15 +949,15 @@ impl<'a> Tracer<'a> {
                     return Err("an address not in SGPRs");
                 };
                 let v = inst.read(Reg::V(reg)).ok_or("a global address")?;
-                let mut extra = self.sum(self.vorigin(v));
+                let mut extra = self.sum(self.vorigin(v, known), known);
                 if extra.base.is_some() {
                     return Err("an offset from a root parameter");
                 }
                 extra.offset = extra.offset.wrapping_add(off);
-                self.address(lo, hi, extra)
+                self.address(lo, hi, extra, known)
             }
             _ => {
-                let word = |k| inst.read(Reg::V(reg + k)).map(|v| self.vorigin(v));
+                let word = |k| inst.read(Reg::V(reg + k)).map(|v| self.vorigin(v, known));
                 let (Some(lo), Some(hi)) = (word(0), word(1)) else {
                     return Err("a global address");
                 };
@@ -933,6 +969,7 @@ impl<'a> Tracer<'a> {
                         offset: off,
                         dynamic: None,
                     },
+                    known,
                 )
             }
         }
@@ -940,7 +977,13 @@ impl<'a> Tracer<'a> {
 
     /// The address `lo` and `hi` hold, plus `extra` (an instruction's
     /// immediate and offset register).
-    fn address(&self, lo: Term, hi: Term, extra: Sum) -> Result<Address, &'static str> {
+    fn address(
+        &self,
+        lo: Term,
+        hi: Term,
+        extra: Sum,
+        known: &[(Bool, bool)],
+    ) -> Result<Address, &'static str> {
         // The high half as the lanes that read through the address hold
         // it, where that is a constant or what a register held on entry
         // (the code clears a table address's high half inside a branch
@@ -963,7 +1006,7 @@ impl<'a> Tracer<'a> {
             }
             // A join of paths into tables in the code is the byte in the code
             // already: each path's `s_getpc_b64` counts as its own offset.
-            let joined = s.dynamic.is_some_and(|d| self.code_join(d).is_some());
+            let joined = s.dynamic.is_some_and(|d| self.code_join(d, known).is_some());
             let first = if joined { 0 } else { pc.machine.offset as u32 + 4 };
             return Ok(Address {
                 param: CODE,
@@ -988,7 +1031,7 @@ impl<'a> Tracer<'a> {
         // base's is taken as the carry of that term (offsets below 4 GB).
         let dynamic = s.dynamic.or(extra.dynamic);
         if !self.high_half(hi, high)
-            && !(dynamic.is_some() && high.is_some_and(|h| self.carried(hi, h)))
+            && !(dynamic.is_some() && high.is_some_and(|h| self.carried(hi, h, known)))
         {
             return Err("an address with an untracked high half");
         }
@@ -999,18 +1042,48 @@ impl<'a> Tracer<'a> {
         })
     }
 
+    /// `v` written by `s_add_u32 x, src_scc` (or `s_add_u32 src_scc, x`), or
+    /// `s_mov_b32 v, src_scc` (implicitly `0 + src_scc`): the non-carry term.
+    fn add_scc(&self, v: Value) -> Option<Term> {
+        let inst = self.def(v)?;
+        if inst.writes.first()?.1 != v || inst.read(Reg::Scc).is_none() {
+            return None;
+        }
+        let Fields::Sop { src, .. } = &inst.fields else {
+            return None;
+        };
+        match (inst.name(), src.as_slice()) {
+            ("s_mov_b32", [Operand::Const(SRC_SCC)]) => Some(Term::Const(0)),
+            ("s_add_u32", [x, c] | [c, x])
+                if matches!(c, Operand::Const(SRC_SCC))
+                    && !matches!(x, Operand::Const(SRC_SCC)) =>
+            {
+                self.term(inst, x)
+            }
+            _ => None,
+        }
+    }
+
     /// `hi` is `high` (0 for a table), possibly plus a carry.
     fn high_half(&self, hi: Term, high: Option<Value>) -> bool {
         let want = high.map_or(Term::Const(0), Term::Value);
-        hi == want
-            || matches!(hi, Term::Value(v) if self.sop2(v, &["s_addc_u32"]).is_some_and(
-                |(_, [a, b])| a == want && b == Term::Const(0) || b == want && a == Term::Const(0)
-            ))
+        if hi == want {
+            return true;
+        }
+        let Term::Value(v) = hi else {
+            return false;
+        };
+        if self.add_scc(v) == Some(want) {
+            return true;
+        }
+        self.sop2(v, &["s_addc_u32"]).is_some_and(|(_, [a, b])| {
+            a == want && b == Term::Const(0) || b == want && a == Term::Const(0)
+        })
     }
 
-    /// `hi` adds something (with carry) to `high`: `s_addc_u32` or
-    /// `v_add_co_ci_u32` with `high` as an operand.
-    fn carried(&self, hi: Term, high: Value) -> bool {
+    /// `hi` adds something (with carry) to `high`: `s_addc_u32`,
+    /// `s_add_u32 ... src_scc`, or `v_add_co_ci_u32` with `high` as an operand.
+    fn carried(&self, hi: Term, high: Value, known: &[(Bool, bool)]) -> bool {
         let Term::Value(v) = hi else { return false };
         if v == high {
             return true;
@@ -1020,7 +1093,7 @@ impl<'a> Tracer<'a> {
             // A path may carry into another table's high half ([`Self::code_join`]).
             let high_of = |t: Term| self.is_high(t, high) || self.code_high(t);
             return self.p.blocks[b].phis[i].args.iter().all(|&a| {
-                let t = self.vorigin(a);
+                let t = self.vorigin(a, known);
                 if t == Term::Value(v) || high_of(t) {
                     return true;
                 }
@@ -1028,11 +1101,14 @@ impl<'a> Tracer<'a> {
                     return false;
                 };
                 // Computed in VGPRs and taken from the first lane.
-                let x = match self.first_lane(x).map(|lane| self.vorigin(lane)) {
+                let x = match self.first_lane(x).map(|lane| self.vorigin(lane, known)) {
                     Some(Term::Value(y)) => y,
                     Some(Term::Const(_)) => return false,
                     None => x,
                 };
+                if !self.runs_value(x, known) {
+                    return false;
+                }
                 let Some(inst) = self.def(x) else {
                     return false;
                 };
@@ -1042,14 +1118,17 @@ impl<'a> Tracer<'a> {
                 inst.name() == "v_add_co_ci_u32"
                     && f.src[..2.min(f.src.len())]
                         .iter()
-                        .any(|o| self.vterm(inst, o).is_some_and(high_of))
+                        .any(|o| self.vterm(inst, o, known).is_some_and(high_of))
             });
         }
         if let Some(lane) = self.first_lane(v) {
-            return self.carried(self.vorigin(lane), high);
+            return self.carried(self.vorigin(lane, known), high, known);
+        }
+        if let Some(x) = self.add_scc(v) {
+            return self.carried(x, high, known);
         }
         if let Some((_, [a, b])) = self.sop2(v, &["s_addc_u32"]) {
-            return self.carried(a, high) || self.carried(b, high);
+            return self.carried(a, high, known) || self.carried(b, high, known);
         }
         let Some(inst) = self.def(v) else {
             return false;
@@ -1058,9 +1137,10 @@ impl<'a> Tracer<'a> {
             return false;
         };
         inst.name() == "v_add_co_ci_u32"
+            && self.runs_value(v, known)
             && f.src[..2.min(f.src.len())]
                 .iter()
-                .any(|o| self.vterm(inst, o).is_some_and(|t| self.carried(t, high)))
+                .any(|o| self.vterm(inst, o, known).is_some_and(|t| self.carried(t, high, known)))
     }
 
     fn why_no_base(&self, dynamic: Option<Value>) -> &'static str {
@@ -1100,6 +1180,7 @@ impl<'a> Tracer<'a> {
         base: &Operand,
         offset: i32,
         soffset: &Operand,
+        known: &[(Bool, bool)],
     ) -> Result<Address, &'static str> {
         let Operand::Scalar { code, .. } = *base else {
             return Err("an address not in SGPRs");
@@ -1111,12 +1192,13 @@ impl<'a> Tracer<'a> {
         let mut extra = self.sum(
             self.term(inst, soffset)
                 .ok_or("an unknown offset operand")?,
+            known,
         );
         if extra.base.is_some() {
             return Err("an offset from a root parameter");
         }
         extra.offset = extra.offset.wrapping_add(offset as u32);
-        self.address(lo, hi, extra)
+        self.address(lo, hi, extra, known)
     }
 
     /// The source of the descriptor operand `op` of `inst`, at `at`.
@@ -1198,6 +1280,7 @@ impl<'a> Tracer<'a> {
                     offset: 0,
                     dynamic: None,
                 },
+                known,
             )?;
             return Ok(Source::Built {
                 address,
@@ -1272,7 +1355,7 @@ impl<'a> Tracer<'a> {
                         soffset,
                         ..
                     } => self
-                        .smem_address(inst, base, *offset, soffset)
+                        .smem_address(inst, base, *offset, soffset, &self.site_known(*load))
                         .is_ok_and(|a| a.dynamic.is_none()),
                     _ => false,
                 }
@@ -1508,7 +1591,7 @@ impl<'a> Tracer<'a> {
             return None;
         };
         self.read_first_lane.set(true);
-        let address = self.smem_address(inst, base, *offset, soffset);
+        let address = self.smem_address(inst, base, *offset, soffset, &self.site_known(load));
         self.read_first_lane.set(false);
         match self.origin(address.ok()?.dynamic?) {
             Term::Value(v) if self.first_lane_source(v).is_some() => Some(v),
@@ -1543,10 +1626,10 @@ impl<'a> Tracer<'a> {
     }
 
     /// `t` through VGPR copies (of VGPRs or of scalars) and copies.
-    fn lane_term(&self, mut t: Term) -> Term {
+    fn lane_term(&self, mut t: Term, known: &[(Bool, bool)]) -> Term {
         for _ in 0..MAX_JOINS * 2 {
             let Term::Value(v) = t else { break };
-            let next = self.vorigin(v);
+            let next = self.vorigin(v, known);
             if next == t {
                 break;
             }
@@ -1617,14 +1700,14 @@ impl<'a> Tracer<'a> {
     /// Fails unless every lane in `known` that reaches the vector
     /// instruction at `site` runs it: one with its EXEC bit clear there
     /// keeps what the registers held before.
-    fn runs(&self, site: Site, known: &Known) -> Result<(), &'static str> {
+    fn runs(&self, site: Site, known: &[(Bool, bool)]) -> Result<(), &'static str> {
         let Some(lanes) = self.lanes else {
             return Ok(());
         };
         let Some(&Some(guard)) = lanes.guards.get(site.0).and_then(|g| g.get(site.1)) else {
             return Ok(());
         };
-        let mut skips = known.clone();
+        let mut skips = known.to_vec();
         skips.extend([(lanes.reach[site.0], true), (guard, false)]);
         if self.meet(lanes, &skips) {
             return Err("a per-lane descriptor written where some lanes may keep the old one");
@@ -1712,7 +1795,13 @@ impl<'a> Tracer<'a> {
             else {
                 return Err("a global load");
             };
-            self.flat_address(inst, addr.as_ref(), saddr.as_ref(), *offset)
+            self.flat_address(
+                inst,
+                addr.as_ref(),
+                saddr.as_ref(),
+                *offset,
+                &self.site_known(site),
+            )
         };
         let (load, first) = sites[0];
         let a0 = address(load)?;
@@ -2014,6 +2103,7 @@ impl<'a> Tracer<'a> {
             }
             // The first lane's dwords on one side, the lane's own on the
             // other.
+            let compare_known = self.site_known((b, i));
             let pair = |first: &Operand, own: &Operand| -> Option<Vec<Value>> {
                 let (&Operand::Scalar { code, .. }, &Operand::Vector { reg, .. }) = (first, own)
                 else {
@@ -2027,9 +2117,11 @@ impl<'a> Tracer<'a> {
                         let lane = inst.read(Reg::V(reg + k))?;
                         let (_, read) = self.defs[x.0 as usize]?;
                         let same = reads.contains(&x)
-                            && read < i
-                            && self.lane_term(Term::Value(self.first_lane_source(x)?))
-                                == self.lane_term(Term::Value(lane));
+                            && read.1 < i
+                            && self.lane_term(
+                                Term::Value(self.first_lane_source(x)?),
+                                &self.site_known(read),
+                            ) == self.lane_term(Term::Value(lane), &compare_known);
                         same.then_some(x)
                     })
                     .collect()
@@ -2158,7 +2250,9 @@ impl<'a> Tracer<'a> {
                     offset,
                     soffset,
                     ..
-                } => self.smem_address(inst, base, *offset, soffset).ok(),
+                } => self
+                    .smem_address(inst, base, *offset, soffset, &self.site_known(site))
+                    .ok(),
                 _ => None,
             }
         };
@@ -2419,6 +2513,126 @@ pub(crate) fn inline(code: u8) -> Option<u32> {
         248 => Some(0x3E22_F983),
         _ => None,
     }
+}
+
+impl Tracer<'_> {
+    /// What dword `k` of an `s_xor_b32` or `s_xor_b64` produces when GF(2)
+    /// cancellation over its XOR DAG reduces to at most one non-constant term
+    /// (such as a three-XOR register exchange `a ^= b; b ^= a; a ^= b`).
+    fn xor_cancelled(&self, inst: &Inst, k: usize, o: &[Option<Term>]) -> Option<Moved> {
+        let (a, b) = xor_operands(inst, k)?;
+        let wide = inst.name() == "s_xor_b64";
+        let mut const_acc = 0u32;
+        let mut atoms = Vec::new();
+        let push = |t: Term, c: &mut u32, atoms: &mut Vec<Value>| match t {
+            Term::Const(x) => *c ^= x,
+            Term::Value(v) => atoms.push(v),
+        };
+        push(xor_term(inst, a, k, wide, o)?, &mut const_acc, &mut atoms);
+        push(xor_term(inst, b, k, wide, o)?, &mut const_acc, &mut atoms);
+        cancel_xor_pairs(&mut atoms);
+
+        // Expand at most MAX_XOR_STEPS definitions, always picking the latest
+        // in RPO/instruction order so local swap cancellations finish before
+        // expanding unrelated earlier XOR values.
+        const MAX_XOR_STEPS: usize = 32;
+        for _ in 0..MAX_XOR_STEPS {
+            if atoms.is_empty() {
+                return Some(Moved::Const(const_acc));
+            }
+            if atoms.len() == 1 && const_acc == 0 {
+                return Some(Moved::Value(atoms[0]));
+            }
+            let expand = atoms
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &v)| {
+                    let site = self.defs[v.0 as usize]?;
+                    let def = self.inst(site);
+                    let def_k = def.writes.iter().position(|w| w.1 == v)?;
+                    let (a, b) = xor_operands(def, def_k)?;
+                    Some(((self.rpo[site.0], site.1), idx, def, def_k, a, b))
+                })
+                .max_by_key(|x| x.0);
+            let Some((_, idx, def, def_k, a, b)) = expand else {
+                break;
+            };
+            let def_wide = def.name() == "s_xor_b64";
+            let t0 = xor_term(def, a, def_k, def_wide, o)?;
+            let t1 = xor_term(def, b, def_k, def_wide, o)?;
+            atoms.swap_remove(idx);
+            push(t0, &mut const_acc, &mut atoms);
+            push(t1, &mut const_acc, &mut atoms);
+            cancel_xor_pairs(&mut atoms);
+        }
+        if atoms.is_empty() {
+            Some(Moved::Const(const_acc))
+        } else if atoms.len() == 1 && const_acc == 0 {
+            Some(Moved::Value(atoms[0]))
+        } else {
+            None
+        }
+    }
+}
+
+fn xor_operands(inst: &Inst, k: usize) -> Option<(&Operand, &Operand)> {
+    let dwords = match inst.name() {
+        "s_xor_b32" => 1,
+        "s_xor_b64" => 2,
+        _ => return None,
+    };
+    if k >= dwords {
+        return None;
+    }
+    let Fields::Sop {
+        dst: Some(Operand::Scalar { code, .. }),
+        src,
+        ..
+    } = &inst.fields
+    else {
+        return None;
+    };
+    if *code == NULL || *code + k as u8 == NULL {
+        return None;
+    }
+    let [a, b] = &src[..] else {
+        return None;
+    };
+    Some((a, b))
+}
+
+fn xor_term(inst: &Inst, op: &Operand, k: usize, wide: bool, o: &[Option<Term>]) -> Option<Term> {
+    match *op {
+        Operand::Scalar { code: NULL, .. } => Some(Term::Const(0)),
+        Operand::Scalar { code, .. } => o[inst.read(Reg::S(code + k as u8))?.0 as usize],
+        Operand::Const(c) if !wide => inline(c).map(Term::Const),
+        Operand::Const(c @ 128..=208) if wide => {
+            let low = inline(c)?;
+            Some(Term::Const(if k == 0 {
+                low
+            } else {
+                ((low as i32) >> 31) as u32
+            }))
+        }
+        Operand::Literal(x) if !wide => Some(Term::Const(x)),
+        _ => None,
+    }
+}
+
+fn cancel_xor_pairs(atoms: &mut Vec<Value>) {
+    atoms.sort_unstable();
+    let mut w = 0;
+    let mut i = 0;
+    while i < atoms.len() {
+        if i + 1 < atoms.len() && atoms[i] == atoms[i + 1] {
+            i += 2;
+        } else {
+            atoms[w] = atoms[i];
+            w += 1;
+            i += 1;
+        }
+    }
+    atoms.truncate(w);
 }
 
 #[cfg(test)]

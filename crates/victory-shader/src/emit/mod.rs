@@ -91,6 +91,8 @@ pub mod host;
 mod lower;
 mod own_bits;
 mod rect;
+#[cfg(all(test, windows))]
+mod sample_offsets_tests;
 mod sampler;
 mod shader;
 mod threading;
@@ -266,6 +268,9 @@ pub struct HostShader {
     pub root_uavs: Vec<u8>,
     /// Heap descriptors that can be selected from root state at bind time.
     pub root_indexed_views: Vec<crate::resource::RootIndexedView>,
+    /// With [`hw_rt`]: its ray queries (empty otherwise, and for programs
+    /// without any).
+    pub ray_queries: RayQueries,
 }
 
 impl HostShader {
@@ -498,6 +503,15 @@ pub fn emit(
                     if done(&again) {
                         return again.map(|(shader, _)| shader);
                     }
+                }
+                // Two console lanes per host lane (`crate::fold`) before `widen`:
+                // exact 64-lane semantics without wave-wide barrier transformations
+                // that break reflections/screen-probe passes (`WIDE_SKIP_DEFAULT`),
+                // capped to 255 host VGPRs so >126-VGPR shaders do not spill to VRAM.
+                if crate::fold::enabled() && fold_named(c) && crate::fold::fits_host_regs(native.vgprs)
+                    && let Ok(shader) = try_fold()
+                {
+                    return Ok(shader);
                 }
                 // Still stopped where not every lane runs: the per-lane branches around
                 // those places taken as the console takes them, by the whole wave at once
@@ -761,11 +775,6 @@ fn emit_program(
     for e in &mut prims {
         e.interp = 1;
     }
-    // A mesh group's id arrives multiplied by max(threads, vertices,
-    // primitives) (the code divides by that); the thread count is in PSV0
-    // from runtime info version 2 on.
-    // shortcut: older containers fall back to the group's lane count, right
-    // when the HLSL group fills its waves (the title's do).
     let mesh_stride = match &native.io {
         crate::native::StageIo::Ms(ms) => {
             let psv = c.part(FourCC::PSV0).map(|p| p.data);
@@ -811,6 +820,7 @@ fn emit_program(
         root_srvs: l.root_srvs,
         root_uavs: l.root_uavs,
         root_indexed_views: res.root_indexed_views.clone(),
+        ray_queries: RayQueries { tlas_srvs: l.tlas_srvs, ..l.ray_queries },
     };
     Ok((shader, wave_size))
 }
@@ -1177,6 +1187,7 @@ mod tests {
             return;
         };
         let ps = super::HostShader {
+            ray_queries: Default::default(),
             stage: crate::HwStage::Ps,
             dxil: constant_color(),
             user_data: Vec::new(),
@@ -1189,6 +1200,7 @@ mod tests {
         };
         let file = |var: &str, stage| {
             std::env::var(var).ok().map(|p| super::HostShader {
+                ray_queries: Default::default(),
                 stage,
                 dxil: std::fs::read(p).unwrap(),
                 user_data: Vec::new(),
@@ -1478,6 +1490,7 @@ mod tests {
         #[cfg(windows)]
         if let Ok(host) = super::host::Host::new(false) {
             let cs = super::HostShader {
+                ray_queries: Default::default(),
                 stage: super::HwStage::Cs,
                 dxil,
                 user_data: l.user_data,
@@ -1892,5 +1905,153 @@ mod barycentric_tests {
         let [e0, e1] = exp_mrt0(4);
         let words = [0xC812_0000, e0, e1, S_ENDPGM];
         assert!(pixel(&words, PERSP_CENTER).is_err());
+    }
+
+    fn emit_pixel_input(
+        words: &[u32],
+        input: PsInput,
+        input_addr: u32,
+        half: bool,
+    ) -> Result<HostShader, ShaderError> {
+        let native = NativeProgram {
+            stage: HwStage::Ps,
+            wave64: false,
+            vgprs: 8,
+            layout: vec![],
+            used: vec![],
+            io: StageIo::Ps {
+                inputs: vec![input],
+                input_addr,
+                db_shader_control: 0,
+                patches: vec![],
+            },
+            code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+        };
+        let mut tex = element("TEXCOORD", 0, 0);
+        tex.half = half;
+        let mut target = element("SV_Target", 16, 0);
+        target.usage = 15;
+        let isg1 = container::signature(&[tex], true);
+        let osg1 = container::signature(&[target], false);
+        let bytes = crate::dxbc::build(&[(FourCC::ISG1, &isg1), (FourCC::OSG1, &osg1)]);
+        let c = Container::parse(&bytes).unwrap();
+        let p = ir::build(&native.patched_code(), native.wave64, native.vgprs)?;
+        let res = resource::track(&p, &native.layout, native.stage, None)?;
+        let io = io::raise(&p, &native)?;
+        let st = structure::structure(&p)?;
+        emit(&c, &native, &p, &st, &io, &res)
+    }
+
+    fn texcoord_input(fp16: bool, pack2: bool) -> PsInput {
+        PsInput {
+            usage: Usage::Generic,
+            row: 0,
+            mask: 0b1111,
+            attr: 0,
+            flat: false,
+            fp16,
+            pack2,
+            row2: 0,
+        }
+    }
+
+    #[test]
+    fn mixed_input_interpolation_center_and_centroid() {
+        for input_addr in [1 << 1 | 1 << 2, 1 << 5 | 1 << 6] {
+            for [first, second] in [[0, 2], [2, 0]] {
+                for channel in [0, 1] {
+                    let words = [
+                        0xC810_0000 | first,                         // p1 v4, i, attr0.x
+                        0xC811_0000 | (first + 1),                   // p2 v4, j, attr0.x
+                        0xC814_0000 | (channel << 8) | second,       // p1 v5, i, attr0.ch
+                        0xC815_0000 | (channel << 8) | (second + 1), // p2 v5, j, attr0.ch
+                        0xF800_180F,
+                        0x0504_0504, // exp mrt0, v4, v5, v4, v5 done vm
+                        S_ENDPGM,
+                    ];
+                    let out = emit_pixel_input(&words, texcoord_input(false, false), input_addr, false)
+                        .unwrap();
+                    validate(&out);
+                    let host = Container::parse(&out.dxil).unwrap();
+                    let sig = host.part(FourCC::ISG1).unwrap().data;
+                    assert_eq!(sig[8 + 25], 1 | 1 << channel, "input read mask");
+                    #[cfg(windows)]
+                    if let Some(text) = super::tests::dump_dxil(&out.dxil) {
+                        assert!(text.contains("dx.op.loadInput.f32(i32 4"), "{text}");
+                        assert!(text.contains("dx.op.evalCentroid.f32(i32 89"), "{text}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_input_interpolation_center_and_centroid_f16() {
+        // The centroid read is first. The signature's y channel is either
+        // in attr0.y or the upper half of attr0.x, depending on packing.
+        for (pack2, attr) in [(false, 1 << 6), (true, 1 << 8)] {
+            let words = [
+                0xD742_0006,
+                0x0002_0400 | attr, // p1ll v6, v2, attr
+                0xD75A_0004,
+                0x041A_0600 | attr, // p2 v4, attr, v3, v6
+                0xD742_0007,
+                0x0002_0000, // p1ll v7, v0, attr0.x
+                0xD75A_0005,
+                0x041E_0200, // p2 v5, attr0.x, v1, v7
+                0x7E08_1704, // v_cvt_f32_f16 v4, v4
+                0x7E0A_1705, // v_cvt_f32_f16 v5, v5
+                0xF800_180F,
+                0x0504_0504, // exp mrt0, v4, v5, v4, v5 done vm
+                S_ENDPGM,
+            ];
+            let out = emit_pixel_input(&words, texcoord_input(true, pack2), 1 << 1 | 1 << 2, true)
+                .unwrap_or_else(|err| panic!("pack2={pack2}: {err}"));
+            validate(&out);
+            let host = Container::parse(&out.dxil).unwrap();
+            let sig = host.part(FourCC::ISG1).unwrap().data;
+            assert_eq!(sig[8 + 25], 0b0011, "input read mask with pack2={pack2}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn centroid_only_interpolation_uses_load_input() {
+        let words = [
+            0xC808_0000, // v_interp_p1_f32 v2, v0, attr0.x
+            0xC809_0001, // v_interp_p2_f32 v2, v1, attr0.x
+            0xF800_180F,
+            0x0202_0202, // exp mrt0, v2, v2, v2, v2 done vm
+            S_ENDPGM,
+        ];
+        for input_addr in [1 << 2, 1 << 6] {
+            let out = emit_pixel_input(&words, texcoord_input(false, false), input_addr, false)
+                .unwrap();
+            validate(&out);
+            if let Some(text) = super::tests::dump_dxil(&out.dxil) {
+                assert!(text.contains("dx.op.loadInput.f32(i32 4"), "{text}");
+                assert!(!text.contains("dx.op.evalCentroid.f32"), "{text}");
+                assert!(text.to_ascii_lowercase().contains("centroid"), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_input_interpolation_incompatible_modes_fail() {
+        for (input_addr, center, other) in [
+            (1 << 0 | 1 << 1, 2, &[0xC814_0000, 0xC815_0001][..]), // perspective sample
+            (1 << 1 | 1 << 6, 0, &[0xC814_0002, 0xC815_0003][..]), // linear centroid
+            (1 << 1, 0, &[0xC816_0002][..]),                       // mov v5, p0, attr0.x
+        ] {
+            let mut words = vec![0xC810_0000 | center, 0xC811_0000 | (center + 1)];
+            words.extend(other);
+            words.extend([0xF800_180F, 0x0504_0504, S_ENDPGM]);
+            let err = emit_pixel_input(&words, texcoord_input(false, false), input_addr, false)
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("one input interpolated two ways"),
+                "{err}"
+            );
+        }
     }
 }

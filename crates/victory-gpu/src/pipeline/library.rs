@@ -5,8 +5,8 @@
 //!    a hash of all that its host description holds (the translated
 //!    shaders' code, which changes when a translation does, our root
 //!    signature, the graphics state). The library is saved under the cache
-//!    folder; the host refuses a library of another adapter or driver, and
-//!    an entry whose description differs, so neither is ever used.
+//!    folder for the active adapter. The host still checks compatibility
+//!    with the adapter, driver and pipeline descriptions.
 //! 2. The title pipelines a run drew or dispatched with are listed by a key
 //!    known when the title creates them (their shader containers and
 //!    graphics state); the next run hands those to the workers at
@@ -48,16 +48,19 @@
 //! open (the test below). `VICTORY_LIBRARY_HANDLE=0`: closed, as before.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory2, DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory4,
+};
 use windows::core::{HSTRING, Interface, PCWSTR};
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// Keeps the pipeline library and the early list in `dir` from now on.
+/// Sets the shared list directory and the root for adapter libraries.
 pub fn use_pipeline_cache(dir: PathBuf) {
     let _ = DIR.set(dir);
 }
@@ -210,13 +213,14 @@ impl Blob {
             tracing::warn!("the host pipeline library saved last could not take the old one's place");
         }
         if mapped()
-            && let Some(file) = Mapped::open(&path)
+            && let Some(file) = Mapped::open(path)
         {
-            return Blob::Mapped(file);
+            return Ok(Some(Blob::Mapped(file)));
         }
-        match std::fs::read(&path) {
-            Ok(bytes) if !bytes.is_empty() => Blob::Held(bytes),
-            _ => Blob::None,
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(if bytes.is_empty() { Blob::None } else { Blob::Held(bytes) })),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -396,6 +400,11 @@ struct Library {
     library: ID3D12PipelineLibrary1,
     /// The blob the library was made from: it must outlive the library.
     _blob: Blob,
+    /// The directory consulted when opening the library. An unidentified
+    /// adapter or an unreadable scoped cache leaves this unset.
+    cache: Option<PathBuf>,
+    /// Only a mapped scoped file can be replaced by this run's saves.
+    mapped_scoped: bool,
     /// Pipelines stored since the last save.
     added: AtomicU64,
     /// Stores share it and a save takes it alone: the size the library
@@ -431,11 +440,78 @@ fn one_call() -> Option<MutexGuard<'static, ()>> {
 const LIBRARY_FILE: &str = "host-pipelines.bin";
 /// A saved library that could not replace [`LIBRARY_FILE`] while this run
 /// had it mapped (a system that refuses to replace a mapped file): the next
-/// start renames it over the library first ([`Blob::of`]).
+/// start renames it over the library first ([`read_scoped`]).
 const NEXT_FILE: &str = "host-pipelines.next";
 const EARLY_FILE: &str = "early-pipelines.txt";
 /// Title pipelines listed for an early start, at most.
 const EARLY_MAX: usize = 8192;
+
+fn device_adapter(device: &ID3D12Device) -> Option<DXGI_ADAPTER_DESC1> {
+    // SAFETY: the queries use the live D3D12 device and DXGI adapters.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
+        let luid = device.GetAdapterLuid();
+        let adapter: IDXGIAdapter1 = factory.EnumAdapterByLuid(luid)
+            .or_else(|_| factory.EnumWarpAdapter()).ok()?;
+        let desc = adapter.GetDesc1().ok()?;
+        (desc.AdapterLuid.HighPart == luid.HighPart && desc.AdapterLuid.LowPart == luid.LowPart).then_some(desc)
+    }
+}
+
+fn adapter_dir(root: &Path, adapter: &DXGI_ADAPTER_DESC1) -> PathBuf {
+    // A LUID identifies the device for a DXGI query, and can change after reboot.
+    let kind = if adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 { "software" } else { "hardware" };
+    root.join("adapters").join(format!(
+        "{kind}-{:04x}-{:04x}-{:08x}-{:02x}",
+        adapter.VendorId, adapter.DeviceId, adapter.SubSysId, adapter.Revision,
+    ))
+}
+
+fn read_scoped(dir: &Path) -> std::io::Result<Option<Blob>> {
+    let path = dir.join(LIBRARY_FILE);
+    let next = dir.join(NEXT_FILE);
+    if next.try_exists()? {
+        let Some(_writer) = writer(dir, std::time::Duration::ZERO) else {
+            return match Blob::read(&next)? {
+                Some(blob) => Ok(Some(blob)),
+                None => Blob::read(&path),
+            };
+        };
+        if next.try_exists()? {
+            std::fs::rename(&next, &path)?;
+        }
+    }
+    Blob::read(&path)
+}
+
+fn load_cache(root: &Path, scoped: Option<PathBuf>) -> (Blob, Option<PathBuf>, bool) {
+    if let Some(dir) = &scoped {
+        match read_scoped(dir) {
+            Ok(Some(blob)) => return (blob, scoped, true),
+            Ok(None) => {}
+            Err(error) => {
+                // Leave this adapter's cache intact even if it becomes readable later.
+                tracing::warn!(%error, path = %dir.display(), "host pipeline cache could not be read");
+                let blob = Blob::read(&dir.join(LIBRARY_FILE)).ok().flatten().unwrap_or(Blob::None);
+                return (blob, None, false);
+            }
+        }
+    }
+    // The old cache may hold a pending save. Read it without promoting it:
+    // an older executable or another adapter may still use these files.
+    let legacy = Blob::read(&root.join(NEXT_FILE))
+        .and_then(|blob| match blob {
+            Some(_) => Ok(blob),
+            None => Blob::read(&root.join(LIBRARY_FILE)),
+        });
+    match legacy {
+        Ok(blob) => (blob.unwrap_or(Blob::None), scoped, false),
+        Err(error) => {
+            tracing::warn!(%error, "legacy host pipeline cache could not be read");
+            (Blob::None, scoped, false)
+        }
+    }
+}
 
 fn library() -> Option<&'static Library> {
     static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
@@ -467,14 +543,11 @@ fn open(device: &ID3D12Device1, blob: Blob) -> Option<Library> {
                 let bytes = blob.bytes().len();
                 BLOB.store(bytes as u64, Ordering::Relaxed);
                 tracing::info!(bytes, mapped = matches!(blob, Blob::Mapped(_)), "host pipeline library loaded");
-                if let Blob::Mapped(file) = &blob {
-                    VIEW[1].store(file.len, Ordering::Relaxed);
-                    VIEW[0].store(file.at.Value as usize, Ordering::Relaxed);
-                    LOADED_AT.store(crate::host::now_ms(), Ordering::Relaxed);
-                }
                 return Some(Library {
                     library,
                     _blob: blob,
+                    cache: None,
+                    mapped_scoped: false,
                     added: AtomicU64::new(0),
                     saving: RwLock::new(()),
                 });
@@ -491,6 +564,8 @@ fn open(device: &ID3D12Device1, blob: Blob) -> Option<Library> {
     Some(Library {
         library,
         _blob: Blob::None,
+        cache: None,
+        mapped_scoped: false,
         added: AtomicU64::new(0),
         saving: RwLock::new(()),
     })
@@ -514,6 +589,16 @@ pub(crate) fn pipeline(
     load: impl FnOnce(&ID3D12PipelineLibrary1, PCWSTR) -> windows::core::Result<ID3D12PipelineState>,
     create: impl FnOnce() -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    let named = NAME_ONLY.with(|n| match n.borrow_mut().as_mut() {
+        Some(first) => {
+            first.get_or_insert_with(|| name.to_owned());
+            true
+        }
+        None => false,
+    });
+    if named {
+        return Err(windows::core::Error::new(windows::Win32::Foundation::E_ABORT, "named only"));
+    }
     let wide = HSTRING::from(name);
     let Some(library) = library() else {
         MADE.fetch_add(1, Ordering::Relaxed);
@@ -626,8 +711,29 @@ pub(crate) fn save(now: bool) {
             )
         });
     }
+    *last = Some(std::time::Instant::now());
+    let library = library();
+    if let Some(library) = library {
+        store_waiting(library);
+    }
+    let saved = library.map_or(Ok(0), |library| save_library(library, now));
+    if let Some(library) = library {
+        store_waiting(library);
+    }
+    let bytes = match saved {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "host pipeline library not saved");
+            0
+        }
+    };
+    if !USED_CHANGED.swap(false, Ordering::Relaxed) && bytes == 0 {
+        return;
+    }
+    // Both lists describe title pipelines and stay shared across adapters.
+    let used: Vec<String> = used().iter().flatten().cloned().collect();
     let slow: Vec<String> = slow_ones().iter().flatten().map(|(key, ms)| format!("{key} {ms}")).collect();
-    let written = library_written
+    let written = std::fs::create_dir_all(dir)
         .and_then(|()| write_atomically(&dir.join(SLOW_FILE), slow.join("\n").as_bytes()))
         .and_then(|()| write_atomically(&dir.join(EARLY_FILE), used.join("\n").as_bytes()));
     match written {
@@ -639,7 +745,100 @@ pub(crate) fn save(now: bool) {
             started_early = EARLY.load(Ordering::Relaxed),
             "host pipeline library saved"
         ),
-        Err(e) => tracing::warn!(error = %e, "host pipeline library not saved"),
+        Err(error) => {
+            USED_CHANGED.store(true, Ordering::Relaxed);
+            tracing::warn!(%error, "shared pipeline lists not saved");
+        }
+    }
+}
+
+fn save_library(library: &Library, now: bool) -> std::io::Result<usize> {
+    let Some(dir) = library.cache.as_deref() else { return Ok(0) };
+    let _all = one_call();
+    // No store between asking the size and writing; loads go on.
+    let _alone = library.saving.write().unwrap_or_else(|e| e.into_inner());
+    if COMPACTED.load(Ordering::Relaxed) || library.added.load(Ordering::Relaxed) == 0 {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(dir)?;
+    let wait = std::time::Duration::from_secs(if now { 30 } else { 0 });
+    let Some(_writer) = writer(dir, wait) else {
+        tracing::warn!("host pipeline library not saved this time: could not acquire the writer lock");
+        return Ok(0);
+    };
+    let tmp = dir.join(format!("host-pipelines.tmp-{}", std::process::id()));
+    // SAFETY: a plain query.
+    let size = unsafe { library.library.GetSerializedSize() };
+    let serialised = {
+        let _call = call("serialise", "the whole library");
+        SAVING.store(true, Ordering::Relaxed);
+        let result = serialise(&library.library, &tmp, size);
+        SAVING.store(false, Ordering::Relaxed);
+        result
+    };
+    let in_place = match serialised.and_then(|()| replace_library(dir, &tmp)) {
+        Ok(in_place) => in_place,
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+    };
+    library.added.store(0, Ordering::Relaxed);
+    SAVED.store(size as u64, Ordering::Relaxed);
+    if in_place && library.mapped_scoped {
+        REPLACED[1].store(crate::host::now_ms(), Ordering::Relaxed);
+        REPLACED[0].fetch_add(1, Ordering::Relaxed);
+    }
+    crate::host::trail(|| {
+        format!(
+            "pipeline library: saved {size} bytes, {}",
+            if in_place { "renamed over the library's file" } else { "left beside the library's file for the next start" }
+        )
+    });
+    Ok(size)
+}
+
+/// Deduplicated set of live pipelines keyed by library name.
+///
+/// Keeping at most one entry per unique name bounds memory and COM reference
+/// counts to the number of unique pipelines used in the run, avoids duplicate
+/// work during [`compact`], and makes [`compacts`] count unique pipelines
+/// rather than repeated loads of the same ones.
+struct LivePipelines<T> {
+    by_name: std::collections::BTreeMap<HSTRING, T>,
+    again: usize,
+}
+
+impl<T> LivePipelines<T> {
+    const fn new() -> Self {
+        Self { by_name: std::collections::BTreeMap::new(), again: 0 }
+    }
+
+    /// Records `make()` under `name` if `name` has not been recorded yet.
+    /// Returns `true` when inserted and `false` when `name` was already seen.
+    fn record(&mut self, name: &HSTRING, make: impl FnOnce() -> T) -> bool {
+        if self.by_name.contains_key(name) {
+            self.again += 1;
+            return false;
+        }
+        self.by_name.insert(name.clone(), make());
+        true
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.by_name.len()
+    }
+
+    #[cfg(test)]
+    fn again(&self) -> usize {
+        self.again
+    }
+
+    fn take(&mut self) -> (Vec<(HSTRING, T)>, usize) {
+        let entries = std::mem::take(&mut self.by_name).into_iter().collect();
+        let again = std::mem::take(&mut self.again);
+        (entries, again)
     }
 }
 
@@ -668,8 +867,13 @@ fn serialise(library: &ID3D12PipelineLibrary1, tmp: &std::path::Path, size: usiz
 /// is open ([`holds`]; with none, only the pages in memory at that moment
 /// stay: the rest read as zeros). Where a system refuses, the new library
 /// is left beside it as [`NEXT_FILE`] for the next start.
-fn replace_library(dir: &std::path::Path, tmp: &std::path::Path) -> std::io::Result<()> {
-    std::fs::rename(tmp, dir.join(LIBRARY_FILE)).or_else(|_| std::fs::rename(tmp, dir.join(NEXT_FILE)))
+fn replace_library(dir: &Path, tmp: &Path) -> std::io::Result<bool> {
+    let next = dir.join(NEXT_FILE);
+    // An existing pending save would take precedence over the primary file.
+    if !next.try_exists()? && std::fs::rename(tmp, dir.join(LIBRARY_FILE)).is_ok() {
+        return Ok(true);
+    }
+    std::fs::rename(tmp, next).map(|()| false)
 }
 
 /// Writes `bytes` to a temporary file beside `path`, then renames it over
@@ -782,6 +986,102 @@ mod tests {
         assert!(matches!(library._blob, Blob::None));
     }
 
+    #[test]
+    fn switching_between_hardware_and_warp_preserves_each_cache() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+
+        // SAFETY: DXGI queries and device creation with valid out parameters.
+        let (hardware, warp) = unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+            let Ok(warp) = factory.EnumWarpAdapter::<IDXGIAdapter1>() else {
+                return; // no WARP adapter here
+            };
+            let mut hardware: Option<ID3D12Device> = None;
+            let mut software: Option<ID3D12Device> = None;
+            let Ok(()) = D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut hardware) else {
+                return; // no D3D12 hardware device here
+            };
+            D3D12CreateDevice(&warp, D3D_FEATURE_LEVEL_12_0, &mut software).unwrap();
+            (hardware.unwrap(), software.unwrap())
+        };
+        let hardware_adapter = device_adapter(&hardware).expect("identify the hardware device");
+        if hardware_adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            return; // the default device is WARP too
+        }
+        let warp_adapter = device_adapter(&warp).expect("identify WARP");
+        if warp_adapter.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 {
+            return; // DXGI may return hardware under Proton
+        }
+        let root = tempfile::tempdir().unwrap();
+        let hardware_path = adapter_dir(root.path(), &hardware_adapter);
+        let warp_path = adapter_dir(root.path(), &warp_adapter);
+        assert_ne!(hardware_path, warp_path);
+        let save = |device: &ID3D12Device, path: &Path| {
+            let mut library = open(&device.cast().unwrap(), Blob::None).expect("D3D12 pipeline library");
+            library.cache = Some(path.to_path_buf());
+            library.added.store(1, Ordering::Relaxed);
+            assert!(save_library(&library, false).unwrap() > 0);
+            std::fs::read(path.join(LIBRARY_FILE)).unwrap()
+        };
+        let hardware_bytes = save(&hardware, &hardware_path);
+        let warp_bytes = save(&warp, &warp_path);
+        for (device, path, contents) in [
+            (&hardware, &hardware_path, &hardware_bytes),
+            (&warp, &warp_path, &warp_bytes),
+            (&hardware, &hardware_path, &hardware_bytes),
+        ] {
+            let (blob, save_to, scoped) = load_cache(root.path(), Some(path.clone()));
+            assert_eq!(blob.bytes(), contents.as_slice());
+            assert_eq!(save_to.as_ref(), Some(path));
+            assert!(scoped);
+            let library = open(&device.cast().unwrap(), blob).expect("reopen adapter library");
+            assert_eq!(library._blob.bytes(), contents.as_slice());
+        }
+        eprintln!("verified D3D12 library switching between {:?} and {:?}", hardware_path.file_name(), warp_path.file_name());
+        assert!(!root.path().join(LIBRARY_FILE).exists());
+    }
+
+    #[test]
+    fn legacy_cache_is_read_only_and_an_unreadable_scope_is_protected() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join(LIBRARY_FILE);
+        let pending = root.path().join(NEXT_FILE);
+        std::fs::write(&legacy, b"old").unwrap();
+        std::fs::write(&pending, b"pending").unwrap();
+        let scoped = root.path().join("adapters/hardware");
+        let (blob, save_to, found) = load_cache(root.path(), Some(scoped.clone()));
+        assert_eq!(blob.bytes(), b"pending");
+        assert_eq!(save_to.as_ref(), Some(&scoped));
+        assert!(!found);
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"old");
+        assert_eq!(std::fs::read(&pending).unwrap(), b"pending");
+        assert!(load_cache(root.path(), None).1.is_none());
+
+        std::fs::create_dir_all(scoped.join(LIBRARY_FILE)).unwrap();
+        let (blob, save_to, found) = load_cache(root.path(), Some(scoped.clone()));
+        assert!(blob.bytes().is_empty());
+        assert!(save_to.is_none());
+        assert!(!found);
+
+        std::fs::remove_dir(scoped.join(LIBRARY_FILE)).unwrap();
+        std::fs::write(scoped.join(LIBRARY_FILE), b"").unwrap();
+        let (blob, save_to, found) = load_cache(root.path(), Some(scoped.clone()));
+        assert!(blob.bytes().is_empty());
+        assert_eq!(save_to, Some(scoped));
+        assert!(found);
+    }
+
+    #[test]
+    fn a_new_save_supersedes_an_existing_pending_library() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(NEXT_FILE), b"stale pending").unwrap();
+        let tmp = dir.path().join("test.tmp");
+        std::fs::write(&tmp, b"new").unwrap();
+        assert!(!replace_library(dir.path(), &tmp).unwrap());
+        assert_eq!(read_scoped(dir.path()).unwrap().unwrap().bytes(), b"new");
+        assert!(!dir.path().join(NEXT_FILE).exists());
+    }
+
     /// A mapped file reads as the file's bytes, a file written through a
     /// mapping holds what was written, and the library's file can be
     /// replaced while it is mapped (or the new one waits as the next).
@@ -789,12 +1089,12 @@ mod tests {
     fn the_library_file_is_mapped_and_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(LIBRARY_FILE);
-        assert!(matches!(Blob::of(dir.path()), Blob::None), "no file yet");
+        assert!(read_scoped(dir.path()).unwrap().is_none(), "no file yet");
         std::fs::write(&path, b"").unwrap();
-        assert!(matches!(Blob::of(dir.path()), Blob::None), "an empty file");
+        assert!(matches!(read_scoped(dir.path()).unwrap(), Some(Blob::None)), "an empty file");
         let old: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
         std::fs::write(&path, &old).unwrap();
-        let blob = Blob::of(dir.path());
+        let blob = read_scoped(dir.path()).unwrap().unwrap();
         assert!(matches!(blob, Blob::Mapped(_)) || !mapped());
         assert_eq!(blob.bytes(), &old[..]);
         // A save while the old file is mapped.
@@ -811,7 +1111,7 @@ mod tests {
         assert_eq!(blob.bytes(), &old[..]);
         drop(blob);
         // The next start reads the new one, wherever the save left it.
-        assert_eq!(Blob::of(dir.path()).bytes(), &new[..]);
+        assert_eq!(read_scoped(dir.path()).unwrap().unwrap().bytes(), &new[..]);
         assert!(!dir.path().join(NEXT_FILE).exists());
     }
 

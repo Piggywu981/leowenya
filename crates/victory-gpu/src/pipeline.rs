@@ -343,6 +343,15 @@ fn builder_mode() -> BuilderMode {
     *MODE.get_or_init(|| parse_builder_mode(std::env::var("VICTORY_BVH_BUILDER").ok().as_deref()))
 }
 
+/// Whether the title's rays find what is there this frame: its structure
+/// builder runs, or hardware ray tracing (`VICTORY_HW_RT=1`, [`crate::hwrt`])
+/// builds the structures. The stand-ins for traced light
+/// (`crate::ambient`, `crate::mirror`) stand aside then.
+#[cfg(windows)]
+pub(crate) fn rays_found() -> bool {
+    builder_runs() || crate::hwrt::active()
+}
+
 /// At a dispatch of a builder pipeline: whether the builder runs (see
 /// [`Builder`]).
 #[cfg(windows)]
@@ -802,10 +811,13 @@ pub(crate) extern "system" fn create_stream(
             shaders.extend(copy(stage, code));
         }
         #[cfg(windows)]
-        // SAFETY: a whole subobject of this kind lies at `at`.
-        unsafe {
-            graphics.read(kind, desc.stream.add(at))
-        };
+        {
+            // SAFETY: a whole subobject of this kind lies at `at`.
+            unsafe {
+                graphics.read(kind, desc.stream.add(at))
+            };
+            has_depth_stencil |= matches!(kind, 11 | 21);
+        }
         at += size;
     }
     hand_out(
@@ -815,6 +827,25 @@ pub(crate) extern "system" fn create_stream(
         iid,
         out,
     )
+}
+
+#[cfg(all(test, windows))]
+pub(super) fn read_stream_graphics(stream: &[u8]) -> host::GraphicsState {
+    let desc = StreamDesc {
+        size: stream.len(),
+        stream: stream.as_ptr(),
+    };
+    let mut out = std::ptr::null();
+    assert_eq!(create_stream(std::ptr::null(), &desc, &PIPELINE_IIDS[0], &mut out), object::S_OK);
+    // SAFETY: `create_stream` returned one of our `Pipeline` objects.
+    let g = unsafe { &*out.cast::<Pipeline>() }
+        .host
+        .graphics
+        .as_deref()
+        .expect("stream pipeline has graphics state")
+        .clone();
+    assert_eq!(release(out), 0);
+    g
 }
 
 extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {

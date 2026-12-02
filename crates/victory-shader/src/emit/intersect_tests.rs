@@ -10,9 +10,9 @@
 //! descriptor of numbers over title memory with the structure's address in
 //! the node pointer or in the descriptor. These tests have no host that
 //! keeps copies of title memory and their directory, so for the second
-//! they put a stand-in under the node reader
-//! (`lower::intersect::TEST_MEMORY`); without it the same program reads
-//! through the directory, which is only checked to lower and validate.
+//! they put a stand-in under the node reader for the scene tests
+//! (`lower::intersect::TEST_MEMORY`). A separate test supplies the real
+//! directory and checks which pages the shader asks the host to fetch.
 
 use super::host::{Dispatch, Host, Root, Stride, View};
 use super::lower::intersect::TEST_MEMORY;
@@ -37,7 +37,7 @@ const BEFORE: [u32; 4] = [1, 2, 3, 4];
 
 /// How the program names the nodes' memory.
 #[derive(Clone, Copy, PartialEq)]
-enum Descriptor {
+pub(super) enum Descriptor {
     /// The buffer's descriptor from the table.
     Table,
     /// Numbers, as the title builds it: dwords 0 and 1 (the base address
@@ -48,12 +48,12 @@ enum Descriptor {
 
 /// The descriptor the title builds for the 64-bit form: the whole address
 /// space, sorted boxes, barycentrics returned.
-const WHOLE: Descriptor = Descriptor::Numbers(0, bvh::BOX_SORT);
+pub(super) const WHOLE: Descriptor = Descriptor::Numbers(0, bvh::BOX_SORT);
 
 /// The program: per thread, the record's twelve operand dwords in v1-v12,
 /// the instruction's result in v13-v16 (under a lane mask of the threads
 /// whose record says so), stored to the UAV at 16 bytes a thread.
-fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
+pub(super) fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
     let mut w = vec![
         0xBE85_0380, // s_mov_b32 s5, 0
         0xF408_0202,
@@ -115,7 +115,7 @@ fn program(wide: bool, descriptor: Descriptor) -> Vec<u32> {
     w
 }
 
-fn native(words: &[u32]) -> NativeProgram {
+pub(super) fn native(words: &[u32]) -> NativeProgram {
     let table = |kind, at| UsedResource {
         kind,
         root: RootType::Table,
@@ -179,6 +179,7 @@ fn build(
         mesh_stride: 0,
     })?;
     let shader = HostShader {
+        ray_queries: Default::default(),
         stage: HwStage::Cs,
         dxil: lowered.dxil,
         user_data: lowered.user_data,

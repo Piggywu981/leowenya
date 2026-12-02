@@ -27,6 +27,24 @@ Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize
 Repeat the same load after restarting. Keep the first and second run's commit
 and GPU memory readings so the effect can be checked.
 
+## Optional file-backed CPU mirrors
+
+On Windows, `VICTORY_CARD_CPU_FILE=1` backs the CPU mirrors of two-sided GPU
+buffers with temporary files under the configured cache's `cpu-mirrors`
+directory. It is off by default. The files are unmapped and deleted when
+their owning mirrors go away, including when the process exits.
+
+The GPU still consumes submission-owned snapshots. No file mapping is
+imported into D3D12, and single-sided buffers keep their existing storage.
+This option needs `VICTORY_SEND_OWN=1` and the upload checker disabled; other
+configurations keep the existing allocation path. A failed file allocation
+warns once and falls back to ordinary private memory.
+
+This can reduce private commit used by CPU mirrors without changing the
+system page-file settings. It does not reduce all of the layer's memory
+usage, and cached file pages still use RAM and can incur disk I/O. Compare
+system commit and frame times on the same workload before keeping it on.
+
 ## A starting profile for 8 GB GPUs
 
 Start with the Series S profile and frame generation disabled to keep the
@@ -125,7 +143,7 @@ room draws the geometry untextured, and needs the reserve released.
   pauses speculative prewarming as commit headroom falls.
   [Report #771](https://github.com/fxceless/victory-fork/issues/771),
   [proposal #777](https://github.com/fxceless/victory-fork/pull/777)
-- A VIctory-NVIDIA report on a 16 GB RAM machine found pressure on shared GPU
+- A leowenya report on a 16 GB RAM machine found pressure on shared GPU
   memory. The author used CPU-mapped VRAM for some buffers. The launcher work
   was later made opt-in and predates the current foxhound base.
   [Report #6](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/6),
@@ -134,7 +152,7 @@ room draws the geometry untextured, and needs the reserve released.
   different 8 GB GPU. Matching the failure signature helps separate that
   issue from Windows commit exhaustion.
   [Report #104](https://github.com/DexNom/VIctory/pull/104)
-- Two open proposals on VIctory-NVIDIA address the Series S upscaler and the
+- Two open proposals on leowenya address the Series S upscaler and the
   VRAM kept for future render targets. Both can be evaluated separately from
   Windows paging.
   [Upscaler #68](https://github.com/trustno1-coder/VIctory-NVIDIA/pull/68),

@@ -340,16 +340,16 @@ fn big_blocks() -> String {
     if text.is_empty() { "none".into() } else { text.join(", ") }
 }
 
-/// The system's allocator with every block counted in [`OWN`] (two atomic
+/// The global allocator (mimalloc) with every block counted in [`OWN`] (two atomic
 /// additions per allocation and per release: diagnostics builds only).
 struct Counting;
 
-// SAFETY: every call goes to the system's allocator unchanged; only
+// SAFETY: every call goes to mimalloc unchanged; only
 // counters are kept beside it.
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let at = unsafe { std::alloc::System.alloc(layout) };
+        let at = unsafe { mimalloc::MiMalloc.alloc(layout) };
         if !at.is_null() {
             own(layout.size(), true);
             big(at, layout.size(), true);
@@ -359,7 +359,7 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
 
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let at = unsafe { std::alloc::System.alloc_zeroed(layout) };
+        let at = unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) };
         if !at.is_null() {
             own(layout.size(), true);
             big(at, layout.size(), true);
@@ -371,12 +371,12 @@ unsafe impl std::alloc::GlobalAlloc for Counting {
         own(layout.size(), false);
         big(at, layout.size(), false);
         // SAFETY: the caller's contract, passed on.
-        unsafe { std::alloc::System.dealloc(at, layout) };
+        unsafe { mimalloc::MiMalloc.dealloc(at, layout) };
     }
 
     unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
         // SAFETY: the caller's contract, passed on.
-        let moved = unsafe { std::alloc::System.realloc(at, layout, size) };
+        let moved = unsafe { mimalloc::MiMalloc.realloc(at, layout, size) };
         if !moved.is_null() {
             own(layout.size(), false);
             own(size, true);
@@ -678,6 +678,82 @@ fn log_memory_map() {
     );
 }
 
+/// The census of title textures the memory line prints
+/// ([`crate::resource::census`], [`crate::resource::targets_census`]), when
+/// it was taken and how long it took.
+#[derive(Clone, Copy)]
+struct Census {
+    textures: [u64; 10],
+    targets: [u64; 16],
+    at: std::time::Instant,
+    took_us: u64,
+    inline: bool,
+}
+
+static CENSUS: Mutex<Option<Census>> = Mutex::new(None);
+
+/// Textures walked under one hold of the textures' lock by the census's
+/// own thread (~0.5 ms at the ~130 ns a texture the inline walk took).
+const CENSUS_CHUNK: usize = 4096;
+
+/// How often the census is taken: `VICTORY_CENSUS_S` seconds, 60 by default
+/// (it was every memory line, 5 s, on the presenting thread, and holding the
+/// textures' lock for its whole walk it made at least 12 of 41 hitches a
+/// minute in one play run on an 8 GB card); 0 never takes it.
+fn census_period() -> Option<std::time::Duration> {
+    static PERIOD: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *PERIOD.get_or_init(|| {
+        let s = std::env::var("VICTORY_CENSUS_S").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(60);
+        (s > 0).then(|| std::time::Duration::from_secs(s))
+    })
+}
+
+/// `VICTORY_CENSUS_INLINE=1`: take the census on the thread that logs, with
+/// the lock held for the whole walk, as before (with `VICTORY_CENSUS_S=5`
+/// the old behaviour).
+fn census_inline() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VICTORY_CENSUS_INLINE").is_ok_and(|v| v == "1"))
+}
+
+fn take_census(inline: bool) -> Census {
+    let start = std::time::Instant::now();
+    let chunk = (!inline).then_some(CENSUS_CHUNK);
+    let textures = crate::resource::census(chunk);
+    let targets = crate::resource::targets_census(chunk);
+    Census { textures, targets, at: std::time::Instant::now(), took_us: start.elapsed().as_micros() as u64, inline }
+}
+
+/// The census for this memory line: the last one taken; when the period has
+/// passed, a new one, taken here (inline) or started on a thread of its own
+/// for the next lines.
+fn census_for_line() -> Option<Census> {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let last = *CENSUS.lock().unwrap_or_else(|e| e.into_inner());
+    let period = census_period()?;
+    // Half a second of slack: memory lines come every 5 s, give or take.
+    let due = last.is_none_or(|c| c.at.elapsed() + std::time::Duration::from_millis(500) >= period);
+    if !due {
+        return last;
+    }
+    if census_inline() {
+        let c = take_census(true);
+        *CENSUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        return Some(c);
+    }
+    if !RUNNING.swap(true, Relaxed) {
+        let walk = std::thread::Builder::new().name("victory-census".into()).spawn(|| {
+            let c = take_census(false);
+            *CENSUS.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+            RUNNING.store(false, Relaxed);
+        });
+        if walk.is_err() {
+            RUNNING.store(false, Relaxed);
+        }
+    }
+    last
+}
+
 /// Logs where the memory is: the process and the PC, then what this crate
 /// holds by kind (alive now), then the host buffers made since the start.
 fn log_memory() {
@@ -691,7 +767,8 @@ fn log_memory() {
     let made: Vec<u64> = crate::host::MADE.iter().map(|m| m.load(Relaxed)).collect();
     let windows = crate::shadow::windows();
     let stagings = crate::texture::let_go();
-    let census = crate::resource::census();
+    let taken = census_for_line();
+    let census = taken.map_or([0; 10], |c| c.textures);
     let kinds: Vec<u64> = crate::resource::KINDS.iter().map(|k| k.load(Relaxed)).collect();
     let card = crate::host::host()
         .and_then(|h| h.video_memory())

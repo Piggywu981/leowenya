@@ -732,6 +732,23 @@ impl Layout {
     }
 }
 
+/// [`copy_run`] of a length known when compiling.
+#[inline(always)]
+fn copy_fixed<const N: usize, const DETILE: bool>(
+    src: &[u8],
+    dst: &mut [u8],
+    tiled: usize,
+    linear: usize,
+) {
+    let (from, to) = if DETILE {
+        (tiled, linear)
+    } else {
+        (linear, tiled)
+    };
+    let chunk: [u8; N] = src[from..from + N].try_into().unwrap();
+    dst[to..to + N].copy_from_slice(&chunk);
+}
+
 fn copy_run<const DETILE: bool>(
     src: &[u8],
     dst: &mut [u8],

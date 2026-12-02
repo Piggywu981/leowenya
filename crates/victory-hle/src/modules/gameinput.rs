@@ -355,6 +355,11 @@ fn now() -> u64 {
     START.elapsed().as_micros() as u64
 }
 
+/// Monotonic microsecond clock shared with native input hooks.
+pub fn monotonic_us() -> u64 {
+    now()
+}
+
 impl Hub {
     fn new(source: Box<dyn Source>) -> &'static Hub {
         let hub = Box::into_raw(Box::new(Hub {
@@ -443,6 +448,12 @@ impl Hub {
     fn index(&self, device: *const Device) -> Option<usize> {
         self.devices.iter().position(|d| std::ptr::eq(d, device))
     }
+}
+
+struct InputRouting {
+    one_pad: bool,
+    pads_only: bool,
+    menu_open: bool,
 }
 
 impl State {
@@ -1370,6 +1381,7 @@ mod host {
         GetForegroundWindow, GetWindowThreadProcessId,
     };
 
+    use super::xinput_route::XInputRoute;
     use super::*;
 
     /// Asking XInput about an empty slot is slow; look again this often.

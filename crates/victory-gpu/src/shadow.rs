@@ -24,6 +24,25 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
 
+/// Number of page-stripes for [`Shadow::merging`]. Must be a power of two <= 64.
+const MERGE_STRIPES: usize = 64;
+
+/// Bitmask of [`MERGE_STRIPES`] buckets touched by title pages `[first_page, last_page)`.
+#[inline]
+fn merge_mask(first_page: usize, last_page: usize) -> u64 {
+    if first_page >= last_page {
+        return 0;
+    }
+    if last_page - first_page >= MERGE_STRIPES {
+        return u64::MAX;
+    }
+    let mut mask = 0u64;
+    for page in first_page..last_page {
+        mask |= 1u64 << (page & (MERGE_STRIPES - 1));
+    }
+    mask
+}
+
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
     pub(crate) buffer: ID3D12Resource,
@@ -1303,7 +1322,62 @@ mod relay_tests {
 }
 
 /// Snapshot memory kept for reuse (already touched, so no page faults).
-static POOL: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+static POOL: Mutex<SnapshotPool> = Mutex::new(SnapshotPool {
+    idle: Vec::new(),
+    critical: false,
+});
+
+struct IdleSnapshot {
+    bytes: Vec<u8>,
+    returned_ms: u64,
+}
+
+struct SnapshotPool {
+    idle: Vec<IdleSnapshot>,
+    critical: bool,
+}
+
+/// Keep a small warm set even after it ages out. Recently returned buffers
+/// get three seconds to be reused between the roughly once-a-second sweeps.
+const SNAPSHOT_WARM_BYTES: usize = 64 << 20;
+const SNAPSHOT_IDLE_MS: u64 = 3_000;
+
+impl SnapshotPool {
+    fn take_fit(&mut self, n: usize) -> Option<Vec<u8>> {
+        let most = n.saturating_mul(4).max(1 << 20);
+        let (index, _) = self.idle
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.bytes.capacity() >= n && v.bytes.capacity() <= most)
+            .min_by_key(|(_, v)| v.bytes.capacity())?;
+        Some(self.idle.swap_remove(index).bytes)
+    }
+
+    /// Returns buffers to release once the caller has unlocked the pool.
+    fn sweep(&mut self, now: u64, pressured: bool, critical: bool) -> Vec<IdleSnapshot> {
+        self.critical = critical;
+        if critical {
+            return std::mem::take(&mut self.idle);
+        }
+        if !pressured || self.idle.iter().map(|v| v.bytes.capacity()).sum::<usize>() <= SNAPSHOT_WARM_BYTES {
+            return Vec::new();
+        }
+
+        // Checkout uses swap_remove, so recompute smallest-first order here.
+        // Prefer the recent buffer when two capacities match.
+        self.idle.sort_unstable_by_key(|v| (v.bytes.capacity(), std::cmp::Reverse(v.returned_ms)));
+        let mut warm_bytes = 0usize;
+        self.idle.extract_if(.., |v| {
+            let next = warm_bytes.saturating_add(v.bytes.capacity());
+            if next <= SNAPSHOT_WARM_BYTES {
+                warm_bytes = next;
+                false
+            } else {
+                now.saturating_sub(v.returned_ms) >= SNAPSHOT_IDLE_MS
+            }
+        }).collect()
+    }
+}
 
 /// An empty buffer with room for `n` bytes, from the pool if it has one
 /// of about that size: a small copy's snapshot took the 174 MB buffer kept
@@ -1311,17 +1385,7 @@ static POOL: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 /// reserved (1.4 GB in run 24).
 fn pooled(n: usize) -> Vec<u8> {
     let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-    let most = n.saturating_mul(4).max(1 << 20);
-    let fit = pool
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.capacity() >= n && v.capacity() <= most)
-        .min_by_key(|(_, v)| v.capacity())
-        .map(|(i, _)| i);
-    let mut v = match fit {
-        Some(i) => pool.swap_remove(i),
-        None => Vec::with_capacity(n),
-    };
+    let mut v = pool.take_fit(n).unwrap_or_else(|| Vec::with_capacity(n));
     v.clear();
     v
 }
@@ -1341,6 +1405,70 @@ fn give_back(v: Vec<u8>) {
         seen == 1 || total <= KEPT
     });
 }
+
+/// Reclaim idle snapshots under ordinary pressure while keeping recently used
+/// buffers warm. Critical commit drains the pool and stops caching returns
+/// until a later sweep clears the critical state.
+pub(crate) fn trim_snapshot_pool(pressured: bool) {
+    let critical = pressured && crate::residency::critical_commit();
+    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let gone = pool.sweep(crate::host::coarse_ms(), pressured, critical);
+    drop(pool);
+    drop(gone);
+}
+
+#[cfg(test)]
+mod snapshot_pool_tests {
+    use super::*;
+
+    const MIB: usize = 1 << 20;
+
+    fn pool_with_sizes(sizes: &[usize]) -> SnapshotPool {
+        SnapshotPool {
+            idle: sizes.iter().map(|&size| IdleSnapshot {
+                bytes: Vec::with_capacity(size * MIB),
+                returned_ms: 0,
+            }).collect(),
+            critical: false,
+        }
+    }
+
+    #[test]
+    fn sweep_keeps_small_buffers_after_swap_remove() {
+        let mut pool = pool_with_sizes(&[174, 96, 80, 4]);
+        let active = pool.take_fit(174 * MIB).unwrap();
+        assert_eq!(pool.sweep(SNAPSHOT_IDLE_MS, true, false).len(), 2);
+        assert!(pool.take_fit(174 * MIB).is_none());
+        assert_eq!(pool.take_fit(MIB).unwrap().capacity(), 4 * MIB);
+        assert_eq!(active.capacity(), 174 * MIB);
+    }
+
+    #[test]
+    fn sweep_keeps_repeated_large_requests_until_they_go_idle() {
+        let mut pool = pool_with_sizes(&[174, 4]);
+        for now in (1..=7).map(|second| second * 1_000) {
+            assert!(pool.sweep(now, true, false).is_empty());
+            assert!(pool.take_fit(8 * MIB).is_none());
+            let bytes = pool.take_fit(174 * MIB).unwrap();
+            pool.idle.push(IdleSnapshot { bytes, returned_ms: now });
+        }
+
+        assert_eq!(pool.sweep(7_000 + SNAPSHOT_IDLE_MS, true, false).len(), 1);
+        assert!(pool.take_fit(174 * MIB).is_none());
+        assert_eq!(pool.take_fit(MIB).unwrap().capacity(), 4 * MIB);
+    }
+
+    #[test]
+    fn critical_sweep_drains_even_recent_buffers_and_clears_on_recovery() {
+        let mut pool = pool_with_sizes(&[174, 4]);
+        assert_eq!(pool.sweep(1_000, true, true).len(), 2);
+        assert!(pool.idle.is_empty());
+        assert!(pool.critical);
+        assert!(pool.sweep(2_000, false, false).is_empty());
+        assert!(!pool.critical);
+    }
+}
+
 
 const NOT_WATCHED: u8 = 2;
 
@@ -2123,10 +2251,12 @@ static LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::Ato
 impl Drop for Shadow {
     fn drop(&mut self) {
         if self.place.is_some() {
-            // Never counted with the copies (`Shadow::placed`).
+            // Never counted with the copies (`Shadow::placed`); counted as directly backed.
             crate::inplace::gone(self.window, self.len);
+            crate::residency::direct_freed(self.window, self.len);
             return;
         }
+        crate::residency::fallback_freed(self.fallback.0, self.fallback.1);
         LIVE[0].fetch_sub(1, Ordering::Relaxed);
         LIVE[1].fetch_sub(self.len, Ordering::Relaxed);
         if self.kept.get_mut().unwrap_or_else(|e| e.into_inner()).1 {
@@ -2397,7 +2527,10 @@ pub(crate) fn memory() -> [u64; 6] {
     };
     let (kept, kept_bytes) = {
         let pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-        (pool.len() as u64, pool.iter().map(|v| v.capacity() as u64).sum::<u64>())
+        (
+            pool.idle.len() as u64,
+            pool.idle.iter().map(|v| v.bytes.capacity() as u64).sum::<u64>(),
+        )
     };
     [
         LIVE[0].load(Ordering::Relaxed),
@@ -2466,6 +2599,8 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.window = window;
         shadow.place = Some((placed.heap, placed.bias));
+        shadow.place_keep = placed.keep;
+        crate::residency::direct_add(window, len);
         shadow
     }
 
@@ -2522,6 +2657,32 @@ impl Shadow {
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let from = address.clamp(start, end);
         (from - start, (address + len).clamp(from, end) - start)
+    }
+
+    /// Acquires shared locks on every [`MERGE_STRIPES`] bucket covering
+    /// title pages `[first_page, last_page)`, in strictly ascending stripe order.
+    fn merge_read_pages(&self, first_page: usize, last_page: usize) -> Vec<std::sync::RwLockReadGuard<'_, ()>> {
+        let mut mask = merge_mask(first_page, last_page);
+        let mut guards = Vec::with_capacity(mask.count_ones() as usize);
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            guards.push(self.merging[idx].read().unwrap_or_else(|e| e.into_inner()));
+            mask &= mask - 1;
+        }
+        guards
+    }
+
+    /// Acquires exclusive locks on every [`MERGE_STRIPES`] bucket covering
+    /// title pages `[first_page, last_page)`, in strictly ascending stripe order.
+    fn merge_write_pages(&self, first_page: usize, last_page: usize) -> Vec<std::sync::RwLockWriteGuard<'_, ()>> {
+        let mut mask = merge_mask(first_page, last_page);
+        let mut guards = Vec::with_capacity(mask.count_ones() as usize);
+        while mask != 0 {
+            let idx = mask.trailing_zeros() as usize;
+            guards.push(self.merging[idx].write().unwrap_or_else(|e| e.into_inner()));
+            mask &= mask - 1;
+        }
+        guards
     }
 
     /// Shaders of `list` may write `[address, address + len)` of the copy
@@ -3289,6 +3450,9 @@ impl Shadow {
         if let Some(first) = run {
             bytes += self.copy((first * PAGE).max(from), ((last + 1) * PAGE).min(to));
         }
+        if memo_kept != 0 {
+            MEMO_SAVED[2].fetch_add(memo_kept as u64, Ordering::Relaxed);
+        }
         bytes
     }
 
@@ -3564,6 +3728,75 @@ struct Entry {
     shadow: Option<Arc<Shadow>>,
 }
 
+struct Buffers {
+    map: BTreeMap<(u64, usize), Entry>,
+    /// Live registration count per buffer size, keeping `max_size()` exact
+    /// in O(log n) across inserts, in-place replacements, and removals.
+    sizes: BTreeMap<u64, usize>,
+}
+
+impl Buffers {
+    const fn new() -> Self {
+        Self {
+            map: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+        }
+    }
+
+    fn max_size(&self) -> u64 {
+        self.sizes.keys().next_back().copied().unwrap_or(0)
+    }
+
+    fn insert(&mut self, resource: usize, start: u64, len: u64) {
+        if let Some(prev) = self.map.insert(
+            (start, resource),
+            Entry {
+                end: start + len,
+                shadow: None,
+            },
+        ) {
+            let old_len = prev.end - start;
+            if old_len == len {
+                return;
+            }
+            self.decrement_size(old_len);
+        }
+        *self.sizes.entry(len).or_insert(0) += 1;
+    }
+
+    fn remove(&mut self, resource: usize, start: u64) -> Option<Entry> {
+        let removed = self.map.remove(&(start, resource))?;
+        self.decrement_size(removed.end - start);
+        Some(removed)
+    }
+
+    fn decrement_size(&mut self, len: u64) {
+        if let std::collections::btree_map::Entry::Occupied(mut entry) = self.sizes.entry(len) {
+            if *entry.get() > 1 {
+                *entry.get_mut() -= 1;
+            } else {
+                entry.remove();
+            }
+        }
+    }
+}
+
+fn find_buffer(
+    map: &BTreeMap<(u64, usize), Entry>,
+    max_size: u64,
+    address: u64,
+    end: u64,
+) -> Option<(u64, usize)> {
+    let lowest = end.saturating_sub(max_size);
+    if lowest > address {
+        return None;
+    }
+    map.range((lowest, 0)..=(address, usize::MAX))
+        .rev()
+        .find(|(_, e)| e.end >= end)
+        .map(|(k, _)| *k)
+}
+
 /// Title buffers by (start address, resource), with their copy once made.
 ///
 /// Read most of the time (every ask, from every recording thread, finds its
@@ -3572,7 +3805,7 @@ struct Entry {
 static BUFFERS: std::sync::RwLock<BTreeMap<(u64, usize), Entry>> =
     std::sync::RwLock::new(BTreeMap::new());
 
-fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), Entry>> {
+fn buffers_read() -> std::sync::RwLockReadGuard<'static, Buffers> {
     BUFFERS.read().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -3612,6 +3845,26 @@ pub(crate) fn extent(address: u64) -> Option<(u64, u64)> {
 /// given up: what is in place there (`crate::inplace`) is taken out of the
 /// tables, so that the next ask makes a copy or opens the memory anew, and
 /// goes when no list and no slot holds it any more. Returns how many.
+/// The copies that are not copies but title memory in place (`crate::inplace`), weakest: the
+/// registry does not keep one alive. A mapping change must let go of every placed copy over the
+/// range, and the copies' own tables cannot be searched reliably for it: they are keyed by the
+/// ask that made the copy, a placed copy can start far below the range (a big title buffer), and
+/// any one scan is bounded. This list is short and exact: only placed copies are here.
+static PLACED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
+
+/// Notes a placed copy for [`in_place_let_go`]; called where a `Shadow::placed` is made.
+fn remember_placed(shadow: &Arc<Shadow>) {
+    let mut placed = PLACED.lock().unwrap_or_else(|e| e.into_inner());
+    if placed.len() >= 64 {
+        placed.retain(|weak| weak.strong_count() > 0);
+    }
+    placed.push(Arc::downgrade(shadow));
+}
+
+/// Title memory `[at, at + len)` is about to show something else or be given up: what is in
+/// place there (`crate::inplace`) is taken out of the tables, so that the next ask makes a copy
+/// or opens the memory anew, and goes when no list and no slot holds it any more. Returns how
+/// many.
 pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
     let end = at.saturating_add(len);
     let mut gone: Vec<Arc<Shadow>> = Vec::new();
@@ -3729,8 +3982,10 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         // are read too often to stay in the PC's.
         let big = cards() && size >= card_limits().0;
         if !big && let Some(placed) = crate::inplace::place_for(key.0, len, false) {
-            entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
-            return entry.shadow.clone();
+            let shadow = Arc::new(Shadow::placed(placed, key.0, len, false));
+            remember_placed(&shadow);
+            entry.shadow = Some(shadow);
+            return BufferHit::Found(entry.shadow.clone());
         }
         let (buffer, data) = host()?.shared_buffer(size)?;
         crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
@@ -3773,13 +4028,17 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         }
         let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
         shadow.card = card;
+        if crate::residency::class_of(&shadow.buffer) != crate::residency::HeapClass::DeviceLocal {
+            shadow.fallback = (size, admission.err().unwrap_or(crate::residency::Fallback::AllocationFailed));
+            crate::residency::fallback_add(shadow.fallback.0, shadow.fallback.1);
+        }
         let shadow = Arc::new(shadow);
         if shadow.card.is_some() {
             CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&shadow));
         }
         entry.shadow = Some(shadow);
     }
-    entry.shadow.clone()
+    BufferHit::Found(entry.shadow.clone())
 }
 
 /// Titles also use memory outside any buffer object as GPU memory (
@@ -3917,6 +4176,29 @@ fn longest_tail(windows: impl Iterator<Item = (u64, u64)>, address: u64, end: u6
 /// Copies of title memory outside buffers, by (start, length).
 static LOOSE: Mutex<BTreeMap<(u64, u64), Arc<Shadow>>> = Mutex::new(BTreeMap::new());
 
+/// A window the pass over the heap brought up to date for slots that shaders
+/// pick by index (`draw.rs`, `heap_buffer_pass`) counts as asked for in this
+/// frame, as one a draw names does ([`loose`]'s note). The pass keeps the
+/// copies it found from pass to pass and looks a slot up again only when it
+/// is written (or every 16 passes), so without this the windows read only
+/// through the heap looked cold to [`card_late`] and [`let_go_idle`] however
+/// often the mesh shaders read them (issue 4036: 266 windows, 1,140 MB, all
+/// left in the PC's memory). `VICTORY_HEAP_WINDOWS_USED=0` leaves it out.
+pub(crate) fn heap_used(shadow: &Shadow) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("VICTORY_HEAP_WINDOWS_USED").is_none_or(|v| v != "0")) || !shadow.window {
+        return;
+    }
+    let now = crate::host::moment();
+    let was = shadow.used.load(Ordering::Relaxed);
+    if was != now {
+        shadow.used.store(now, Ordering::Relaxed);
+        if was >> 32 != now >> 32 {
+            shadow.frames.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Shadow>> {
     let mut map = LOOSE.lock().unwrap_or_else(|e| e.into_inner());
     let (cell, _) = window_of(address, end, WINDOW);
@@ -3983,6 +4265,12 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
     let mut shadow = Shadow::new(buffer, data, gpu, start, len);
     shadow.window = true;
     shadow.card = card;
+    if let Some(admission) = admission
+        && crate::residency::class_of(&shadow.buffer) != crate::residency::HeapClass::DeviceLocal
+    {
+        shadow.fallback = (len, admission.err().unwrap_or(crate::residency::Fallback::AllocationFailed));
+        crate::residency::fallback_add(shadow.fallback.0, shadow.fallback.1);
+    }
     let shadow = Arc::new(shadow);
     if shadow.card.is_some() {
         CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&shadow));

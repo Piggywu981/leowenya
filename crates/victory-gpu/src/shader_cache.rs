@@ -6,8 +6,7 @@
 //! atomically; an entry that does not read back is translated again.
 //!
 //! The entry is our own encoding of [`HostShader`]: a field added to it
-//! must be added to `encode` and `decode` too (entries of older builds
-//! are ignored anyway).
+//! must be added to `encode` and `decode` too, and [`FORMAT`] raised.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -18,18 +17,43 @@ use victory_shader::emit::{HostShader, StaticSampler, UserData};
 use victory_shader::resource::RootIndexedView;
 use victory_shader::{HwStage, RootType};
 
+/// The form of an entry. This file is not part of the translator's
+/// fingerprint (`build.rs`), so a change to `encode` or `decode` that old
+/// entries do not read back right must raise it.
+pub(crate) const FORMAT: u32 = 1;
+
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps translated shaders in `dir` from now on.
+/// `VICTORY_SHADER_CACHE_DAYS=n`: entries not used for `n` days are removed,
+/// on a thread of their own (a folder kept every translation each translator
+/// change made: 77,082 entries, 2.7 GB).
 pub fn use_shader_cache(dir: PathBuf) {
     match Cache::open(dir) {
         Ok(cache) => {
+            let days = std::env::var("VICTORY_SHADER_CACHE_DAYS").ok().and_then(|v| v.parse::<u64>().ok());
+            if let Some(days) = days.filter(|&d| d > 0) {
+                let cache = cache.clone();
+                let max_age = std::time::Duration::from_secs(days * 24 * 60 * 60);
+                let _ = std::thread::Builder::new()
+                    .name("shader cache prune".into())
+                    .spawn(move || {
+                        cache.prune(max_age);
+                    });
+            }
             let _ = CACHE.set(cache);
         }
         Err(e) => tracing::warn!(error = %e, "no shader cache"),
     }
+}
+
+/// What this build translates shaders with: the hash of the translator's
+/// sources and the entry form. A cache made under another one holds nothing
+/// this build reads (every key differs), so play mode clears it at the start.
+pub fn translator_id() -> String {
+    format!("{} {FORMAT}", env!("VICTORY_TRANSLATOR"))
 }
 
 /// Shaders found in the cache and translated since the start.
@@ -228,6 +252,12 @@ fn cached(
     (converter.translate)(container)
 }
 
+/// An entry's name without the folders above it (they are the user's).
+fn entry_name(path: &std::path::Path) -> String {
+    let parent = path.parent().and_then(|p| p.file_name()).unwrap_or_default();
+    format!("<path>/{}/{}", parent.to_string_lossy(), path.file_name().unwrap_or_default().to_string_lossy())
+}
+
 const MAGIC: &[u8; 4] = b"VSH1";
 const STAGES: [HwStage; 8] = [
     HwStage::Ls,
@@ -319,6 +349,20 @@ fn encode(s: &HostShader) -> Vec<u8> {
             word(&mut out, value);
         }
     }
+    let q = &s.ray_queries;
+    if ray_queries_len(q) > 0 {
+        word(&mut out, q.tlas_srvs.len() as u32);
+        for &(tlas, table, dword) in &q.tlas_srvs {
+            word(&mut out, u32::from(tlas));
+            word(&mut out, u32::from(table));
+            word(&mut out, dword);
+        }
+        word(&mut out, u32::from(q.found[0]) | u32::from(q.found[1]) << 16);
+        word(&mut out, u32::from(q.lifted[0]) | u32::from(q.lifted[1]) << 16);
+        let why = q.why.as_deref().unwrap_or("");
+        word(&mut out, why.len() as u32);
+        out.extend(why.as_bytes());
+    }
     out
 }
 
@@ -387,6 +431,24 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
             shift: u8::try_from(r.word()?).ok().filter(|&s| s < 32)?,
         });
     }
+    let mut ray_queries = victory_shader::emit::RayQueries::default();
+    if !r.0.is_empty() {
+        let n = r.count(12)?;
+        for _ in 0..n {
+            ray_queries.tlas_srvs.push((
+                u8::try_from(r.word()?).ok()?,
+                u8::try_from(r.word()?).ok()?,
+                r.word()?,
+            ));
+        }
+        let (found, lifted) = (r.word()?, r.word()?);
+        ray_queries.found = [found as u16, (found >> 16) as u16];
+        ray_queries.lifted = [lifted as u16, (lifted >> 16) as u16];
+        let why = r.list()?;
+        if !why.is_empty() {
+            ray_queries.why = Some(String::from_utf8(why).ok()?);
+        }
+    }
     r.0.is_empty().then_some(HostShader {
         stage,
         dxil,
@@ -397,6 +459,7 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         root_srvs,
         root_uavs,
         root_indexed_views,
+        ray_queries,
     })
 }
 
@@ -406,6 +469,7 @@ mod tests {
 
     fn shader() -> HostShader {
         HostShader {
+            ray_queries: Default::default(),
             stage: HwStage::Ps,
             dxil: b"DXBC and the rest".to_vec(),
             user_data: vec![UserData {

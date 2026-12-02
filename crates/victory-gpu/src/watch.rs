@@ -86,8 +86,47 @@ static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
 /// call that resets written pages costs 30-70 microseconds whatever the
 /// range).
 const AHEAD_GAP: usize = (8 << 20) / PAGE;
+
 /// The most one asking covers (its answer needs 8 bytes per 4 KiB page).
 const AHEAD_MAX: usize = (1 << 30) / PAGE;
+
+/// [`AHEAD_GAP`], or `VICTORY_AHEAD_GAP_KB` to try another: an asking also resets the pages the title wrote
+/// between its ranges (at 512, "asking the write watch" 2.0 ms against 2.3 on a 9950X3D, the frame rate the same).
+fn ahead_gap() -> usize {
+    static GAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *GAP.get_or_init(|| {
+        let asked = std::env::var("VICTORY_AHEAD_GAP_KB").ok().and_then(|v| v.trim().parse::<usize>().ok());
+        let gap = asked.map_or(AHEAD_GAP, gap_pages);
+        if asked.is_some() {
+            tracing::info!(kb = gap * (PAGE >> 10), "ranges asked ahead are joined over this gap (VICTORY_AHEAD_GAP_KB)");
+        }
+        gap
+    })
+}
+
+/// A gap of `kb` KiB in pages.
+fn gap_pages(kb: usize) -> usize {
+    kb.saturating_mul(1 << 10) / PAGE
+}
+
+/// The runs [`ask_ahead`] asks about: of sorted `pieces` (first page, last), those no further than
+/// `gap` pages apart, [`AHEAD_MAX`] at most together; each run its pieces `[i, k)` and its pages.
+fn ahead_runs(pieces: &[(usize, usize)], gap: usize) -> Vec<(usize, usize, usize, usize)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < pieces.len() {
+        let first = pieces[i].0;
+        let mut last = pieces[i].1;
+        let mut k = i + 1;
+        while k < pieces.len() && pieces[k].0 <= last + gap && last.max(pieces[k].1) - first <= AHEAD_MAX {
+            last = last.max(pieces[k].1);
+            k += 1;
+        }
+        runs.push((i, k, first, last));
+        i = k;
+    }
+    runs
+}
 
 /// Asks the kernel about many ranges `(start, end)` at once, before the
 /// [`writes`] of each: ranges close together are one asking, and `writes`
@@ -1104,6 +1143,20 @@ mod tests {
     }
 
     #[test]
+    fn ranges_asked_ahead_join_within_the_gap_alone() {
+        // Pieces 1 MiB apart: one asking at a gap of 8 MiB, two at 512 KiB (the first lies alone).
+        let mib = (1 << 20) / PAGE;
+        let pieces = [(0, 1), (1 + mib, 2 + mib), (4 + mib, 5 + mib)];
+        assert_eq!(ahead_runs(&pieces, AHEAD_GAP), [(0, 3, 0, 5 + mib)]);
+        assert_eq!(ahead_runs(&pieces, gap_pages(512)), [(0, 1, 0, 1), (1, 3, 1 + mib, 5 + mib)]);
+        assert_eq!((gap_pages(8192), gap_pages(512), gap_pages(0), gap_pages(usize::MAX)), (AHEAD_GAP, mib / 2, 0, usize::MAX / PAGE));
+        // Touching pieces are one asking whatever the gap, up to the most one asking covers.
+        assert_eq!(ahead_runs(&[(0, 2), (2, 3)], 0), [(0, 2, 0, 3)]);
+        assert_eq!(ahead_runs(&[(0, AHEAD_MAX), (AHEAD_MAX, AHEAD_MAX + 1)], 8 * mib).len(), 2);
+        assert!(ahead_runs(&[], 8 * mib).is_empty());
+    }
+
+    #[test]
     fn written_pages_are_reported_to_every_asker() {
         // SAFETY: a fresh write-watched allocation, freed at the end.
         let p = unsafe {
@@ -1251,6 +1304,44 @@ mod tests {
             unsafe { (at as *mut u8).write_volatile(1) };
         }
         assert_eq!(refresh(), [early / PAGE, late / PAGE]);
+    }
+
+    /// Guarded view memory asked about unguarded is not write-watched, and
+    /// the kernel is not asked (it would refuse); asked guarded, it is.
+    #[test]
+    fn guarded_view_memory_asked_unguarded_asks_no_kernel() {
+        let _one = crate::watch::one_view_test();
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, UnmapViewOfFile};
+
+        const SIZE: usize = 2 * BLOCK;
+        struct View(MEMORY_MAPPED_VIEW_ADDRESS);
+        impl Drop for View {
+            fn drop(&mut self) {
+                title_memory_unmapping(self.0.Value as usize, SIZE);
+                // SAFETY: our view is still mapped.
+                unsafe { UnmapViewOfFile(self.0) };
+            }
+        }
+        // SAFETY: a new committed pagefile section; the view keeps it after the handle closes.
+        let view = unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, SIZE as u32, std::ptr::null());
+            assert!(!section.is_null());
+            let view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, SIZE);
+            CloseHandle(section);
+            assert!(!view.Value.is_null());
+            View(view)
+        };
+        let start = view.0.Value as usize;
+        // Taken once: its blocks are read-only by our hand from here on.
+        assert!(writes(start, start + SIZE, true).is_some());
+        assert!(guarded(start, start + SIZE));
+        #[cfg(feature = "diagnostics")]
+        let refused = ASKS[10].load(std::sync::atomic::Ordering::Relaxed);
+        assert!(writes(start, start + SIZE, false).is_none(), "not write-watched");
+        #[cfg(feature = "diagnostics")]
+        assert_eq!(ASKS[10].load(std::sync::atomic::Ordering::Relaxed), refused, "no refused kernel asking");
+        assert!(writes(start, start + SIZE, true).is_some(), "guarded, as before");
     }
 
     /// A range of view memory whose first block is not mapped is a view

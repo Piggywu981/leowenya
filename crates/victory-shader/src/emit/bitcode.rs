@@ -735,8 +735,9 @@ impl Module {
                 fold[b] = Some((*p, h));
             }
         }
-        let layout: Vec<usize> = post.into_iter().filter(|&b| fold[b].is_none()).collect();
-        let mut pos = vec![u64::MAX; self.blocks.len()];
+        post.retain(|&b| fold[b].is_none());
+        let layout = post;
+        pos.fill(u64::MAX);
         for (n, &b) in layout.iter().enumerate() {
             pos[b] = n as u64;
         }
@@ -978,10 +979,11 @@ impl Writer {
     }
 
     fn emit(&mut self, v: u64, width: u32) {
-        debug_assert!(width == 64 || v >> width == 0);
+        // At most one word can fill: each emission starts with fewer than 32 bits.
+        debug_assert!(width <= 32 && v >> width == 0);
         self.cur |= v << self.bits;
         self.bits += width;
-        while self.bits >= 32 {
+        if self.bits >= 32 {
             self.words.push(self.cur as u32);
             self.cur >>= 32;
             self.bits -= 32;

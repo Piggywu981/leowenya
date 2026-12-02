@@ -214,11 +214,17 @@ impl GraphicsState {
                 }
                 15 => {
                     self.targets = data.cast::<D3D12_RT_FORMAT_ARRAY>().read_unaligned();
-                    for f in &mut self.targets.RTFormats {
+                    let count =
+                        (self.targets.NumRenderTargets as usize).min(self.targets.RTFormats.len());
+                    self.targets.NumRenderTargets = count as u32;
+                    for f in &mut self.targets.RTFormats[..count] {
                         f.0 = crate::resource::target_format(crate::resource::pc_format(
                             f.0 as u32,
                         )) as i32;
                     }
+                    // D3D12 rejects pipelines with non-unknown formats past `NumRenderTargets`
+                    // (`E_INVALIDARG`), and `describe` hashes all 8 slots into the cache key.
+                    self.targets.RTFormats[count..].fill(DXGI_FORMAT_UNKNOWN);
                 }
                 16 => {
                     let f = data.cast::<u32>().read_unaligned();
@@ -227,6 +233,14 @@ impl GraphicsState {
                 17 => self.samples = data.cast::<DXGI_SAMPLE_DESC>().read_unaligned(),
                 _ => {}
             }
+        }
+    }
+
+    /// A stream with neither a depth-stencil subobject nor a depth format
+    /// defaults to disabled depth testing.
+    pub(super) fn apply_stream_defaults(&mut self, has_depth_stencil: bool) {
+        if !has_depth_stencil && self.depth_format == DXGI_FORMAT_UNKNOWN {
+            self.depth.DepthEnable = false.into();
         }
     }
 
@@ -395,6 +409,16 @@ impl HostPipeline {
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader.
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>) -> Option<HostPipeline> {
+        Self::build(shaders, g, None)
+    }
+
+    /// Only a queued game pipeline has a later demand on which to retry.
+    /// Offline warmers and direct callers retain their usual failure diagnostics.
+    pub(super) fn build(
+        shaders: &[Arc<Shader>],
+        g: Option<&GraphicsState>,
+        mut driver_oom: Option<&mut bool>,
+    ) -> Option<HostPipeline> {
         // For the report when the host device is removed: what this thread
         // has in the library from here on.
         super::library::label(format!("{shaders:?}"));
@@ -492,6 +516,9 @@ impl HostPipeline {
                     } else {
                         slot == victory_shader::emit::SLOT_STRIDES
                             || slot == victory_shader::emit::SLOT_MEMORY
+                            // (a hardware ray tracing structure, `VICTORY_HW_RT`)
+                            || (victory_shader::emit::SLOT_TLAS_BASE..=victory_shader::emit::SLOT_TLAS_MAX)
+                                .contains(&slot)
                     };
                     if (uav || kind == D3D12_ROOT_PARAMETER_TYPE_SRV) && !ours && bounded_root_srvs() {
                         // A one-view table: the view's size bounds the
@@ -545,7 +572,7 @@ impl HostPipeline {
                     AddressU: D3D12_TEXTURE_ADDRESS_MODE(s.address[0] as i32),
                     AddressV: D3D12_TEXTURE_ADDRESS_MODE(s.address[1] as i32),
                     AddressW: D3D12_TEXTURE_ADDRESS_MODE(s.address[2] as i32),
-                    MipLODBias: s.mip_lod_bias,
+                    MipLODBias: s.mip_lod_bias_for_host(),
                     MaxAnisotropy: s.max_anisotropy,
                     ComparisonFunc: D3D12_COMPARISON_FUNC(s.comparison as i32),
                     BorderColor: D3D12_STATIC_BORDER_COLOR(s.border as i32),
@@ -591,6 +618,7 @@ impl HostPipeline {
             );
             let pso = match made {
                 Ok(pso) => pso,
+                Err(_) if super::library::naming_only() => return None,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host pipeline refused");
                     host.log_messages();
@@ -644,6 +672,7 @@ impl HostPipeline {
             );
             let pso = match mesh_pipeline(&host.device, &root, code(0), code(1), g, depth_bounds, &name) {
                 Ok(pso) => pso,
+                Err(_) if super::library::naming_only() => return None,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host mesh pipeline refused");
                     host.log_messages();
@@ -806,6 +835,18 @@ impl HostPipeline {
                     b.RenderTargetWriteMask
                 )
             },
+        })
+    }
+}
+
+impl HostPipeline {
+    /// The library name [`HostPipeline::new`] would give this pipeline (the
+    /// hash of its translated code, root signature and state), found without
+    /// asking the driver for anything but the root signature; `None` where it
+    /// would have none.
+    pub(crate) fn name_of(shaders: &[Arc<Shader>], g: Option<&GraphicsState>) -> Option<String> {
+        super::library::name_only(|| {
+            let _ = HostPipeline::new(shaders, g);
         })
     }
 }

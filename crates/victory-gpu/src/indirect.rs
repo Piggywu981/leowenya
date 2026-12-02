@@ -315,7 +315,7 @@ fn record_clamp(
     c: &Clamp,
     l: &ID3D12GraphicsCommandList,
     dst: &ID3D12Resource,
-    budget: u64,
+    budget: (&ID3D12Resource, u64),
     src: (&ID3D12Resource, u64),
     count: Option<(&ID3D12Resource, u64)>,
     spec: (u32, u32, u32),
@@ -610,6 +610,52 @@ fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
     }
 }
 
+/// A UAV barrier scoped to `resource` (`pResource != NULL`), ordering earlier
+/// shader writes to that buffer before subsequent shader accesses without
+/// stalling unrelated passes across the GPU.
+pub(super) fn uav_barrier_for(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
+    D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                // SAFETY: a borrowed pointer; the barrier never releases it.
+                pResource: unsafe { std::mem::transmute_copy(resource) },
+            }),
+        },
+    }
+}
+
+/// Builds the pre-clamp barrier list: deduplicated scoped UAV barriers for
+/// `uavs` (omitted when `waits` is false) followed by `dst`'s transition
+/// `before -> UNORDERED_ACCESS`.
+pub(super) fn pre_clamp_barriers<const N: usize>(
+    uavs: &[&ID3D12Resource],
+    dst: &ID3D12Resource,
+    before: D3D12_RESOURCE_STATES,
+    waits: bool,
+) -> ([D3D12_RESOURCE_BARRIER; N], usize) {
+    let mut out = std::array::from_fn(|_| uav_barrier());
+    let mut len = 0usize;
+    if waits {
+        let mut seen = [std::ptr::null_mut::<std::ffi::c_void>(); N];
+        let mut seen_len = 0usize;
+        for &res in uavs {
+            let raw = res.as_raw();
+            if seen[..seen_len].contains(&raw) {
+                continue;
+            }
+            seen[seen_len] = raw;
+            seen_len += 1;
+            out[len] = uav_barrier_for(res);
+            len += 1;
+        }
+    }
+    out[len] = transition(dst, before, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    len += 1;
+    (out, len)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,7 +680,6 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
     use windows::Win32::Graphics::Dxgi::*;
     use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
-    use windows::core::Interface;
 
     const WORKER_CS: &str = r#"
 #define RS "UAV(u0)"
@@ -707,7 +752,7 @@ void main() {
         fn shared_buffer(&self, size: u64) -> (ID3D12Resource, *mut u8, u64) {
             let heap = D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_CUSTOM,
-                CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                CPUPageProperty: pages,
                 MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
                 ..Default::default()
             };

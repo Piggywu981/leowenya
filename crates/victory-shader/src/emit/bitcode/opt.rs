@@ -73,6 +73,8 @@ pub(crate) struct Usage {
     pub heap_samplers: bool,
     /// A 64-bit atomic.
     pub atomic64: bool,
+    /// DXR 1.1 inline ray tracing (`RayQuery`, `VICTORY_HW_RT`).
+    pub raytracing_tier_1_1: bool,
 }
 
 /// What makes two instructions without an effect the same value.
@@ -222,7 +224,14 @@ impl Module {
             for _ in 0..4 {
                 let mut changed = self.merge(passes);
                 if passes & FOLD != 0 {
+                    changed |= self.simplify_guarded_uses();
                     changed |= self.prune();
+                    if passes & DEAD != 0 {
+                        // Drop dead ALU and unread phis first so dead diamonds
+                        // become empty trampolines for `simplify_cfg`.
+                        self.drop_dead_insts();
+                    }
+                    changed |= self.simplify_cfg();
                 }
                 if !changed {
                     break;
@@ -566,17 +575,16 @@ impl Module {
                         {
                             return Some(z);
                         }
-                        let V::Const(c) = x else { return None };
-                        let to_float = matches!(self.types[ty.0 as usize], TypeDef::Float);
-                        match self.consts[c as usize].1 {
-                            Const::Int(bits) if to_float && self.int_bits(from) == Some(32) => {
-                                Some(self.f32(bits as u32))
-                            }
-                            Const::Float(bits) if self.int_bits(ty) == Some(32) => {
-                                Some(self.int_const(ty, i64::from(bits as i32)))
-                            }
-                            _ => None,
+                        if let V::Inst(s) = x
+                            && let Op::Select(c, a, b) = self.insts[s as usize].op
+                            && let Some(a2) = self.free_bitcast(a, from, ty)
+                            && let Some(b2) = self.free_bitcast(b, from, ty)
+                        {
+                            self.insts[i as usize].op = Op::Select(c, a2, b2);
+                            *changed = true;
+                            return None;
                         }
+                        self.const_bitcast(x, from, ty)
                     }
                     Cast::ZExt | Cast::SExt | Cast::Trunc => {
                         let to = self.int_bits(ty)?;
@@ -907,6 +915,237 @@ impl Module {
         true
     }
 
+    /// [`FOLD`]: simplifies the reachable CFG by folding same-target
+    /// conditional branches (`CondBr(_, t, t)` -> `Br(t)`), threading empty
+    /// phi-free trampolines into phi-free targets, and coalescing
+    /// single-predecessor unconditional chains (`a: Br(b)` into `a`).
+    ///
+    /// Keeping fallthrough blocks unified exposes cross-block [`LOADS`] reuse
+    /// and [`BARRIERS`] coalescing on the next round and trims DXIL blocks.
+    fn simplify_cfg(&mut self) -> bool {
+        let n = self.blocks.len();
+        if n <= 1 {
+            return false;
+        }
+        let mut reached = self.reached();
+        let mut pred_count = vec![0usize; n];
+        for b in 0..n {
+            if !reached[b] {
+                continue;
+            }
+            for &s in successors(self.blocks[b].term).iter() {
+                pred_count[s] += 1;
+            }
+        }
+        let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+        let mut any_changed = false;
+        let mut any_phi_replaced = false;
+
+        loop {
+            let mut round = false;
+
+            // 1. Fold `CondBr(_, t, t)` -> `Br(t)` when every phi in `t`
+            // agrees on a single incoming value for `b`.
+            for b in 0..n {
+                if !reached[b] {
+                    continue;
+                }
+                let Some(Term::CondBr(_, t, f)) = self.blocks[b].term else {
+                    continue;
+                };
+                if t != f {
+                    continue;
+                }
+                let mut can_fold = true;
+                for &p in &self.blocks[t].phis {
+                    let Op::Phi(incoming) = &self.insts[p as usize].op else {
+                        can_fold = false;
+                        break;
+                    };
+                    let mut vals = incoming
+                        .iter()
+                        .filter(|&&(_, from)| from == b)
+                        .map(|&(v, _)| resolve(&repl, v));
+                    if let Some(first) = vals.next()
+                        && !vals.all(|v| v == first)
+                    {
+                        can_fold = false;
+                        break;
+                    }
+                }
+                if !can_fold {
+                    continue;
+                }
+                for &p in &self.blocks[t].phis {
+                    if let Op::Phi(incoming) = &mut self.insts[p as usize].op {
+                        let mut kept_one = false;
+                        incoming.retain(|&(_, from)| {
+                            if from == b {
+                                if kept_one {
+                                    return false;
+                                }
+                                kept_one = true;
+                            }
+                            true
+                        });
+                    }
+                }
+                self.blocks[b].term = Some(Term::Br(t));
+                pred_count[t] -= 1;
+                round = true;
+                any_changed = true;
+            }
+
+            // 2. Coalesce single-predecessor unconditional fallthrough `a -> b`
+            // first so chains stay anchored at their head block without an
+            // extra predecessor scan.
+            for a in 0..n {
+                if !reached[a] {
+                    continue;
+                }
+                while let Some(Term::Br(b)) = self.blocks[a].term {
+                    if b == 0 || b == a || pred_count[b] != 1 {
+                        break;
+                    }
+                    let mut phi_vals: Vec<(u32, V)> = Vec::new();
+                    let mut ok = true;
+                    for &p in &self.blocks[b].phis {
+                        let Op::Phi(incoming) = &self.insts[p as usize].op else {
+                            ok = false;
+                            break;
+                        };
+                        let mut from_a = incoming
+                            .iter()
+                            .filter(|&&(_, from)| from == a)
+                            .map(|&(v, _)| resolve(&repl, v));
+                        let Some(first) = from_a.next() else {
+                            ok = false;
+                            break;
+                        };
+                        if !from_a.all(|v| v == first) {
+                            ok = false;
+                            break;
+                        }
+                        if let V::Inst(id) = first
+                            && self.blocks[b].phis.contains(&id)
+                        {
+                            ok = false;
+                            break;
+                        }
+                        phi_vals.push((p, first));
+                    }
+                    if !ok {
+                        break;
+                    }
+                    for (p, v) in phi_vals {
+                        repl[p as usize] = Some(v);
+                        any_phi_replaced = true;
+                    }
+                    let b_body = std::mem::take(&mut self.blocks[b].body);
+                    let b_term = self.blocks[b].term.take();
+                    self.blocks[b].phis.clear();
+                    self.blocks[a].body.extend(b_body);
+                    self.blocks[a].term = b_term;
+                    reached[b] = false;
+                    pred_count[b] = 0;
+
+                    let succs = successors(b_term);
+                    for (idx, &s) in succs.iter().enumerate() {
+                        if succs[..idx].contains(&s) {
+                            continue;
+                        }
+                        for &q in &self.blocks[s].phis {
+                            if let Op::Phi(incoming) = &mut self.insts[q as usize].op {
+                                for (_, from) in incoming.iter_mut() {
+                                    if *from == b {
+                                        *from = a;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    round = true;
+                    any_changed = true;
+                }
+            }
+
+            // 3. Thread jumps through empty phi-free trampolines (`e: Br(t)`)
+            // into phi-free targets `t` (`e != 0`, `t != e`).
+            for e in 1..n {
+                if !reached[e] {
+                    continue;
+                }
+                if !self.blocks[e].phis.is_empty() || !self.blocks[e].body.is_empty() {
+                    continue;
+                }
+                let Some(Term::Br(t)) = self.blocks[e].term else {
+                    continue;
+                };
+                if t == e || !self.blocks[t].phis.is_empty() {
+                    continue;
+                }
+                for p in 0..n {
+                    if !reached[p] || p == e {
+                        continue;
+                    }
+                    match self.blocks[p].term {
+                        Some(Term::Br(dst)) if dst == e => {
+                            self.blocks[p].term = Some(Term::Br(t));
+                            pred_count[e] -= 1;
+                            pred_count[t] += 1;
+                        }
+                        Some(Term::CondBr(c, mut a, mut b)) if a == e || b == e => {
+                            if a == e {
+                                a = t;
+                                pred_count[e] -= 1;
+                                pred_count[t] += 1;
+                            }
+                            if b == e {
+                                b = t;
+                                pred_count[e] -= 1;
+                                pred_count[t] += 1;
+                            }
+                            self.blocks[p].term = Some(Term::CondBr(c, a, b));
+                        }
+                        _ => {}
+                    }
+                }
+                debug_assert_eq!(pred_count[e], 0);
+                reached[e] = false;
+                self.blocks[e].term = None;
+                pred_count[t] -= 1;
+                round = true;
+                any_changed = true;
+            }
+
+            if !round {
+                break;
+            }
+        }
+
+        if any_phi_replaced {
+            for b in 0..n {
+                if !reached[b] {
+                    continue;
+                }
+                if let Some(Term::CondBr(c, t, f)) = self.blocks[b].term {
+                    self.blocks[b].term = Some(Term::CondBr(resolve(&repl, c), t, f));
+                }
+            }
+            let (blocks, insts) = (&self.blocks, &mut self.insts);
+            for (b, blk) in blocks.iter().enumerate() {
+                if !reached[b] {
+                    continue;
+                }
+                for &i in blk.phis.iter().chain(&blk.body) {
+                    map_operands(&mut insts[i as usize].op, |v| resolve(&repl, v));
+                }
+            }
+        }
+
+        any_changed
+    }
+
     /// Whether instruction `i` must stay whatever reads it.
     fn has_effect(&self, effects: &[Effect], i: u32) -> bool {
         match &self.insts[i as usize].op {
@@ -916,10 +1155,9 @@ impl Module {
         }
     }
 
-    /// [`DEAD`]: keeps the instructions with an effect, the branch
-    /// conditions, and what they read, transitively; the rest leave their
-    /// blocks. Blocks no branch reaches are emptied (they are not written).
-    fn drop_dead(&mut self) {
+    /// Removes dead instructions and phis from reachable blocks and empties
+    /// unreachable blocks (leaving function/global tables to [`Self::drop_dead`]).
+    fn drop_dead_insts(&mut self) {
         let effects = self.effects();
         let reached = self.reached();
         let mut live = vec![false; self.insts.len()];
@@ -959,6 +1197,13 @@ impl Module {
                 blk.phis.clear();
             }
         }
+    }
+
+    /// [`DEAD`]: keeps the instructions with an effect, the branch
+    /// conditions, and what they read, transitively; the rest leave their
+    /// blocks. Blocks no branch reaches are emptied (they are not written).
+    fn drop_dead(&mut self) {
+        self.drop_dead_insts();
         self.drop_unused_functions();
         self.drop_unused_tables();
     }
@@ -1011,6 +1256,8 @@ impl Module {
                     }
                 } else if name.starts_with("atomic") && name.ends_with(".i64") {
                     u.atomic64 = true;
+                } else if name == "allocateRayQuery" || name.starts_with("rayQuery_") {
+                    u.raytracing_tier_1_1 = true;
                 } else if name.starts_with("textureLoad") || name.starts_with("bufferLoad") {
                     u.typed_uav_loads |= args.get(1).and_then(|&h| annotation(h)).is_none_or(
                         |(kind, components)| kind & 0x1000 != 0 && components >> 8 & 0xff > 1,
@@ -1521,14 +1768,17 @@ mod tests {
         m.set_phi(q, vec![(p, meet), (y, other)]);
         m.call(join, writes, vec![q, q]);
         m.optimise(ALL);
-        assert!(matches!(m.blocks[then].term, Some(Term::Br(t)) if t == deep));
-        assert_eq!(stores(&m, meet), [[x, x]]);
+        // `then -> deep -> meet` coalesces straight into `then -> join`.
+        assert!(matches!(m.blocks[then].term, Some(Term::Br(t)) if t == join));
+        assert_eq!(stores(&m, then), [[x, x]]);
         assert!(m.blocks[meet].phis.is_empty());
+        assert_eq!(body(&m, deep), 0, "absorbed into then");
+        assert_eq!(body(&m, meet), 0, "absorbed into then");
         assert_eq!(body(&m, never), 0, "emptied: nothing reaches it");
         let Op::Phi(incoming) = &m.insts[m.blocks[join].phis[0] as usize].op else {
             panic!()
         };
-        assert_eq!(incoming, &vec![(x, meet), (y, other)]);
+        assert_eq!(incoming, &vec![(x, then), (y, other)]);
         let _ = b;
         m.write();
     }

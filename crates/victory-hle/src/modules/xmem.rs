@@ -117,6 +117,7 @@ fn note_gpu_protection(at: usize, size: usize, asked: u32) {
     let Some((at, size)) = page_aligned_range(at, size) else {
         return;
     };
+    victory_gpu::title_memory_protection(at, size, asked);
     match classify_gpu_protection(asked) {
         GpuProtection::ReadOnly => victory_gpu::title_memory_gpu_readonly(at, size),
         GpuProtection::Clear => victory_gpu::title_memory_gpu_writable(at, size),
@@ -178,11 +179,15 @@ pub extern "system" fn XMemVirtualAlloc(
             // Part of a placeholder the title split: it stays one.
             return base;
         }
-        protect = PAGE_NOACCESS;
+        return base;
     }
     let mut kind = kind & !(PAGES_2M | PAGES_64K_BIT);
     if placeholder {
         kind |= MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
+    }
+    // VirtualAlloc2 requires PAGE_NOACCESS for both translated and explicit placeholders.
+    if kind & MEM_RESERVE_PLACEHOLDER != 0 {
+        protect = PAGE_NOACCESS;
     }
     let mut parameter = MEM_EXTENDED_PARAMETER::default();
     parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
@@ -1400,7 +1405,7 @@ pub(crate) fn pages_written(pages: &[usize], offset: usize, len: usize) {
     }
     for (at, bytes) in shown_at(pages, offset, len) {
         if stream_notice() {
-            victory_gpu::kernel_will_write(at, bytes);
+            victory_gpu::stream_memory_written(at, bytes, true);
         } else {
             victory_gpu::title_memory_written(at, bytes, true);
         }
@@ -1554,9 +1559,16 @@ fn parse_port_mode(raw: Option<&str>) -> Option<bool> {
 }
 
 fn port_on() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| {
-        parse_port_mode(std::env::var("VICTORY_PORT_CONSTANTS").ok().as_deref()).unwrap_or(false)
-    });
+    // Unset, the GPU side turns the port on (except on Ampere cards): it is
+    // asked, so the pages are arranged whenever it will open the heap. Read
+    // with the switch alone, unset was off here and on there, and the heap
+    // was never one stretch ("Scattered", 0 MB in place).
+    // Unset: off, as before (the default of `bool`). Following the GPU side's
+    // default (on) put the title's memory in place, and the card read it over the
+    // bus: 2.6-3.3 fps, 300 ms a frame on the GPU (tb-next2, 2026-11-30), against
+    // 18.5-18.9 with it off.
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| parse_port_mode(std::env::var("VICTORY_PORT_CONSTANTS").ok().as_deref()).unwrap_or_default());
     *ON
 }
 
@@ -1580,7 +1592,28 @@ static ARRANGED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// port1-1: "Scattered"). Only fresh slices are exchanged: never mapped,
 /// never written (no commit bit), so every page still reads as zeros and
 /// which slice a number names is not observable by the title.
+/// Diagnostics for renderer port 1: says (the first 32 times) a mapping
+/// call that reaches into a 32-bit graphics reservation of the title.
+fn low_hit_said(how: &str, at: usize, len: usize, detail: std::fmt::Arguments) {
+    if !port_on() {
+        return;
+    }
+    let hit = LOW_RESERVATIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|&(r, rl)| at < r + rl && r < at + len.max(1));
+    if !hit {
+        return;
+    }
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if SAID.fetch_add(1, Ordering::Relaxed) < 32 {
+        tracing::info!(how, at = format_args!("{at:#x}"), len, %detail, "renderer port 1: a mapping into the 32-bit heap");
+    }
+}
+
 fn arrange(base: usize, pages: &[usize]) {
+    low_hit_said("XMemMapPhysicalPages", base, pages.len() * PAGE, format_args!("first page {:?}", pages.first()));
     let Some((first, bytes)) = LOW_RESERVATIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -1592,6 +1625,7 @@ fn arrange(base: usize, pages: &[usize]) {
     };
     let mut table = page_table_mut();
     let Some(section) = pages.first().and_then(|p| table.pages.get(p)).map(|s| s.section.clone()) else {
+        tracing::info!(at = format_args!("{base:#x}"), "renderer port 1: arrange: first page unknown");
         return;
     };
     if section.pages * PAGE < bytes
@@ -1641,6 +1675,17 @@ fn arrange(base: usize, pages: &[usize]) {
         }
         owner.insert(want, *number);
         moved += 1;
+    }
+    if moved == 0 {
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) < 8 {
+            tracing::info!(
+                at = format_args!("{base:#x}"),
+                pages = pages.len(),
+                not_fresh = ARRANGED[1].load(Ordering::Relaxed),
+                "renderer port 1: pages mapped into the 32-bit heap: none given another slice (in order already, or not fresh)"
+            );
+        }
     }
     if moved > 0 {
         let all = ARRANGED[0].fetch_add(moved, Ordering::Relaxed) + moved;
@@ -2466,15 +2511,35 @@ extern "system" fn title_virtual_query(address: *const c_void, out: *mut MEMORY_
     unsafe { VirtualQuery(address, out, size) }
 }
 
-/// The title's own `VirtualProtect`, as [`title_virtual_query`].
+/// The title's own `VirtualProtect`, as [`title_virtual_query`]. A heap opened on the pages
+/// would make the call fail (the pages are pinned while it stands), so what is in place there is
+/// let go first, through the same path a mapping change uses.
 extern "system" fn title_virtual_protect(address: *const c_void, size: usize, protect: u32, old: *mut u32) -> BOOL {
-    use windows_sys::Win32::System::Memory::VirtualProtect;
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualProtect, VirtualQuery};
+    victory_gpu::title_memory_freeing(address as usize, size.max(1));
     materialize_for(address as usize, size, Touch::TitleCall);
-    // SAFETY: the title's own arguments.
-    let ok = unsafe { VirtualProtect(address, size, protect, old) };
-    if ok != 0 {
-        note_gpu_protection(address as usize, size, protect);
-    }
+    // The console's GPU bits are no host CPU protection: forward the CPU part
+    // only (Windows refuses a value with them, and then the GPU change was
+    // never noted). A change with GPU bits alone leaves the CPU's as it is.
+    let cpu = protect & HOST_PROTECTION;
+    let ok = if cpu != 0 {
+        // SAFETY: the title's own arguments, without the console's bits.
+        unsafe { VirtualProtect(address, size, cpu, old) }
+    } else {
+        if !old.is_null() {
+            // SAFETY: plain data the query fills in.
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: our own process and a sized structure.
+            if unsafe { VirtualQuery(address, &mut info, size_of_val(&info)) } != 0 {
+                // SAFETY: checked non-null; the protection it had stays.
+                unsafe { *old = info.Protect };
+            }
+        }
+        1
+    };
+    // The GPU part stands whether or not the CPU's changed: the console reads
+    // the bits as the memory's GPU protection.
+    note_gpu_protection(address as usize, size, protect);
     ok
 }
 
@@ -2618,10 +2683,10 @@ pub(crate) fn module() -> HleModule {
     // (Asked of the environment here, not of [`soft_views`], which says what
     // it does to a log that is not open yet.)
     let soft = std::env::var_os("VICTORY_SOFT_VIEWS").is_some_and(|v| v != "0");
-    let asks = [
-        crate::HleExport { name: "VirtualQuery", address: title_virtual_query as *const () as usize },
-        crate::HleExport { name: "VirtualProtect", address: title_virtual_protect as *const () as usize },
-    ];
+    // `VirtualQuery` only while views are kept in the books alone; `VirtualProtect` always: a heap
+    // opened on title pages must let go before the title protects them
+    // (VICTORY_INPLACE / VICTORY_INPLACE_VIEW runs).
+    let asks = [crate::HleExport { name: "VirtualQuery", address: title_virtual_query as *const () as usize }];
     HleModule {
         name: "xmem",
         dlls: &[
@@ -2631,8 +2696,15 @@ pub(crate) fn module() -> HleModule {
             "api-ms-win-core-memory-*",
             "api-ms-win-core-sysinfo-*",
         ],
-        exports: soft.then_some(asks).into_iter().flatten().chain([
+        exports: [
             crate::HleExport { name: "VirtualFree", address: title_virtual_free as *const () as usize },
+            // Always: a heap opened on title pages must let go before the title protects them, or
+            // the kernel call fails (VICTORY_INPLACE / VICTORY_INPLACE_VIEW runs).
+            crate::HleExport { name: "VirtualProtect", address: title_virtual_protect as *const () as usize },
+        ]
+        .into_iter()
+        .chain(soft.then_some(asks).into_iter().flatten())
+        .chain([
             hle_export!(XMemAlloc),
             hle_export!(XMemFree),
             hle_export!(XMemAllocDefault),
@@ -2673,6 +2745,93 @@ mod tests {
         let process = unsafe { GetCurrentProcess() };
         assert_eq!(XMemVirtualQuery(process, address, &mut info), 1);
         info
+    }
+
+    /// The first free region that holds the size from an aligned start, in
+    /// the window: taken regions and gaps too small are passed over, the
+    /// start is aligned up, and nothing past the window's end is used.
+    #[test]
+    fn our_own_search_takes_the_first_aligned_room_in_the_window() {
+        const M2: usize = 2 << 20;
+        let regions = [
+            (0x1_0000_0000, 0x1000_0000, false), // taken
+            (0x1_1000_0000, 0x10_0000, true),    // 1 MiB free: too small
+            (0x1_1010_0000, 0x1000_0000, false), // taken
+            (0x1_2010_0000, 0x4000_0000, true),  // 1 GiB free, not 2 MiB aligned
+        ];
+        let fit = |from, highest, size, align| first_fit(regions, from, highest, size, align);
+        // 64 KiB (or no alignment asked): the second free region, at its start.
+        assert_eq!(fit(0x1_0000_0000, usize::MAX, 0x2000_0000, PAGE), Some(0x1_2010_0000));
+        assert_eq!(fit(0x1_0000_0000, usize::MAX, 0x2000_0000, 0), Some(0x1_2010_0000));
+        // 2 MiB: its start rounded up.
+        assert_eq!(fit(0x1_0000_0000, usize::MAX, 0x2000_0000, M2), Some(0x1_2020_0000));
+        // The 1 MiB gap holds 512 KiB.
+        assert_eq!(fit(0x1_0000_0000, usize::MAX, 0x8_0000, PAGE), Some(0x1_1000_0000));
+        // Bigger than any free region: nothing.
+        assert_eq!(fit(0x1_0000_0000, usize::MAX, 0x8000_0000, PAGE), None);
+        // A window that ends inside the free region: only what fits before its end.
+        assert_eq!(fit(0x1_0000_0000, 0x1_2010_0000 + 0x2000_0000 - 1, 0x2000_0000, PAGE), Some(0x1_2010_0000));
+        assert_eq!(fit(0x1_0000_0000, 0x1_2010_0000 + 0x1000_0000 - 1, 0x2000_0000, PAGE), None);
+        // Searching on from further in (a retry): past the first place.
+        assert_eq!(fit(0x1_2010_0000 + PAGE, usize::MAX, 0x2000_0000, PAGE), Some(0x1_2011_0000));
+    }
+
+    /// On this process's own addresses: a reservation lands in the window,
+    /// aligned, at the first room the walk finds, and one made after it at
+    /// that room is placed elsewhere. A window with no room gives nothing
+    /// (the system's search is asked then).
+    #[test]
+    fn our_own_search_places_reservations_in_the_window() {
+        const M2: usize = 2 << 20;
+        let (lowest, highest) = address_range(0);
+        let release = |p: *mut c_void| {
+            // SAFETY: a reservation of this test's, nothing in it.
+            assert!(unsafe { VirtualFree(p, 0, MEM_RELEASE) } != 0);
+        };
+        let reserve = |size| reserve_first_fit(lowest, highest, size, M2, MEM_RESERVE, PAGE_NOACCESS);
+        let a = reserve(8 * M2).expect("room in the title's window");
+        let at = a as usize;
+        assert!(at >= lowest && at + 8 * M2 - 1 <= highest && at.is_multiple_of(M2), "{at:#x}");
+        // The walk sees it taken: a window that is only `a` has no room.
+        assert_eq!(regions(at, at).next(), Some((at, 8 * M2, false)));
+        assert!(reserve_first_fit(at, at + 8 * M2 - 1, M2, M2, MEM_RESERVE, PAGE_NOACCESS).is_none());
+        let b = reserve(8 * M2).expect("more room in the title's window");
+        assert!(b as usize >= at + 8 * M2 || (b as usize) + 8 * M2 <= at, "{b:p} overlaps {a:p}");
+        release(b);
+        release(a);
+    }
+
+    #[test]
+    fn pages_from_one_constant_page_join_into_one_range() {
+        let p = PAGE as u64;
+        let (to, pool) = (0x10_0000_0000u64, 0x20_0000_0000u64);
+        let joined = aliases_of(&[
+            // Three pages from one pool page, side by side.
+            (to, pool, p),
+            (to + p, pool, p),
+            (to + 2 * p, pool, p),
+            // Another page: a range of its own.
+            (to + 3 * p, pool + p, p),
+            // Unmapped pages never join.
+            (to + 4 * p, 0, p),
+            (to + 5 * p, 0, p),
+            // A range of many pages stays as it was, and nothing joins it.
+            (to + 6 * p, pool, 2 * p),
+            (to + 8 * p, pool, p),
+        ]);
+        let got: Vec<(usize, usize, usize, bool)> = joined.iter().map(|a| (a.to, a.from, a.len, a.constant)).collect();
+        let (to, pool) = (to as usize, pool as usize);
+        assert_eq!(
+            got,
+            [
+                (to, pool, 3 * PAGE, true),
+                (to + 3 * PAGE, pool + PAGE, PAGE, false),
+                (to + 4 * PAGE, 0, PAGE, false),
+                (to + 5 * PAGE, 0, PAGE, false),
+                (to + 6 * PAGE, pool, 2 * PAGE, false),
+                (to + 8 * PAGE, pool, PAGE, false),
+            ]
+        );
     }
 
     #[test]

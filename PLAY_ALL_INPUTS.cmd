@@ -1,4 +1,5 @@
 @echo off
+rem leowenya - tuned for the Core Ultra 9 275HX + RTX 5070 Laptop 8 GB.
 rem One-click GTA VI: all optimizations on, keyboard + mouse + controller at the same time.
 rem   PLAY_ALL_INPUTS.cmd                     coexist mode (Xbox/PC pad + keys + mouse)
 rem   PLAY_ALL_INPUTS.cmd preview             print the argument list, do not start

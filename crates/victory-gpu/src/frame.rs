@@ -248,6 +248,20 @@ mod tests {
     }
 
     #[test]
+    fn few_draws_in_a_row_give_the_titles_interval_back() {
+        let sixty = Duration::from_micros(16_667);
+        assert_eq!(by_draws(0, sixty), sixty);
+        assert_eq!(by_draws(FEW_IN_A_ROW - 1, sixty), sixty);
+        assert_eq!(by_draws(FEW_IN_A_ROW, sixty), THIRTIETH);
+        assert_eq!(by_draws(u64::MAX / 2, sixty), THIRTIETH);
+        // Uncapped (0 or 1 ms): the videos still at 30.
+        assert_eq!(by_draws(FEW_IN_A_ROW, Duration::ZERO), THIRTIETH);
+        // An interval longer than the title's is kept.
+        let twentieth = Duration::from_millis(50);
+        assert_eq!(by_draws(FEW_IN_A_ROW, twentieth), twentieth);
+    }
+
+    #[test]
     fn waits_end_on_ticks_and_count_frames() {
         let null = std::ptr::null();
         assert_eq!(set_interval(null, null, 2_000, 1, 0), S_OK);

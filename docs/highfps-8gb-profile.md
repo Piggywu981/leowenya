@@ -1,8 +1,51 @@
 # High-FPS 8 GB Profile
 
-Machine-validated default for RTX 5070 Laptop 8 GB / 32 GB RAM with the Series S host.
+Machine-validated default for **leowenya**, tuned for one machine and kept to it:
+
+| | |
+| --- | --- |
+| CPU | Intel Core Ultra 9 275HX (24 cores: 8 P + 16 E) |
+| GPU | NVIDIA GeForce RTX 5070 Laptop, **8 GB** of its own memory |
+| Memory | 32 GB DDR5 |
+| Host | Series S, Windows 11 |
+
+The 8 GB is the whole reason this profile exists. A desktop card with 12 or
+16 GB runs the Series X picture without a care; this one has to be given a
+budget and held to it. Every number below was measured on that machine, not
+copied from a faster one.
+
+## Measured: Series S, DLSS Quality (1280x720 -> 1920x1080), FG 2
+
+From `victory-nvidia-play-20261202-043958-35808.log`, 104 one-second samples,
+with `VICTORY_TEXTURES_IN_PC=1` and `VICTORY_TEXTURES_BACK=1`:
+
+- Frame times: **median 33.3 ms, p95 34.1 ms, p99 34.4 ms, no frame over 50 ms**.
+- The card's own memory: **1325 MB of a 7123 MB budget**; the PC's shared with
+  the card 1001 MB; **committed 8839 MB, flat for the whole run**.
+- 898 host textures (591 MB), of which **161 (56 MB) were made in the PC's
+  memory**, all of them in the first nine seconds. Nothing leaked afterwards.
+
+The earlier "6.3 -> 8.3 GB" figure in this document was the *committed* total,
+which includes the share the PC lends the card; it is not the card filling up.
+The card's own memory stays at 1.3 GB on this profile because the picture is
+720p inside: **the 8 GB fix only acts when the card is three quarters full**,
+so at Quality it catches the first seconds and then does nothing, which is the
+correct outcome. Run the Series X picture (1707x960, 7-12 fps) to see it carry
+the run instead.
 
 ## Launch
+
+Three of these, slowest and best-looking first. All of them turn every
+optimization on and take a keyboard, a mouse and a controller at the same time.
+
+| Launcher | Picture | Frame rate on this machine |
+| --- | --- | --- |
+| `PLAY_FOXHOUND_INPUTS.cmd` | ~1707x960 inside, DLSS Quality | 7-12 fps |
+| `PLAY_QUALITY.cmd` | 1280x720 inside, DLSS Quality | 14-15 fps |
+| `PLAY_ALL_INPUTS.cmd` | 960x540 inside, DLSS Performance | 20-23 fps |
+
+Double-click one of them. The script below is the plain profile they are built
+from:
 
 ```powershell
 .\tools\launch-highfps-8gb.ps1 -GameExe 'C:\path\to\game_scarlett_master.exe'
@@ -26,8 +69,9 @@ Dry-run the exact argument list:
 - `VICTORY_WATER_LIGHT=1`
 - `VICTORY_VIEW_REMAP=1`
 - Texture fill/catchup/pool enabled; THIN and JOIN_PARTS disabled
+- VICTORY_TEXTURES_IN_PC=1, VICTORY_TEXTURES_BACK=1 (what the card cannot hold is made in the PC's memory, then handed back)
 
-## Measured result
+## Measured result (launcher run, 2026-12-01)
 
 A 240-second live run produced a 20.6 fps steady-state median. The final eight steady samples were 22.15 fps / 45.2 ms with 42-46 generated display fps, zero DLSS failures and zero hard errors.
 
