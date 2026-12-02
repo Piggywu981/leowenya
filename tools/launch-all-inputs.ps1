@@ -4,6 +4,10 @@ param(
   [string]$DataDir = (Join-Path $env:LOCALAPPDATA 'VIctory-NVIDIA\highfps-8gb\data'),
   [string]$CacheDir = (Join-Path $env:LOCALAPPDATA 'VIctory-NVIDIA\highfps-8gb\cache'),
   [ValidateSet('coexist', 'native')][string]$InputMode = 'coexist',
+  [ValidateSet('off', 'hydra', 'low', 'custom')][string]$Detail = 'off',
+  [string]$LodScale = '',
+  [string]$SmallCull = '',
+  [string]$VehicleLodBias = '',
   [switch]$GamepadLog,
   [switch]$PreviewOnly
 )
@@ -146,12 +150,33 @@ if ($InputMode -eq 'coexist') {
 }
 if ($GamepadLog) { $victoryArgs += @('--set', 'VICTORY_GAMEPAD_LOG=1') }
 
+# Level of detail (crates\victory-loader\src\detail.rs): the three values the title's own
+# settings hold (lodScale, smallCullThreshold, vehicleLodBias), stored over where
+# CSettingsManager::ApplySettings (+0x22434a0) copies them into the globals the engine reads,
+# and kept there: the title's LOD start-up stores 1.0 back some 40 s in, so the loader puts
+# the value back twice a second. Fewer, cheaper draws for the submitting thread. Hydra measured
+# 4,069 -> 2,674 world draws a frame with the hydra set (RTX 3060, 1080p at 0.667 scale).
+# What it costs: detailed models stop nearer (1,000 m -> 382 m at 0.35), small objects cull
+# sooner, distant vehicles use lower models. Levels: hydra = 0.35 / 2.5 / 0.5,
+# low = 0.25 / 3.5 / 1.5, custom = -LodScale / -SmallCull / -VehicleLodBias.
+if ($Detail -eq 'hydra') { $LodScale = '0.35'; $SmallCull = '2.5'; $VehicleLodBias = '0.5' }
+if ($Detail -eq 'low') { $LodScale = '0.25'; $SmallCull = '3.5'; $VehicleLodBias = '1.5' }
+$detailNote = 'detail: the title''s own values (VICTORY_LOD_SCALE / SMALL_CULL / VEHICLE_LOD_BIAS unset)'
+if ($Detail -ne 'off') {
+  $said = @()
+  if ($LodScale) { $victoryArgs += @('--set', "VICTORY_LOD_SCALE=$LodScale"); $said += "scale $LodScale" }
+  if ($SmallCull) { $victoryArgs += @('--set', "VICTORY_SMALL_CULL=$SmallCull"); $said += "cull $SmallCull" }
+  if ($VehicleLodBias) { $victoryArgs += @('--set', "VICTORY_VEHICLE_LOD_BIAS=$VehicleLodBias"); $said += "vehicle $VehicleLodBias" }
+  $detailNote = if ($said.Count) { "detail: $Detail ($($said -join ', '))" } else { 'detail: off (custom given no values)' }
+}
+
 if ($PreviewOnly) {
   [pscustomobject]@{
     victoryExe = $VictoryExe
     dataDir = $DataDir
     cacheDir = $CacheDir
     inputMode = $InputMode
+    detail = $detailNote
     note = $note
     argCount = $victoryArgs.Count
     args = $victoryArgs
@@ -160,6 +185,7 @@ if ($PreviewOnly) {
 }
 
 Write-Host $note
+  Write-Host $detailNote
 $process = Start-Process -FilePath $VictoryExe -ArgumentList $victoryArgs -WorkingDirectory ([System.IO.Path]::GetDirectoryName($GameExe)) -PassThru
 [pscustomobject]@{
   pid = $process.Id
