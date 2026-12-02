@@ -5,6 +5,8 @@ rem   PLAY_ALL_INPUTS.cmd                     coexist mode (Xbox/PC pad + keys +
 rem   PLAY_ALL_INPUTS.cmd preview             print the argument list, do not start
 rem   PLAY_ALL_INPUTS.cmd native              native 1:1 mouse + DualSense/generic pad
 rem   PLAY_ALL_INPUTS.cmd native gamepadlog   also log which pad answers each slot
+rem   PLAY_ALL_INPUTS.cmd hydra              also cut the level of detail (0.35 / 2.5 / 0.5)
+rem   PLAY_ALL_INPUTS.cmd low                cut it further (0.25 / 3.5 / 1.5)
 setlocal EnableDelayedExpansion
 set "PS1=%~dp0tools\launch-all-inputs.ps1"
 set "PSH=powershell"
@@ -20,6 +22,8 @@ if "%~1"=="" goto :run
 if /i "%~1"=="preview" set "PSARGS=!PSARGS! -PreviewOnly"
 if /i "%~1"=="native" set "PSARGS=!PSARGS! -InputMode native"
 if /i "%~1"=="gamepadlog" set "PSARGS=!PSARGS! -GamepadLog"
+if /i "%~1"=="hydra" set "PSARGS=!PSARGS! -Detail hydra"
+if /i "%~1"=="low" set "PSARGS=!PSARGS! -Detail low"
 shift
 goto :collect
 :run

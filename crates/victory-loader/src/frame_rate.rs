@@ -279,6 +279,85 @@ pub unsafe fn apply(base: usize, size: usize, rate: u32, sites: &[Site]) -> Vec<
     results
 }
 
+/// Changes one place in the title's code before any of it runs: the `len`
+/// bytes there (compared first, by BLAKE3 with `hash`) become `code` at the
+/// start, which is no longer than them. Unlike [`apply`], which withholds
+/// every site when one differs, this changes the place or nothing.
+///
+/// Callers hand in the hash rather than the bytes because the title's code
+/// is not kept in this repository (`docs/asset-policy.md`); their own
+/// modules own the offsets and hashes (`crate::detail`).
+///
+/// # Safety
+/// The image of `size` bytes at `base` stays mapped, `at` is readable for
+/// `len` bytes, and no thread executes its code or changes its mappings
+/// until this call returns.
+#[cfg(windows)]
+pub unsafe fn change(
+    base: usize,
+    size: usize,
+    at: usize,
+    len: usize,
+    hash: &str,
+    code: &[u8],
+) -> Patched {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    if code.is_empty() {
+        return Patched::Failed("no code to write");
+    }
+    if len < code.len() || at.checked_add(len).is_none_or(|end| end > size) {
+        return Patched::Failed("outside the image");
+    }
+    // SAFETY: the caller guarantees readability and stable mappings.
+    let bytes = unsafe { std::slice::from_raw_parts((base + at) as *const u8, len) };
+    if blake3::hash(bytes).to_hex().as_str() != hash {
+        return Patched::Differs;
+    }
+
+    let start = base + at;
+    let mut permissions = Vec::with_capacity(2);
+    // Each instruction fits in at most two pages. Ask for one page at a time
+    // because VirtualProtect returns only the first page's previous
+    // protection.
+    for page in [start, start + code.len() - 1] {
+        let mut old = 0;
+        // SAFETY: the place is inside the image and no code is running.
+        if unsafe { VirtualProtect(page as *const _, 1, PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
+            for (at, protection) in permissions.into_iter().rev() {
+                let mut old = 0;
+                // SAFETY: undo each page made writable, in reverse order.
+                unsafe { VirtualProtect(at as *const _, 1, protection, &mut old) };
+            }
+            return Patched::Failed("Windows would not make it writable");
+        }
+        permissions.push((page, old));
+    }
+
+    // SAFETY: every page of this instruction is writable and the title has
+    // yet to start executing.
+    unsafe {
+        std::ptr::copy_nonoverlapping(code.as_ptr(), start as *mut u8, code.len());
+        if FlushInstructionCache(GetCurrentProcess(), start as *const _, code.len()) == 0 {
+            tracing::warn!(offset = at, "title code: instruction cache flush failed");
+        }
+    }
+    for (page, protection) in permissions.into_iter().rev() {
+        let mut old = 0;
+        // SAFETY: undo each successful change in reverse order, which also
+        // restores the original protection when two endpoints share a page.
+        if unsafe { VirtualProtect(page as *const _, 1, protection, &mut old) } == 0 {
+            tracing::warn!(
+                offset = page - base,
+                "title code: original page protection could not be restored"
+            );
+        }
+    }
+    Patched::Done
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

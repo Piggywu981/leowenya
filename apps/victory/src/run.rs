@@ -778,6 +778,18 @@ pub fn run(
             }
         }
     }
+    // VICTORY_LOD_SCALE / VICTORY_SMALL_CULL / VICTORY_VEHICLE_LOD_BIAS: the
+    // title's own level-of-detail settings are stored over where
+    // ApplySettings copies them into the globals the engine reads, and kept
+    // there (its LOD start-up stores 1.0 back some 40 s in). Fewer, cheaper
+    // draws for the submitting thread; nothing of the title's files changes.
+    #[cfg(windows)]
+    if execute {
+        // SAFETY: the image is mapped and bound, and no title thread runs yet.
+        unsafe {
+            victory_loader::detail::apply_asked(image.base(), image.info().size_of_image as usize)
+        };
+    }
     if !execute {
         println!("not executing (pass --execute to start the title)");
         return Ok(());

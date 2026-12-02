@@ -71,6 +71,36 @@ Dry-run the exact argument list:
 - Texture fill/catchup/pool enabled; THIN and JOIN_PARTS disabled
 - VICTORY_TEXTURES_IN_PC=1, VICTORY_TEXTURES_BACK=1 (what the card cannot hold is made in the PC's memory, then handed back)
 
+## Level of detail: the cheapest frames in this profile
+
+`crates\victory-loader\src\detail.rs` (the places are ToLIManl/VIctory-Hydra's,
+"Stage 14") stores the title's own three LOD settings over where
+`CSettingsManager::ApplySettings` (+0x22434a0) copies them into the globals the
+engine reads, and keeps them there: the title's LOD start-up stores 1.0 back
+some 40 s into a run, so a loader thread puts the value back twice a second.
+Nothing of the title's files changes.
+
+| Switch | Range | The title's own | What it moves |
+| --- | --- | --- | --- |
+| `VICTORY_LOD_SCALE` | 0.05-1.0 | 1.0 | distance detailed models reach: `clamp(s,0,1)*950+50` m, so 1.0 is 1,000 m and 0.35 is 382 m |
+| `VICTORY_SMALL_CULL` | 0.25-16 | 1.0 | small objects cull sooner the higher it is |
+| `VICTORY_VEHICLE_LOD_BIAS` | -2-4 | 0.0 | distant vehicles use lower models the higher it is |
+
+`PLAY_ALL_INPUTS.cmd` leaves all three unset. `-Detail hydra` (0.35 / 2.5 / 0.5)
+or `-Detail low` (0.25 / 3.5 / 1.5) sets them; `-Detail custom` takes the three
+one by one; `0` or `off` means the title's own values. Setting the same values in
+`settings.xml` (`advancedGraphics`: `lodScale`, `smallCullThreshold`,
+`vehicleLodBias`) does the same with the title closed and no code at all.
+
+What Hydra measured (RTX 3060, Ryzen 5 5600X, 1080p at 0.667 scale): world draws
+4,069 -> 2,674 a frame with the hydra set, median 17.4 -> 21.7 fps. Issue #446
+measured the settings-file route at 5,945 draws / 172 ms -> 4,212 / 125 ms. Not
+measured on this machine yet; on an 8 GB card the draws it removes are also the
+textures and buffers those draws needed, so the gain here should be no smaller.
+
+The picture does lose something: models go coarse nearer, small objects vanish
+sooner, distant cars are simpler. 0.35 is the mildest setting worth having, and
+below 0.25 the pop-in is hard to miss in the city.
 ## Measured result (launcher run, 2026-12-01)
 
 A 240-second live run produced a 20.6 fps steady-state median. The final eight steady samples were 22.15 fps / 45.2 ms with 42-46 generated display fps, zero DLSS failures and zero hard errors.
