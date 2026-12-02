@@ -1,4 +1,4 @@
-# Starts your own copy of the title on VIctory-NVIDIA with the settings tested on an RTX 4070 SUPER (Series X profile,
+# Starts your own copy of the title on leowenya with the settings kept for the Ultra 9 275HX + 5070 Laptop 8 GB (Series X profile,
 # 2560x1440 output, DLSS Quality when NVIDIA Streamline is set up).
 #
 #   .\scripts\play-nvidia.ps1 -Exe 'D:\MyDump\game_scarlett_master.exe'

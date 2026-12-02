@@ -1,4 +1,5 @@
 @echo off
+REM leowenya - tuned for the Core Ultra 9 275HX + RTX 5070 Laptop 8 GB.
 REM Series S + DLSS Quality (1280x720 inside -> 1080p), all optimizations, keyboard/mouse/controller together.
 REM Double-click = coexist mode (keyboard + mouse + Xbox/PC pad at once).
 REM   PLAY_QUALITY.cmd native      - 1:1 native mouse + Sony/generic pad

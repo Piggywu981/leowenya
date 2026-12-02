@@ -1,4 +1,6 @@
-# VIctory on NVIDIA
+# leowenya
+
+> Tuned for the **Core Ultra 9 275HX + RTX 5070 Laptop 8 GB**. See [leowenya: tuned for one machine](#leowenya-tuned-for-one-machine-the-core-ultra-9-275hx-with-an-rtx-5070-laptop-8-gb).
 
 > **Reporting a problem?** Please attach **both** logs from the run that went
 > wrong. Without them we can only guess. Paste `%LOCALAPPDATA%` into the address
@@ -49,7 +51,7 @@
 **The easy way: one file, nothing to build**
 
 1. Download `victory.exe` from the
-   [latest release](https://github.com/trustno1-coder/VIctory-NVIDIA/releases/latest).
+   [latest release](https://github.com/Piggywu981/leowenya/releases/latest).
 2. Put it into the folder of **your own dump** of the title's Xbox Series
    build v1.0.2.1, next to `game_scarlett_master.exe`.
 3. Double-click it. Windows may say the publisher is unknown (the file is not
@@ -241,8 +243,8 @@ Install [Rust](https://rustup.rs) and the
 with "Desktop development with C++", then in PowerShell:
 
 ```powershell
-git clone https://github.com/trustno1-coder/VIctory-NVIDIA
-cd VIctory-NVIDIA
+git clone https://github.com/Piggywu981/leowenya
+cd leowenya
 .\Get-NVIDIA-DLSS.cmd
 powershell -ExecutionPolicy Bypass -File scripts\play-nvidia.ps1 -Exe 'D:\Games\MyDump\game_scarlett_master.exe'
 ```
@@ -1635,9 +1637,32 @@ For logs and tests:
 
 </details>
 
+## leowenya: tuned for one machine, the Core Ultra 9 275HX with an RTX 5070 Laptop 8 GB
+
+**leowenya is this fork's own tree.** Its defaults, its launchers and its
+measurements are built around a single machine: an **Intel Core Ultra 9 275HX**
+with an **RTX 5070 Laptop GPU, 8 GB** of its own memory, 32 GB of RAM and
+Windows 11. That card is fast everywhere except where it matters most here: it
+has **less memory than any card this layer was built for**, and the title will
+use every byte of it. Everything this fork tuned is tuned for that: the room
+line, the texture budget, the slot eviction, the DLSS and frame generation
+profile, the launchers under `tools\`, and the numbers in
+[docs/highfps-8gb-profile.md](docs/highfps-8gb-profile.md).
+
+The three picture profiles, measured on that machine, in-game:
+
+| Profile | Inside the picture | Frame rate | The card's own memory |
+| --- | --- | --- | --- |
+| `PLAY_ALL_INPUTS.cmd` | 960x540, DLSS Performance | 20-23 fps | 6.9 GB, steady |
+| `PLAY_QUALITY.cmd` | 1280x720, DLSS Quality | 14-15 fps | 6.3 -> 8.3 GB |
+| `PLAY_FOXHOUND_INPUTS.cmd` | ~1707x960, DLSS Quality | 7-12 fps | 6.9 -> 8.0 GB |
+
+A card with more memory than this runs all three without thinking about it.
+This fork is the version that has to think about it, and does.
+
 ## Built from many projects, and from running every one of them
 
-This repository did not come from one place, and the base it stands on today
+The tree leowenya builds on did not come from one place, and the base it stands on today
 is the end of a long comparison, not the start of the work.
 We built, ran and measured many projects on the same NVIDIA PC: Leonida,
 [Marvisak's VIctory](https://github.com/Marvisak/VIctory),
@@ -2025,11 +2050,11 @@ need it.
 </details>
 
 801 pull requests from 261 contributors merged so far (as of 2026-11-30):
-[the full list](https://github.com/trustno1-coder/VIctory-NVIDIA/pulls?q=is%3Apr+is%3Amerged).
+[the full list](https://github.com/Piggywu981/leowenya/pulls?q=is%3Apr+is%3Amerged).
 
 ### The base since 2026-11-26: foxhound
 
-On 2026-11-26 this fork moved onto
+On 2026-11-26 this tree moved onto
 [readmet3xt-lab/foxhound](https://github.com/readmet3xt-lab/foxhound)
 (`02fc18a`, GPL-3.0-or-later). On the same PC it ran the same rooms at close to
 twice the frame rate of what this fork had, at a higher resolution, so its
@@ -2102,8 +2127,8 @@ and later have this feature. GeForce GTX 10 series cards lack it even with the
 Agility SDK installed.
 
 ```powershell
-git clone https://github.com/trustno1-coder/VIctory-NVIDIA
-cd VIctory-NVIDIA
+git clone https://github.com/Piggywu981/leowenya
+cd leowenya
 copy victory.example.toml victory.toml      # then set game_dir to your dump's folder, outside this one
 .\Get-NVIDIA-DLSS.cmd                        # once: NVIDIA's DLSS and frame generation files, about 70 MB
 .\Get-D3D12.cmd                              # once, Windows 10 only: Microsoft's newer Direct3D 12 runtime, about 22 MB
@@ -2175,7 +2200,9 @@ to check memory on systems with 32 GB of RAM or GPUs with 8 GB of VRAM.
 
 ## Credits
 
-A tree of other people's work with a little on top; the history is kept.
+leowenya is a fork of the projects named here, and most of the code is
+theirs; the history is kept. The GPL requires these names to stay, and
+they stay.
 
 - **[foxhound](https://github.com/readmet3xt-lab/foxhound)** by
   readmet3xt-lab: the base of this fork since 2026-11-26, and through it:
@@ -2191,7 +2218,7 @@ A tree of other people's work with a little on top; the history is kept.
 - Everyone who sent pull requests to this fork before the move; that work is
   in the history, on the branch that was `main` until then.
 - Testing save sharing (F1 > EXPORT SAVE / IMPORT SAVE) with their own saves, in
-  [discussion #520](https://github.com/trustno1-coder/VIctory-NVIDIA/discussions/520):
+  [discussion #520](https://github.com/Piggywu981/leowenya/discussions/520):
   [DueTonight](https://github.com/DueTonight) and
   [mikan123pro](https://github.com/mikan123pro).
 - NVIDIA Streamline, DLSS and Reflex are NVIDIA's; they are loaded at run time

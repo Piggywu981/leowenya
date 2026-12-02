@@ -1,4 +1,5 @@
 @echo off
+REM leowenya - tuned for the Core Ultra 9 275HX + RTX 5070 Laptop 8 GB.
 REM Foxhound picture (Series X / 1440p / DLSS Quality) + all optimizations + keyboard/mouse/controller.
 REM Double-click = coexist mode (keyboard + mouse + Xbox/PC pad at once).
 REM   PLAY_FOXHOUND_INPUTS.cmd native      - 1:1 native mouse + Sony/generic pad

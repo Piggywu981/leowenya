@@ -99,7 +99,7 @@ const ABOUT_S_RES: [&str; 3] = [
     "OTHER THAN 720 NEEDS DLSS: 720 QUALITY, 626 BALANCED, 540",
     "PERFORMANCE, 360 ULTRA PERF. NO DLAA: IT STOPS THE GAME.",
 ];
-const REPO: &str = "GITHUB.COM/TRUSTNO1-CODER/VICTORY-NVIDIA";
+const REPO: &str = "GITHUB.COM/PIGGYWU981/LEOWENYA";
 const ADAPTER: &str = "VICTORY_ADAPTER";
 const BINDS: &str = "VICTORY_MENU_KEY_BINDINGS";
 const BINDS_TITLE: &str = "KEY BINDINGS";
@@ -946,7 +946,7 @@ impl Menu {
             crate::SettingsPadMode::MenuOnly => ("F1 / ESC / B: CLOSE", "D-PAD/ARROWS PICK OR CHANGE   A/ENTER APPLY"),
             crate::SettingsPadMode::Off => ("F1 / ESC: CLOSE", "UP/DOWN PICK   LEFT/RIGHT CHANGE (AUTO-SAVES)   ENTER APPLY"),
         };
-        c.text(pad_x, hdr_y, "VICTORY-NVIDIA SETTINGS", "Segoe UI", s(17, pct) as i32, true, theme::TEXT, shadow);
+        c.text(pad_x, hdr_y, "LEOWENYA SETTINGS", "Segoe UI", s(17, pct) as i32, true, theme::TEXT, shadow);
         c.text_right(width as i32 - pad_x, hdr_y + s(3, pct) as i32, close_hint, "Consolas", s(12, pct) as i32, false, theme::MUTED, shadow);
         c.text(pad_x, hdr_y + s(23, pct) as i32, help, "Consolas", s(11, pct) as i32, false, theme::MUTED, shadow);
         c.fill_rect(pad_x as u32, div1_y, width.saturating_sub(pad_x as u32), div1_y + border, theme::DIVIDER);

@@ -1,5 +1,5 @@
 @echo off
-rem One-click GTA VI on VIctory-NVIDIA with the validated 8GB high-fps profile.
+rem One-click GTA VI on leowenya (Core Ultra 9 275HX + RTX 5070 Laptop 8 GB) with the validated 8GB high-fps profile.
 rem   PLAY_8GB.cmd          start the game (cached shaders, fast after first run)
 rem   PLAY_8GB.cmd preview  only print the argument list, do not start
 setlocal
