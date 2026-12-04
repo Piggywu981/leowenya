@@ -44,6 +44,30 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "tools/native-dstorage-bridge/bridge.cpp",
         "C++ source of the opt-in DirectStorage bridge DLL from PR #2157 (nawnie), merged by the owner: our own code, no title bytes; only its .cpp type is off the allowlist",
     ),
+    (
+        "launcher/native/fonts/ChakraPetch-SemiBold.ttf",
+        "SIL Open Font License 1.1 font, our launcher UI's own typeface (licence and SHA256SUMS beside it); not from the game, compiled into the native launcher",
+    ),
+    (
+        "launcher/native/fonts/ChakraPetch-Bold.ttf",
+        "SIL Open Font License 1.1 font, our launcher UI's own typeface; not from the game",
+    ),
+    (
+        "launcher/native/fonts/IBMPlexSans-Regular.ttf",
+        "SIL Open Font License 1.1 font, our launcher UI's own typeface; not from the game",
+    ),
+    (
+        "launcher/native/fonts/JetBrainsMono-Regular.ttf",
+        "SIL Open Font License 1.1 font, our launcher UI's own typeface; not from the game",
+    ),
+    (
+        "launcher/native/fonts/SHA256SUMS",
+        "checksums of the four OFL fonts above, so a changed font is visible in review; our own text, off the allowlist only for lacking an extension",
+    ),
+    (
+        "launcher/native/src/ui/shape.wgsl",
+        "WGSL shader written for our launcher UI's rounded shapes; our own code, not a title shader, only its .wgsl type is off the allowlist",
+    ),
 ];
 
 /// Signatures of formats that must never be committed.
