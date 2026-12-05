@@ -678,6 +678,13 @@ pub struct UserData {
 /// with that on for every program, 8,551 pixel programs of the title that
 /// already translated came out changed (an extra evaluation in each), for
 /// the sake of 9 that did not translate.
+/// The digest a container must carry for D3D12 to accept it (the hash of
+/// everything after it), for a file we did not build ourselves
+/// (`shader_replace`).
+pub(crate) fn container_digest(bytes: &[u8]) -> [u8; 16] {
+    container::hash(bytes.get(20..).unwrap_or_default())
+}
+
 pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     // (the key its pair meetings note a run-out by, SLOT_PAIR_MISSES; and whether
     // VICTORY_WAVE_PAIR_NOT keeps the program out of the pair form)

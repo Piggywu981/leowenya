@@ -31,6 +31,12 @@ static MISSES: AtomicU64 = AtomicU64::new(0);
 /// on a thread of their own (a folder kept every translation each translator
 /// change made: 77,082 entries, 2.7 GB).
 pub fn use_shader_cache(dir: PathBuf) {
+    // (The replacement shaders' folder, read once here, before any program is
+    // translated. A folder the switch names that cannot be read is said, and
+    // the layer stays off.)
+    if let Err(why) = victory_shader::shader_replace::open() {
+        tracing::error!("{why}");
+    }
     #[cfg(windows)]
     crate::pipeline::samplers::use_folder(dir.with_file_name("pipelines"));
     crate::pipeline::journal::use_dir(dir.with_file_name("pipeline-journal"));
@@ -402,10 +408,15 @@ fn shader_variant_as(container: &[u8], link: Option<MeshLink<'_>>, masked: bool)
         .map_err(|e| e.to_string())
     };
     let key = variant_key(build(), link.as_ref(), masked);
-    let shader = match CACHE.get() {
+    let mut shader = match CACHE.get() {
         Some(cache) => cached(cache, &key, container, translate),
         None => translate(container),
     }?;
+    // (`VICTORY_SHADER_REPLACE`: our own code for this program, when the folder
+    // has a file for it. Only the code: the interface stays the translation's,
+    // and a replacement that binds more than it declares is refused there.)
+    let name = blake3::hash(container).to_hex();
+    victory_shader::shader_replace::apply(&name[..16], &mut shader);
     // Its static samplers into the list every process makes them from.
     #[cfg(windows)]
     crate::pipeline::samplers::know(&shader.static_samplers);
@@ -1087,6 +1098,10 @@ mod tests {
             "VICTORY_SHADER_SOURCE_HASH",
             "VICTORY_SHADER_SWITCHES",
             "VICTORY_REQUIRE_HW_GPU",
+            // Applied after the translation, never part of one: the cache
+            // holds translations and `shader_replace` swaps the code of a
+            // program afterwards (`victory_shader::shader_replace`).
+            "VICTORY_SHADER_REPLACE",
         ];
         let read: Vec<&str> = victory_shader::emit::SWITCHES.split(',').filter(|s| !s.is_empty()).collect();
         assert!(read.contains(&"VICTORY_WAVE_WIDE"), "the translator's switches are listed: {read:?}");
