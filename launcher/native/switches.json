@@ -1,0 +1,590 @@
+{
+  "groups": [
+    {
+      "id": "submit",
+      "title": "提交与拷贝",
+      "en": "Submission and copies",
+      "zh": "CPU 怎么把活交给 GPU：合批、合并拷贝、同步粒度。这一组是这套配置提速的主要来源，改动前先只动一项。"
+    },
+    {
+      "id": "copyback",
+      "title": "回读与卡上写入",
+      "en": "Readback and writes",
+      "zh": "shader 写到卡上内存之后要不要搬回主机。搬回是 8 GB 卡上最大的一笔固定开销。"
+    },
+    {
+      "id": "texture",
+      "title": "纹理与内存池",
+      "en": "Textures and pools",
+      "zh": "纹理池、上传节奏、显存回收。8 GB 卡黑脸黑纹理和掉帧都出在这里。"
+    },
+    {
+      "id": "heap",
+      "title": "堆与描述符",
+      "en": "Heaps and descriptors",
+      "zh": "描述符堆的记录同步方式。改错会整片画错。"
+    },
+    {
+      "id": "input",
+      "title": "输入",
+      "en": "Input",
+      "zh": "键盘、鼠标、Xbox/PlayStation/通用手柄怎么合到一起。"
+    },
+    {
+      "id": "light",
+      "title": "光照与画质",
+      "en": "Lighting and picture",
+      "zh": "关掉标题自己的光线追踪后，用这些估计值补光；数值越大越亮。"
+    },
+    {
+      "id": "debug",
+      "title": "排障与记录",
+      "en": "Diagnostics and logging",
+      "zh": "只为排查和预热服务，正常玩不需要动。"
+    },
+    {
+      "id": "stale",
+      "title": "脚本仍传、代码里没有",
+      "en": "Passed but never read",
+      "zh": "launch-all-inputs.ps1 还在传这些名字，但当前代码树里没有任何地方读它们（多半是别的分支留下的）。传了不影响结果，界面保留是为了完整。"
+    }
+  ],
+  "switches": [
+    {
+      "name": "VICTORY_THIN",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "提交走更薄的一条路：一帧里的提交合并处理。和 ASYNC_SUBMIT 任一开就生效。",
+      "read": "crates/victory-gpu/src/streamline.rs:845"
+    },
+    {
+      "name": "VICTORY_ASYNC_SUBMIT",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "提交不等上一帧的 GPU 工作完成，CPU 先往下走。需要 THIN 那条路。",
+      "read": "crates/victory-gpu/src/streamline.rs:845"
+    },
+    {
+      "name": "VICTORY_JOIN_PARTS",
+      "group": "submit",
+      "kind": "number",
+      "value": "8",
+      "zh": "同一块缓冲上连续的拷贝合成一次做，最多 8 段。",
+      "read": "crates/victory-gpu/src/host/menu.rs:220"
+    },
+    {
+      "name": "VICTORY_JOIN_COPIES",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "接着上一次的拷贝直接并进上一批，不另开一次。",
+      "read": "crates/victory-gpu/src/host.rs:3420"
+    },
+    {
+      "name": "VICTORY_RELAY_COPY",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "卡上的拷贝交给 relay 线程搬回来，不等提交线程。",
+      "read": "apps/victory/src/play.rs:60"
+    },
+    {
+      "name": "VICTORY_CARD_REHASH_RUNS",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "卡上内存按相邻片段成批算哈希，而不是一片一片来。",
+      "read": "crates/victory-gpu/src/host.rs:2084"
+    },
+    {
+      "name": "VICTORY_CARD_STEPS",
+      "group": "submit",
+      "kind": "number",
+      "value": "2",
+      "zh": "卡端的写入分几步排队（2 = 分两步，按飞行顺序）。",
+      "read": "crates/victory-gpu/src/host/card_steps.rs:79"
+    },
+    {
+      "name": "VICTORY_CARD_BUFFERS_MIN_KB",
+      "group": "submit",
+      "kind": "number",
+      "value": "64",
+      "zh": "多大的缓冲才从卡上内存比对（KB）；小的走主机内存。",
+      "read": "crates/victory-gpu/src/host/menu.rs:217"
+    },
+    {
+      "name": "VICTORY_INDIRECT_WINDOW",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "连续读同一参数缓冲的间接绘制合成一个窗口处理。",
+      "read": "crates/victory-gpu/src/draw.rs:202"
+    },
+    {
+      "name": "VICTORY_INDIRECT_BATCH",
+      "group": "submit",
+      "kind": "number",
+      "value": "2",
+      "zh": "间接参数的钳制成批做，2 = 两级批。",
+      "read": "crates/victory-gpu/src/host/menu.rs:216"
+    },
+    {
+      "name": "VICTORY_UPLOAD_AHEAD",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "上传提前一排排好队，不等要用时才动。",
+      "read": "crates/victory-gpu/src/popwatch.rs:203"
+    },
+    {
+      "name": "VICTORY_SHOW_AFTER",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "先把这一帧展示出去，收尾工作放到后面做。",
+      "read": "apps/victory/src/play.rs:72"
+    },
+    {
+      "name": "VICTORY_MAP_THREADS",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "页映射的操作放到单独的线程里做。",
+      "read": "apps/victory/src/play.rs:73"
+    },
+    {
+      "name": "VICTORY_TEXSPK_PASS_MS",
+      "group": "submit",
+      "kind": "number",
+      "value": "8",
+      "zh": "一帧里的纹理工作挤在这么多毫秒内做完。",
+      "read": "apps/victory/src/play.rs:76"
+    },
+    {
+      "name": "VICTORY_PASSES_HOT",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "常用的 pass 一直保持热状态，不重新装配。",
+      "read": "apps/victory/src/play.rs:77"
+    },
+    {
+      "name": "VICTORY_HELPER_PRIORITY",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "helper 和提交线程提到普通以上优先级（foxhound 实测过场最差秒 74.8 → 63.8 ms）。",
+      "read": "crates/victory-gpu/src/cores.rs:497"
+    },
+    {
+      "name": "VICTORY_STREAMLINE_PRESENT",
+      "group": "submit",
+      "kind": "bool",
+      "value": "0",
+      "zh": "=0 不走 Streamline 的 present 钩子，画面由我们自己送屏。",
+      "read": "crates/victory-gpu/src/streamline.rs:130"
+    },
+    {
+      "name": "VICTORY_TEARING",
+      "group": "submit",
+      "kind": "bool",
+      "value": "1",
+      "zh": "允许撕裂：不等垂直同步，做好的帧立刻送屏。",
+      "read": "crates/victory-gpu/src/host.rs:8282"
+    },
+    {
+      "name": "VICTORY_LATE_WAIT",
+      "group": "submit",
+      "kind": "number",
+      "value": "3",
+      "zh": "延迟等待的档位；越大越晚去等 GPU，重叠越多。",
+      "read": "crates/victory-gpu/src/host.rs:2272"
+    },
+    {
+      "name": "VICTORY_WC_NO_BACK",
+      "group": "copyback",
+      "kind": "bool",
+      "value": "1",
+      "zh": "大块 write-combined 拷贝里的 shader 写入留在卡上，不搬回主机。",
+      "read": "crates/victory-gpu/src/host/menu.rs:208"
+    },
+    {
+      "name": "VICTORY_WC_NO_BACK_MIN_KB",
+      "group": "copyback",
+      "kind": "number",
+      "value": "1024",
+      "zh": "上一条只对不小于这个大小的拷贝生效（KB）。",
+      "read": "apps/victory/src/play.rs:82"
+    },
+    {
+      "name": "VICTORY_WIDE_BACK",
+      "group": "copyback",
+      "kind": "bool",
+      "value": "1",
+      "zh": "回读用更宽的块，一次搬更多。",
+      "read": "crates/victory-gpu/src/shadow.rs:1602"
+    },
+    {
+      "name": "VICTORY_SOFT_VIEWS",
+      "group": "copyback",
+      "kind": "text",
+      "value": "copies",
+      "zh": "标题的页映射拷贝保留副本（copies），不每次重建视图。",
+      "read": "crates/victory-hle/src/modules/xmem.rs:2685"
+    },
+    {
+      "name": "VICTORY_TEXTURE_POOL",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "纹理走内存池，按块放置和回收。",
+      "read": "crates/victory-gpu/src/pool.rs:176"
+    },
+    {
+      "name": "VICTORY_TEXTURE_NO_WAIT",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "刷新纹理时碰上运行时正在重映射标题内存，不等它。",
+      "read": "crates/victory-gpu/src/texture.rs:459"
+    },
+    {
+      "name": "VICTORY_TEXTURE_CATCHUP",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "跟不上进度的纹理多分字节和时间去追。",
+      "read": "crates/victory-gpu/src/draw.rs:2030"
+    },
+    {
+      "name": "VICTORY_TEXTURE_STAGE_MS",
+      "group": "texture",
+      "kind": "number",
+      "value": "32",
+      "zh": "一帧留给纹理暂存的时间上限（毫秒）。脚本给 32，victory play 自带 24。",
+      "read": "crates/victory-gpu/src/draw.rs:2024"
+    },
+    {
+      "name": "VICTORY_RIPE_BLOCKS",
+      "group": "texture",
+      "kind": "number",
+      "value": "0",
+      "zh": "预先生成几块纹理块备用；0 = 不预生成。",
+      "read": "crates/victory-gpu/src/pool.rs:213"
+    },
+    {
+      "name": "VICTORY_POOL_SMALL",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "小纹理按 4 KiB 放池里（省显存约 800 MB，但曾有树闪烁）。",
+      "read": "crates/victory-gpu/src/pool.rs:1045"
+    },
+    {
+      "name": "VICTORY_LEVELS_ON_DEMAND",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "mip 层按需生成；victory play 自带的是 0，因为叶面会闪。",
+      "read": "crates/victory-gpu/src/tiles.rs:81"
+    },
+    {
+      "name": "VICTORY_QUEUE_HOST_TEXTURES",
+      "group": "texture",
+      "kind": "bool",
+      "value": "0",
+      "zh": "把主机内存里的纹理排进上传队列；0 = 不排。",
+      "read": "apps/victory/src/play.rs:102"
+    },
+    {
+      "name": "VICTORY_ALLOCATOR_TRIM",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "空闲时把分配器占的空页还给系统。",
+      "read": "apps/victory/src/play.rs:133"
+    },
+    {
+      "name": "VICTORY_BUDGET_PACK",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "按显存预算打包分配，碎块更少。",
+      "read": "apps/victory/src/play.rs:134"
+    },
+    {
+      "name": "VICTORY_SLOT_EVICT",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "没人用的纹理槽还给系统。8 GB 卡上关掉它就会掉驱动（见 docs/highfps-8gb-profile.md）。",
+      "read": "apps/victory/src/play.rs:129"
+    },
+    {
+      "name": "VICTORY_SLOT_EVICT_MB",
+      "group": "stale",
+      "kind": "number",
+      "value": "512",
+      "zh": "脚本按 512 MB 触发槽回收；当前代码树里没有读它的地方，回收量按代码里的常量走。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_SLOT_EVICT_PERCENT",
+      "group": "stale",
+      "kind": "number",
+      "value": "85",
+      "zh": "脚本写的高水位百分比；代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_SLOT_EVICT_LOW_PERCENT",
+      "group": "stale",
+      "kind": "number",
+      "value": "60",
+      "zh": "脚本写的低水位百分比；代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_KEEP_FREED",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "释放掉的块先留着复用，不马上还给驱动。",
+      "read": "crates/victory-gpu/src/pool.rs:52"
+    },
+    {
+      "name": "VICTORY_OWNERLESS_VIEWS",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本传 1；当前代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_VIEW_REMAP",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本传 1；当前代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_GPU_RO_SKIP",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本传 1；当前代码树里没有读它的地方（日志里那条 GPU-read-only 提示来自别的开关）。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_TEXTURE_FILL",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本传 1；当前代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_PRELUDE_UPLOADS",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "开场那段的上传提前做。",
+      "read": "apps/victory/src/play.rs:94"
+    },
+    {
+      "name": "VICTORY_SHOW_NEW_LATER",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "新出现的纹理稍后再显示，先把这一帧送出去。",
+      "read": "apps/victory/src/play.rs:95"
+    },
+    {
+      "name": "VICTORY_TABLED_REREAD",
+      "group": "texture",
+      "kind": "bool",
+      "value": "1",
+      "zh": "表里的重读取缓存，不重新扫。",
+      "read": "apps/victory/src/play.rs:101"
+    },
+    {
+      "name": "VICTORY_SYNC_FINE",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "同步的粒度更细，只等真正相关的那部分。",
+      "read": "apps/victory/src/play.rs:107"
+    },
+    {
+      "name": "VICTORY_SYNC_IN_PLACE",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "原地同步，不为同步搬家。",
+      "read": "apps/victory/src/play.rs:105"
+    },
+    {
+      "name": "VICTORY_SPANS_QUICK",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "区段查询走快路径。",
+      "read": "apps/victory/src/play.rs:106"
+    },
+    {
+      "name": "VICTORY_HEAP_SYNC_AT_SUBMIT",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "堆的记录在标题提交时一起同步。",
+      "read": "crates/victory-gpu/src/heap_marks.rs:35"
+    },
+    {
+      "name": "VICTORY_HEAP_SYNC_FIRST",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "先把堆同步完再做别的。",
+      "read": "apps/victory/src/play.rs:104"
+    },
+    {
+      "name": "VICTORY_EARLY_DEPTH",
+      "group": "heap",
+      "kind": "bool",
+      "value": "1",
+      "zh": "像素程序保留主机那套 early depth 测试，先剔掉看不见的像素。",
+      "read": "crates/victory-gpu/src/host/menu.rs:207"
+    },
+    {
+      "name": "VICTORY_CONTROLS",
+      "group": "input",
+      "kind": "text",
+      "value": "",
+      "zh": "控制方式；空 = Auto（键鼠和手柄一起用）。",
+      "read": "crates/victory-gpu/src/host/menu.rs:187"
+    },
+    {
+      "name": "VICTORY_MNK",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "键鼠当主输入，走 bindings.ini 的键位表（native 输入模式才开）。",
+      "read": "crates/victory-gpu/src/host/menu.rs:189"
+    },
+    {
+      "name": "VICTORY_MNK_BINDINGS",
+      "group": "input",
+      "kind": "text",
+      "value": "",
+      "zh": "键位文件路径；空 = 仓库根的 bindings.ini。",
+      "read": "crates/victory-hle/src/modules/mnk.rs:246"
+    },
+    {
+      "name": "VICTORY_MOUSE_CAPTURE",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "鼠标动作换成右摇杆，左右键换成扳机。",
+      "read": "crates/victory-hle/src/modules/lifecycle.rs:462"
+    },
+    {
+      "name": "VICTORY_MOUSE_STICK",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本传 1；当前代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_MOUSE_WARP",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "F1 关掉后把指针放回中间，并重新取一次动作样本。",
+      "read": "crates/victory-hle/src/modules/lifecycle.rs:529"
+    },
+    {
+      "name": "VICTORY_NATIVE_MOUSE",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "1:1 原生鼠标瞄准（钩住标题的鼠标读取）。",
+      "read": "crates/victory-hle/src/modules/mousehook.rs:3"
+    },
+    {
+      "name": "VICTORY_DUALSENSE",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "也读 PlayStation 手柄（DualSense 原生）。",
+      "read": "crates/victory-hle/src/modules/gameinput/playstation.rs:271"
+    },
+    {
+      "name": "VICTORY_GENERIC_PADS",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "也读通用 HID 手柄。",
+      "read": "crates/victory-hle/src/modules/gameinput/generic.rs:311"
+    },
+    {
+      "name": "VICTORY_ONE_PAD",
+      "group": "input",
+      "kind": "bool",
+      "value": "1",
+      "zh": "XInput、PlayStation、通用手柄三个来源合成一个手柄。",
+      "read": "crates/victory-hle/src/modules/gameinput.rs:454"
+    },
+    {
+      "name": "VICTORY_GAMEPAD_LOG",
+      "group": "stale",
+      "kind": "bool",
+      "value": "1",
+      "zh": "脚本用 -GamepadLog 传 1；当前代码树里没有读它的地方。",
+      "read": ""
+    },
+    {
+      "name": "VICTORY_AMBIENT",
+      "group": "light",
+      "kind": "number",
+      "value": "0.8",
+      "zh": "环境光估计值：0.8 是量出来的默认，空 = 关。",
+      "read": "crates/victory-gpu/src/ambient.rs:43"
+    },
+    {
+      "name": "VICTORY_AMBIENT_AIR",
+      "group": "light",
+      "kind": "number",
+      "value": "1.5",
+      "zh": "雾的上限；1.5 比 1 远处更亮，空 = 不限。",
+      "read": "crates/victory-gpu/src/host/menu.rs:202"
+    },
+    {
+      "name": "VICTORY_AMBIENT_SPECULAR",
+      "group": "light",
+      "kind": "bool",
+      "value": "1",
+      "zh": "反射的替代估计；曾让整车变绿变紫，默认关，这里开了。",
+      "read": "crates/victory-gpu/src/host/menu.rs:201"
+    },
+    {
+      "name": "VICTORY_WATER_LIGHT",
+      "group": "light",
+      "kind": "bool",
+      "value": "1",
+      "zh": "水面的高光估计。",
+      "read": "crates/victory-gpu/src/host/menu.rs:205"
+    },
+    {
+      "name": "VICTORY_PIPELINE_BOOK",
+      "group": "debug",
+      "kind": "bool",
+      "value": "1",
+      "zh": "把标题建过的管线记到磁盘上，供 victory translate --warm 预热用。",
+      "read": "crates/victory-gpu/src/pipeline/known.rs:43"
+    }
+  ]
+}

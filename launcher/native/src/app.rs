@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The launcher's window: a sidebar with five pages (Play, Game files, Performance, Diagnostics,
-//! Build), the light and dark pill in the header bar, and the commands run from it. The look is
-//! [`ui`]'s; the business end is `commands.rs` — build the runtime, or start the game with the
-//! chosen console, DLSS mode, resolution and level of detail.
+//! The launcher's window: a sidebar with six pages (Play, Game files, Performance, Switches,
+//! Diagnostics, Build), the language and light/dark pills in the header bar, and the commands run
+//! from it. The look is [`ui`]'s; the business end is `commands.rs` — build the runtime, or start
+//! the game with the chosen console, DLSS mode, resolution and level of detail, plus any switch the
+//! player changed on the Switches page. Every word the window shows goes through [`crate::lang`],
+//! which hands back the English as written or its Chinese row.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,8 +21,9 @@ use crate::ui::tokens::window as decorations;
 
 use crate::commands::{self, Command, Missing, Platform};
 use crate::config::{
-    self, Console, Dlss, Detail, InputMode, Res, Settings, Shade, Sharpen,
+    self, Console, Dlss, Detail, InputMode, Language, Res, Settings, Shade, Sharpen,
 };
+use crate::lang::t;
 use crate::output::Tracker;
 use crate::process;
 use crate::state::{self, Action, Facts, Kind, Outcome, Tone};
@@ -67,15 +70,17 @@ pub enum Page {
     Play,
     GameFiles,
     Performance,
+    Switches,
     Build,
     Diagnostics,
 }
 
 impl Page {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Play,
         Self::GameFiles,
         Self::Performance,
+        Self::Switches,
         Self::Build,
         Self::Diagnostics,
     ];
@@ -85,6 +90,7 @@ impl Page {
             Self::Play => "Play",
             Self::GameFiles => "Game files",
             Self::Performance => "Performance",
+            Self::Switches => "Switches",
             Self::Diagnostics => "Diagnostics",
             Self::Build => "Build",
         }
@@ -121,6 +127,10 @@ pub enum Message {
     Step(bool),
     Shade(Shade),
     ToggleShade,
+    /// English or Chinese, from the header's pill.
+    Language(Language),
+    /// Put every setting back to the launcher's own defaults, keeping the three paths.
+    Defaults,
     /// Text typed into a path field.
     Folder(Folder, String),
     /// Browse for a path.
@@ -137,6 +147,14 @@ pub enum Message {
     Input(InputMode),
     Every(bool),
     GamepadLog(bool),
+    /// Text typed into the Switches page's search box.
+    SwitchSearch(String),
+    /// A switch's value: empty puts it back on the script's own value.
+    Override(String, String),
+    /// One of the Performance page's presets, by its place in [`crate::switches::PRESETS`].
+    Preset(usize),
+    /// Put every changed switch back to what the script passes.
+    ResetOverrides,
     Act(Action),
     Process(process::Event),
     Scale(f32),
@@ -177,6 +195,8 @@ pub struct Launcher {
     pub backdrop: Backdrop,
     pub synchronous: bool,
     pub scale: f32,
+    /// What the Switches page's search box holds.
+    pub search: String,
     veils: Vec<(&'static str, image::Handle)>,
 }
 
@@ -206,6 +226,7 @@ impl Launcher {
             backdrop: Backdrop::default(),
             synchronous: false,
             scale: 1.0,
+            search: String::new(),
             veils: Palette::ALL
                 .iter()
                 .map(|palette| {
@@ -372,6 +393,7 @@ impl Launcher {
         let made = match kind {
             Kind::Build => Ok(commands::build(self.platform, &repo)),
             Kind::Play => commands::play(self.platform, &repo, &self.settings),
+            Kind::Precompile => commands::precompile(self.platform, &repo, &self.settings),
         };
         made.map_err(|missing| match missing {
             Missing::GameExe => "Choose your game's executable on the Game files page.".to_owned(),
@@ -410,6 +432,31 @@ impl Launcher {
                 Shade::Dark => Shade::Light,
                 Shade::Light => Shade::Dark,
             }),
+            Message::Language(language) => {
+                self.settings.language = language;
+                self.save();
+            }
+            Message::Defaults => {
+                // Everything back to what the launcher ships with, except where the player's own
+                // files live: those are not defaults, they are their disk.
+                let kept = (
+                    self.settings.game_exe.clone(),
+                    self.settings.data_dir.clone(),
+                    self.settings.cache_dir.clone(),
+                    self.settings.language,
+                    self.settings.shade,
+                );
+                self.settings = Settings {
+                    game_exe: kept.0,
+                    data_dir: kept.1,
+                    cache_dir: kept.2,
+                    language: kept.3,
+                    shade: kept.4,
+                    ..Settings::default()
+                };
+                self.refresh();
+                self.save();
+            }
             Message::Folder(folder, value) => {
                 *self.folder_mut(folder) = value;
                 self.refresh();
@@ -489,6 +536,26 @@ impl Launcher {
             }
             Message::GamepadLog(on) => {
                 self.settings.gamepad_log = on;
+                self.save();
+            }
+            Message::SwitchSearch(text) => self.search = text,
+            Message::Override(name, value) => {
+                let value = value.trim().to_owned();
+                if value.is_empty() {
+                    self.settings.overrides.remove(&name);
+                } else {
+                    self.settings.overrides.insert(name, value);
+                }
+                self.save();
+            }
+            Message::Preset(at) => {
+                if let Some(preset) = crate::switches::PRESETS.get(at) {
+                    crate::switches::apply(preset, &mut self.settings.overrides);
+                    self.save();
+                }
+            }
+            Message::ResetOverrides => {
+                self.settings.overrides.clear();
                 self.save();
             }
             Message::Act(Action::Cancel) => {
@@ -629,12 +696,30 @@ impl Launcher {
 
     pub fn view(&self) -> Element<'_, Message> {
         let shade = usize::from(self.settings.shade == Shade::Light);
-        let pill = toggle_group(["Dark", "Light"], shade)
-            .pill(true)
-            .on_choose(|at| Message::Shade(if at == 1 { Shade::Light } else { Shade::Dark }));
-        let bar = header().start(text::brand("Leonwenya")).end(pill);
+        let pill = toggle_group(
+            [
+                t(self.settings.language, "Dark"),
+                t(self.settings.language, "Light"),
+            ],
+            shade,
+        )
+        .pill(true)
+        .on_choose(|at| Message::Shade(if at == 1 { Shade::Light } else { Shade::Dark }));
+        // The language sits beside the shade, in the same pill: the two switches a window needs
+        // before anything else can be read.
+        let speech = toggle_group(
+            [Language::En.name(), Language::Zh.name()],
+            self.settings.language.index(),
+        )
+        .pill(true)
+        .on_choose(|at| Message::Language(Language::from_index(at)));
+        let bar = header()
+            .start(text::brand("Leonwenya"))
+            .end(across![speech, pill].spacing(space::S));
         let sidebar = navigation(
-            Page::ALL.iter().map(|page| page.title()),
+            Page::ALL
+                .iter()
+                .map(|page| t(self.settings.language, page.title())),
             Some(self.page.index()),
         )
         .on_choose(|at| Message::Show(Page::ALL[at]));
@@ -644,6 +729,7 @@ impl Launcher {
             Page::Build => self.build_page(),
             Page::Diagnostics => self.diagnostics_page(),
             Page::Performance => self.performance_page(),
+            Page::Switches => self.switches_page(),
         };
         let scrolled: Element<'_, Message> =
             scroll_area(container(page).padding(COLUMN_PAD).width(Fill)).into();
@@ -711,6 +797,11 @@ impl Launcher {
         text::heading(words).into()
     }
 
+    /// The word to show: the English as written, or its Chinese row ([`crate::lang`]).
+    fn say(&self, english: &'static str) -> &'static str {
+        t(self.settings.language, english)
+    }
+
     fn play_page(&self) -> Element<'_, Message> {
         let facts = self.facts();
         let running = self.running.as_ref();
@@ -718,17 +809,25 @@ impl Launcher {
             .map(|running| &running.tracker)
             .or(self.last.as_ref().map(|(_, _, tracker)| tracker));
         let under_way = running.and_then(|running| running.tracker.stage());
-        let line = state::status(&facts, under_way.as_deref());
+        let line = state::status(&facts, under_way.as_deref(), self.settings.language);
+        let version = VERSION.to_string();
         let identity = across![
             mark(),
             column![
                 text::title("Leonwenya"),
-                text::meta(format!("Launcher {VERSION}")),
-                text::meta(format!(
+                text::meta(crate::lang::fill(
+                    self.settings.language,
+                    "Launcher {}",
+                    &[&version],
+                )),
+                text::meta(crate::lang::fill(
+                    self.settings.language,
                     "{} · {} DLSS · {} detail",
-                    self.settings.console.arg(),
-                    self.settings.dlss.arg(),
-                    self.settings.detail.arg()
+                    &[
+                        self.settings.console.arg(),
+                        self.settings.dlss.arg(),
+                        self.settings.detail.arg(),
+                    ],
                 )),
             ]
             .spacing(space::XS),
@@ -755,7 +854,7 @@ impl Launcher {
 
         let primary = state::primary(&facts);
         let mut actions = Row::new().spacing(space::L).align_y(Center);
-        let main = button(primary.action.label())
+        let main = button(self.say(primary.action.label()))
             .large()
             .emphasis(match primary.action {
                 Action::Cancel => Emphasis::Danger,
@@ -765,7 +864,7 @@ impl Launcher {
         actions = actions.push(main);
         for (action, enabled) in state::secondary(&facts) {
             actions = actions.push(
-                button(action.label())
+                button(self.say(action.label()))
                     .large()
                     .on_press_maybe(enabled.then_some(Message::Act(action))),
             );
@@ -805,7 +904,7 @@ impl Launcher {
             )
             .spacing(space::XXS)
             .width(Fill);
-            surface = surface.push(text::label("Output"));
+            surface = surface.push(text::label(self.say("Output")));
             if let Some(command) = command {
                 surface = surface.push(text::meta(command.display()));
             }
@@ -831,18 +930,25 @@ impl Launcher {
     fn path_field(&self, folder: Folder) -> Element<'_, Message> {
         let (name, help, placeholder) = match folder {
             Folder::GameExe => (
-                "Game executable",
-                "Your own copy of the title: game_scarlett_master.exe, outside the repository.",
+                self.say("Game executable"),
+                self.say(
+                    "Your own copy of the title: game_scarlett_master.exe, outside the \
+                     repository.",
+                ),
                 "path to game_scarlett_master.exe",
             ),
             Folder::DataDir => (
-                "Data folder",
-                "Where the game writes its data; empty uses the launcher script's folder.",
+                self.say("Data folder"),
+                self.say(
+                    "Where the game writes its data; empty uses the launcher script's folder.",
+                ),
                 "<script folder>/data",
             ),
             Folder::CacheDir => (
-                "Shader cache",
-                "The content-addressed shader cache; empty uses the launcher script's folder.",
+                self.say("Shader cache"),
+                self.say(
+                    "The content-addressed shader cache; empty uses the launcher script's folder.",
+                ),
                 "<script folder>/cache",
             ),
         };
@@ -852,16 +958,22 @@ impl Launcher {
         let field = text_field(placeholder, self.folder(folder))
             .on_input(move |value| Message::Folder(folder, value))
             .invalid(missing);
-        let control = across![field, button("Browse…").on_press(Message::Pick(folder))]
-            .spacing(space::M)
-            .align_y(Center);
-        let error = missing.then(|| "There's no file there.".to_owned());
+        let control = across![
+            field,
+            button(self.say("Browse…")).on_press(Message::Pick(folder))
+        ]
+        .spacing(space::M)
+        .align_y(Center);
+        let error = missing.then(|| self.say("There's no file there.").to_owned());
         form::field(name, control).help(help).error(error).into()
     }
 
     fn game_files_page(&self) -> Element<'_, Message> {
-        let folders = group("Paths")
-            .description("The executable and folders the launcher uses. Nothing is copied into the repository.")
+        let folders = group(self.say("Paths"))
+            .description(self.say(
+                "The executable and folders the launcher uses. Nothing is copied into the \
+                 repository.",
+            ))
             .item(
                 form::form([
                     self.path_field(Folder::GameExe),
@@ -870,82 +982,294 @@ impl Launcher {
                 ])
                 .padding([space::L, space::XL]),
             );
-        column![self.page_title("Game files"), folders]
-            .spacing(space::XL)
-            .max_width(760)
-            .into()
-    }
-
-    fn performance_page(&self) -> Element<'_, Message> {
-        let console = group("Console")
-            .description("The console profile the title runs as.")
-            .item(
-                container(
-                    choice(Some(self.settings.console))
-                        .option(Console::SeriesS, "Series S", "720p internally; the lightest profile.")
-                        .option(Console::SeriesX, "Series X", "Renders at the chosen resolution and upscales.")
-                        .on_choose(Message::Console),
-                )
-                .padding([space::L, space::XL]),
-            );
-        let dlss = group("Upscaling")
-            .item(
-                container(
-                    choice(Some(self.settings.dlss))
-                        .option(Dlss::Off, "Off", "No upscaling.")
-                        .option(Dlss::Dlaa, "DLAA", "Maximum quality, native resolution.")
-                        .option(Dlss::Quality, "Quality", "Sharper than balanced.")
-                        .option(Dlss::Balanced, "Balanced", "A middle ground.")
-                        .option(Dlss::Performance, "Performance", "The fastest common mode.")
-                        .option(Dlss::UltraPerformance, "Ultra performance", "Fastest, softest.")
-                        .on_choose(Message::Dlss),
-                )
-                .padding([space::L, space::XL]),
-            );
-        let res = group("Resolution (Series X)")
-            .description("The render resolution before DLSS upscaling.")
-            .item(
-                container(
-                    choice(Some(self.settings.res))
-                        .option(Res::R1440, "1440p", "Native 1440p scene.")
-                        .option(Res::R1080to1440, "1080 → 1440p", "Render 1080p, upscale to 1440p.")
-                        .option(Res::R4k, "4K", "Native 4K scene; heavy.")
-                        .on_choose(Message::Res),
-                )
-                .padding([space::L, space::XL]),
-            );
-        let detail = group("Level of detail")
-            .description("How far the title draws fine models and small objects. See docs/highfps-8gb-profile.md.")
-            .item(
-                container(
-                    choice(Some(self.settings.detail))
-                        .option(Detail::Off, "Off", "Use the title's own settings.")
-                        .option(Detail::Hydra, "Hydra", "0.35 / 2.5 / 0.5: measured 21.7 fps.")
-                        .option(Detail::Low, "Low", "0.25 / 3.5 / 1.5: fewer draws still.")
-                        .option(Detail::Custom, "Custom", "Use the three numbers on Diagnostics.")
-                        .on_choose(Message::Detail),
-                )
-                .padding([space::L, space::XL]),
+        // What the launcher starts from, and the way back to it: every page's own settings, not
+        // the three paths above, which are the player's disk.
+        let defaults = group(self.say("Defaults"))
+            .description(self.say(
+                "What this launcher ships with: Series S, Performance DLSS, 1440p, Hydra level \
+                 of detail, no sharpening, no changed switches.",
+            ))
+            .row(
+                row(self.say("Put the settings back"))
+                    .description(self.say(
+                        "Every page's settings go back to the defaults. The three paths above, \
+                         the language and the light or dark pill stay as they are.",
+                    ))
+                    .control(
+                        button(self.say("Restore defaults")).on_press(Message::Defaults),
+                    ),
             );
         column![
-            self.page_title("Performance"),
-            console,
-            dlss,
-            res,
-            detail,
+            self.page_title(self.say("Game files")),
+            folders,
+            defaults
         ]
         .spacing(space::XL)
         .max_width(760)
         .into()
     }
 
+    fn performance_page(&self) -> Element<'_, Message> {
+        let console = group(self.say("Console"))
+            .description(self.say("The console profile the title runs as."))
+            .item(
+                container(
+                    choice(Some(self.settings.console))
+                        .option(
+                            Console::SeriesS,
+                            "Series S",
+                            self.say("720p internally; the lightest profile."),
+                        )
+                        .option(
+                            Console::SeriesX,
+                            "Series X",
+                            self.say("Renders at the chosen resolution and upscales."),
+                        )
+                        .on_choose(Message::Console),
+                )
+                .padding([space::L, space::XL]),
+            );
+        let dlss = group(self.say("Upscaling"))
+            .item(
+                container(
+                    choice(Some(self.settings.dlss))
+                        .option(Dlss::Off, "Off", self.say("No upscaling."))
+                        .option(
+                            Dlss::Dlaa,
+                            "DLAA",
+                            self.say("Maximum quality, native resolution."),
+                        )
+                        .option(Dlss::Quality, "Quality", self.say("Sharper than balanced."))
+                        .option(Dlss::Balanced, "Balanced", self.say("A middle ground."))
+                        .option(
+                            Dlss::Performance,
+                            "Performance",
+                            self.say("The fastest common mode."),
+                        )
+                        .option(
+                            Dlss::UltraPerformance,
+                            "Ultra performance",
+                            self.say("Fastest, softest."),
+                        )
+                        .on_choose(Message::Dlss),
+                )
+                .padding([space::L, space::XL]),
+            );
+        let res = group(self.say("Resolution (Series X)"))
+            .description(self.say("The render resolution before DLSS upscaling."))
+            .item(
+                container(
+                    choice(Some(self.settings.res))
+                        .option(Res::R1440, "1440p", self.say("Native 1440p scene."))
+                        .option(
+                            Res::R1080to1440,
+                            "1080 → 1440p",
+                            self.say("Render 1080p, upscale to 1440p."),
+                        )
+                        .option(Res::R4k, "4K", self.say("Native 4K scene; heavy."))
+                        .on_choose(Message::Res),
+                )
+                .padding([space::L, space::XL]),
+            );
+        let detail = group(self.say("Level of detail"))
+            .description(self.say(
+                "How far the title draws fine models and small objects. See \
+                 docs/highfps-8gb-profile.md.",
+            ))
+            .item(
+                container(
+                    choice(Some(self.settings.detail))
+                        .option(Detail::Off, "Off", self.say("Use the title's own settings."))
+                        .option(
+                            Detail::Hydra,
+                            "Hydra",
+                            self.say("0.35 / 2.5 / 0.5: measured 21.7 fps."),
+                        )
+                        .option(
+                            Detail::Low,
+                            "Low",
+                            self.say("0.25 / 3.5 / 1.5: fewer draws still."),
+                        )
+                        .option(
+                            Detail::Custom,
+                            "Custom",
+                            self.say("Use the three numbers on Diagnostics."),
+                        )
+                        .on_choose(Message::Detail),
+                )
+                .padding([space::L, space::XL]),
+            );
+        let presets = crate::switches::PRESETS
+            .iter()
+            .enumerate()
+            .fold(
+                group(self.say("Switch presets"))
+                    .description(self.say(
+                        "Each one writes a whole set of switches, which stay visible and editable \
+                         on the Switches page. They replace each other: applying a second preset \
+                         overwrites the switches the two share.",
+                    )),
+                |group, (at, preset)| {
+                    // The preset's name is an identifier and stays English; the sentence about it
+                    // is only there in Chinese, which is where it was written.
+                    let mut line = row(preset.name);
+                    if self.settings.language == Language::Zh {
+                        line = line.description(preset.zh);
+                    }
+                    group.row(line.control(
+                        button(self.say("Apply")).on_press(Message::Preset(at)),
+                    ))
+                },
+            );
+        column![
+            self.page_title(self.say("Performance")),
+            console,
+            dlss,
+            res,
+            detail,
+            presets,
+        ]
+        .spacing(space::XL)
+        .max_width(760)
+        .into()
+    }
+
+    /// The switches the launcher script passes, each with what it does and what the script gives
+    /// it. A value typed here is passed as the script's `-Set`; an empty one follows the script.
+    fn switches_page(&self) -> Element<'_, Message> {
+        let changed = self.settings.overrides.len();
+        let find = group(self.say("Find a switch"))
+            .description(self.say(
+                "Part of a name or of an explanation. A value typed in a row is passed to the \
+                 script's -Set and wins over the script's own line; emptying it puts the switch \
+                 back on the script's value.",
+            ))
+            .item(
+                container(
+                    across![
+                        text_field("VICTORY_TEXTURE_STAGE_MS, 纹理, 内存", &self.search)
+                            .on_input(Message::SwitchSearch),
+                        button(self.say("Show all"))
+                            .on_press(Message::SwitchSearch(String::new())),
+                        button(self.say("Reset")).on_press(Message::ResetOverrides),
+                    ]
+                    .spacing(space::M)
+                    .align_y(Center),
+                )
+                .padding([space::L, space::XL]),
+            );
+        let state = group(self.say("What Play will pass"))
+            .description(self.say(
+                "Switches left alone keep following tools\\launch-all-inputs.ps1, so a new script \
+                 default reaches you without editing anything here.",
+            ))
+            .item(
+                container(text::interface(if changed == 0 {
+                    self.say("Nothing changed: Play passes only what the script passes.")
+                        .to_owned()
+                } else {
+                    let names = self
+                        .settings
+                        .overrides
+                        .iter()
+                        .map(|(name, value)| format!("{name}={value}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    crate::lang::fill(
+                        self.settings.language,
+                        "{} changed, passed as one -Set: {}",
+                        &[&changed.to_string(), &names],
+                    )
+                }))
+                .padding([space::L, space::XL]),
+            );
+        let shown = crate::switches::matching(&self.search);
+        let mut cards: Vec<Element<'_, Message>> = vec![
+            self.page_title(self.say("Switches")),
+            find.into(),
+            state.into(),
+        ];
+        for heading in &crate::switches::catalog().groups {
+            let inside: Vec<&crate::switches::Switch> = shown
+                .iter()
+                .copied()
+                .filter(|switch| switch.group == heading.id)
+                .collect();
+            if inside.is_empty() {
+                continue;
+            }
+            // The group's name and the switch's sentence are the Chinese the catalogue was
+            // written in; in English the group is its name and the note is the read site.
+            // The catalogue is written in Chinese; the window shows the English name in EN and
+            // the sentence explaining the group in either language.
+            let count = crate::lang::fill(
+                self.settings.language,
+                "{} switches",
+                &[&inside.len().to_string()],
+            );
+            let (title, note) = if self.settings.language == Language::Zh {
+                (heading.title.clone(), format!("{} {count}", heading.zh))
+            } else {
+                (heading.en.clone(), count)
+            };
+            let mut card = group(title).description(note);
+            for switch in inside {
+                let name = switch.name.as_str();
+                let current = self.settings.overrides.get(name).map_or("", String::as_str);
+                let where_read = if switch.read.is_empty() {
+                    self.say("the tree has no reader for it, so passing it changes nothing")
+                        .to_owned()
+                } else {
+                    crate::lang::fill(self.settings.language, "read at {}", &[&switch.read])
+                };
+                // The catalogue's Chinese sentence ends in a full stop of its own; joining it to
+                // the read site with the same mark twice would read as if the sentence broke off.
+                let about = if self.settings.language == Language::Zh {
+                    format!("{} · {where_read}", switch.zh.trim_end_matches('。'))
+                } else {
+                    where_read
+                };
+                card = card.row(
+                    row(switch.name.clone())
+                        .description(about)
+                        .control(
+                            text_field(
+                                crate::lang::fill(self.settings.language, "script: {}", &[
+                                    &switch.value,
+                                ]),
+                                current,
+                            )
+                            .on_input(move |value| Message::Override(name.to_owned(), value))
+                            .width(170),
+                        ),
+                );
+            }
+            cards.push(card.into());
+        }
+        if cards.len() == 3 {
+            cards.push(
+                group(self.say("Nothing found"))
+                    .description(crate::lang::fill(
+                        self.settings.language,
+                        "No switch's name or explanation holds “{}”.",
+                        &[self.search.trim()],
+                    ))
+                    .into(),
+            );
+        }
+        Column::with_children(cards)
+            .spacing(space::XL)
+            .max_width(760)
+            .into()
+    }
+
     fn diagnostics_page(&self) -> Element<'_, Message> {
-        let custom = group("Custom level of detail")
-            .description("Used only when Performance → Level of detail is Custom.")
+        let custom = group(self.say("Custom level of detail"))
+            .description(self.say("Used only when Performance → Level of detail is Custom."))
             .item(
                 form::form([
                     form::field(
-                        "World LOD scale (0.05–1)",
+                        self.say("World LOD scale (0.05–1)"),
                         text_field("0.35", &self.settings.lod_scale)
                             .on_input(Message::LodScale)
                             .width(120),
@@ -953,7 +1277,7 @@ impl Launcher {
                     .help("VICTORY_LOD_SCALE")
                     .into(),
                     form::field(
-                        "Small-object cull (0.25–16)",
+                        self.say("Small-object cull (0.25–16)"),
                         text_field("2.5", &self.settings.small_cull)
                             .on_input(Message::SmallCull)
                             .width(120),
@@ -961,7 +1285,7 @@ impl Launcher {
                     .help("VICTORY_SMALL_CULL")
                     .into(),
                     form::field(
-                        "Vehicle LOD bias (-2–4)",
+                        self.say("Vehicle LOD bias (-2–4)"),
                         text_field("0.5", &self.settings.vehicle_lod)
                             .on_input(Message::VehicleLod)
                             .width(120),
@@ -971,40 +1295,48 @@ impl Launcher {
                 ])
                 .padding([space::L, space::XL]),
             );
-        let sharpen = group("Image quality")
+        let sharpen = group(self.say("Image quality"))
             .item(
                 container(
                     choice(Some(self.settings.sharpen))
-                        .option(Sharpen::Off, "Off", "No additional sharpening.")
-                        .option(Sharpen::Q025, "0.25", "Light NIS sharpening after DLSS.")
-                        .option(Sharpen::Q050, "0.5", "Medium.")
-                        .option(Sharpen::Q075, "0.75", "Strong.")
-                        .option(Sharpen::Q100, "1", "Strongest.")
+                        .option(Sharpen::Off, "Off", self.say("No additional sharpening."))
+                        .option(
+                            Sharpen::Q025,
+                            "0.25",
+                            self.say("Light NIS sharpening after DLSS."),
+                        )
+                        .option(Sharpen::Q050, "0.5", self.say("Medium."))
+                        .option(Sharpen::Q075, "0.75", self.say("Strong."))
+                        .option(Sharpen::Q100, "1", self.say("Strongest."))
                         .on_choose(Message::Sharpen),
                 )
                 .padding([space::L, space::XL]),
             );
-        let switches = group("Switches")
+        let switches = group(self.say("Switches"))
             .row(
-                row("Coexist input")
-                    .description("Keyboard/mouse and gamepad together; off is the title's native input.")
+                row(self.say("Coexist input"))
+                    .description(self.say(
+                        "Keyboard/mouse and gamepad together; off is the title's native input.",
+                    ))
                     .control(
                         switch(self.settings.input == InputMode::Coexist)
                             .on_toggle(|on| Message::Input(if on { InputMode::Coexist } else { InputMode::Native })),
                     ),
             )
             .row(
-                row("Every optimisation")
-                    .description("Turn on the measured low-level switches (-Every); for experiments.")
+                row(self.say("Every optimisation"))
+                    .description(self.say(
+                        "Turn on the measured low-level switches (-Every); for experiments.",
+                    ))
                     .control(switch(self.settings.every).on_toggle(Message::Every)),
             )
             .row(
-                row("Log gamepad input")
-                    .description("Write gamepad events to the log (-GamepadLog).")
+                row(self.say("Log gamepad input"))
+                    .description(self.say("Write gamepad events to the log (-GamepadLog)."))
                     .control(switch(self.settings.gamepad_log).on_toggle(Message::GamepadLog)),
             );
         column![
-            self.page_title("Diagnostics"),
+            self.page_title(self.say("Diagnostics")),
             custom,
             sharpen,
             switches,
@@ -1015,28 +1347,64 @@ impl Launcher {
     }
 
     fn build_page(&self) -> Element<'_, Message> {
-        let info = group("Building the runtime")
-            .description("Builds the native runtime from source; then Play starts the game with the chosen settings.")
+        let info = group(self.say("Building from source"))
+            .description(self.say(
+                "Builds the native runtime from source; then Play starts the game with the chosen \
+                 settings.",
+            ))
             .item(
                 container(
-                    text::interface(
+                    text::interface(self.say(
                         "Build runs `cargo build --release --locked -p victory` in the repository. \
                          The built executable is target\\release\\victory.exe. You only need to \
-                         build once, after updating the sources."
-                    ),
+                         build once, after updating the sources.",
+                    )),
                 )
                 .padding([space::L, space::XL]),
             );
-        let status = group("Status")
+        let status = group(self.say("Status"))
             .row(
-                row("Runtime built")
-                    .description("target\\release\\victory.exe exists.")
-                    .control(text::meta(if self.disk.victory { "Yes" } else { "Not yet" })),
+                row(self.say("Runtime built"))
+                    .description(self.say("target\\release\\victory.exe exists."))
+                    .control(text::meta(self.say(if self.disk.victory {
+                        "Yes"
+                    } else {
+                        "Not yet"
+                    }))),
             );
-        column![self.page_title("Build"), info, status]
-            .spacing(space::XL)
-            .max_width(760)
-            .into()
+        // The game translates each shader the first time it meets it, while it draws. Doing that
+        // offline fills the cache Play reads, so the first walk into the world has less to compile.
+        let busy = self.running.is_some();
+        let precompile = button(self.say("Precompile shaders"))
+            .on_press_maybe((!busy).then_some(Message::Act(Action::Run(Kind::Precompile))));
+        let shaders = group(self.say("Shaders"))
+            .description(self.say(
+                "Translates every shader the game ships into the cache before the first run, \
+                 on every core. It starts nothing of the game and writes nothing into the \
+                 repository; the cache is the folder Play reads. It takes a while and uses the \
+                 GPU, because each shader also gets its host pipeline.",
+            ))
+            .item(container(precompile).padding([space::L, space::XL]))
+            .item(
+                container(
+                    text::interface(self.say(
+                        "Once you have played, the log names each shader by a 16-digit hash. \
+                         `victory translate --warm <that list>` translates only those, after \
+                         setting VICTORY_HOST_WAVE and VICTORY_VIEW_LIMIT to what the log says \
+                         of the host.",
+                    )),
+                )
+                .padding([space::L, space::XL]),
+            );
+        column![
+            self.page_title(self.say("Build")),
+            info,
+            status,
+            shaders
+        ]
+        .spacing(space::XL)
+        .max_width(760)
+        .into()
     }
 
     pub fn style(&self, theme: &Theme) -> iced::theme::Style {

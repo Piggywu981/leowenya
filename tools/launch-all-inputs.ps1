@@ -11,6 +11,7 @@ param(
   [string]$LodScale = '',
   [string]$SmallCull = '',
   [string]$VehicleLodBias = '',
+  [string]$Set = '',
   [switch]$GamepadLog,
   [switch]$PreviewOnly
 )
@@ -197,6 +198,33 @@ $sceneNote = if ($Console -eq 'series-s') {
   "console: Series X, --res $Res, DLSS $Dlss (scene 2560x1440, about 1485x835 rendered)"
 }
 
+# Switches changed in the launcher's Switches page, as "NAME=VALUE;NAME=VALUE". Each one replaces
+# whatever this script would have passed for that name, so the player's value wins wherever the
+# script's own line sits. A name the script doesn't set is simply appended; a name that isn't a
+# VICTORY_ switch is refused rather than handed to the runtime.
+if ($Set) {
+  $changed = @()
+  foreach ($pair in ($Set -split ';')) {
+    $trimmed = $pair.Trim()
+    if (-not $trimmed) { continue }
+    $name = ($trimmed -split '=', 2)[0].Trim()
+    if (-not $name.StartsWith('VICTORY_')) {
+      Write-Warning "ignoring '$trimmed': not a VICTORY_ switch"
+      continue
+    }
+    $kept = [System.Collections.Generic.List[string]]::new()
+    for ($i = 0; $i -lt $victoryArgs.Count; $i++) {
+      if ($victoryArgs[$i] -eq '--set' -and ($i + 1) -lt $victoryArgs.Count -and
+          ($victoryArgs[$i + 1] -split '=', 2)[0] -eq $name) { $i++; continue }
+      $kept.Add($victoryArgs[$i])
+    }
+    $victoryArgs = $kept.ToArray()
+    $victoryArgs += @('--set', $trimmed)
+    $changed += $trimmed
+  }
+  if ($changed.Count) { Write-Host ('switches from the launcher: ' + ($changed -join ', ')) }
+}
+
 if ($PreviewOnly) {
   [pscustomobject]@{
     victoryExe = $VictoryExe
@@ -209,6 +237,7 @@ if ($PreviewOnly) {
     scene = $sceneNote
     detail = $detailNote
     note = $note
+    overrides = $Set
     argCount = $victoryArgs.Count
     args = $victoryArgs
   } | ConvertTo-Json -Depth 4

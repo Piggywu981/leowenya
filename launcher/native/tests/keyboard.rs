@@ -171,9 +171,11 @@ fn ctrl_page_down_and_up_step_through_the_pages_and_ctrl_l_switches_the_shade() 
     assert_eq!(app.page, Page::Play);
     let _ = app.update(Message::Step(true));
     assert_eq!(app.page, Page::GameFiles);
-    for _ in 0..4 {
+    for name in ["Performance", "Switches", "Build", "Diagnostics"] {
         let _ = app.update(Message::Step(true));
+        assert_eq!(app.page.title(), name);
     }
+    let _ = app.update(Message::Step(true));
     assert_eq!(app.page, Page::Play, "round the end");
     let _ = app.update(Message::Step(false));
     assert_eq!(app.page, Page::Diagnostics);

@@ -14,7 +14,7 @@ use iced::Size;
 
 use leonwenya_lib::app::{Launcher, Page, Running};
 use leonwenya_lib::commands::{self, Platform};
-use leonwenya_lib::config::{Detail, Shade};
+use leonwenya_lib::config::{Detail, Language, Shade};
 use leonwenya_lib::output::Tracker;
 use leonwenya_lib::state::{Kind, Outcome};
 
@@ -176,6 +176,51 @@ fn performance_page() {
         launcher.page = Page::Performance;
         launcher.settings.detail = Detail::Hydra;
     });
+}
+
+#[test]
+fn switches_page() {
+    both("switches", WIDE, |launcher| {
+        configured(launcher);
+        launcher.page = Page::Switches;
+        launcher
+            .settings
+            .overrides
+            .insert("VICTORY_TEARING".to_owned(), "0".to_owned());
+        launcher
+            .settings
+            .overrides
+            .insert("VICTORY_TEXTURE_STAGE_MS".to_owned(), "12".to_owned());
+    });
+    both("switches-search", WIDE, |launcher| {
+        configured(launcher);
+        launcher.page = Page::Switches;
+        launcher.search = "texture".to_owned();
+    });
+}
+
+/// The same pages in Chinese, to look at the wording: every word goes through
+/// [`leonwenya_lib::lang`], and a missing row falls back to the English, which is visible here as
+/// a bare English sentence among Chinese ones.
+#[test]
+fn the_pages_in_chinese() {
+    for (name, page) in [
+        ("play-zh", Page::Play),
+        ("game-files-zh", Page::GameFiles),
+        ("performance-zh", Page::Performance),
+        ("switches-zh", Page::Switches),
+        ("diagnostics-zh", Page::Diagnostics),
+        ("build-zh", Page::Build),
+    ] {
+        let set_up = |launcher: &mut Launcher| {
+            configured(launcher);
+            launcher.settings.language = Language::Zh;
+            launcher.settings.detail = Detail::Custom;
+            launcher.disk.victory = true;
+            launcher.page = page;
+        };
+        both(name, WIDE, set_up);
+    }
 }
 
 #[test]

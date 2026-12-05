@@ -10,14 +10,17 @@
 //! Fields the file lacks take their defaults, and fields it has that this version doesn't know are
 //! dropped on the next save.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The settings file's version this launcher writes.
-pub const VERSION: u32 = 2;
+/// The settings file's version this launcher writes. Version 3 added [`Settings::overrides`], the
+/// switches changed on the Switches page; a version 2 file loads with none of them. Version 4
+/// added [`Settings::language`]; an older file loads in English, which is what it was written in.
+pub const VERSION: u32 = 4;
 
 /// Where the settings live, under the platform's per-user configuration folder.
 ///
@@ -210,6 +213,46 @@ pub enum Shade {
     Light,
 }
 
+/// The window's language. English is what the code is written in, so it is the default and the
+/// fallback; Chinese is the table in [`crate::lang`], keyed by that English.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    En,
+    Zh,
+}
+
+impl Language {
+    /// The word on the header's pill.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::En => "EN",
+            Self::Zh => "中文",
+        }
+    }
+
+    /// The other one, for the pill's arrows and for anything that flips it.
+    pub const fn other(self) -> Self {
+        match self {
+            Self::En => Self::Zh,
+            Self::Zh => Self::En,
+        }
+    }
+
+    /// Where it sits in the pill's two slots.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::En => 0,
+            Self::Zh => 1,
+        }
+    }
+
+    pub const fn from_index(at: usize) -> Self {
+        if at == 1 { Self::Zh } else { Self::En }
+    }
+}
+
 /// Every setting, as the file holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -237,8 +280,13 @@ pub struct Settings {
     pub every: bool,
     /// Log gamepad input (`-GamepadLog`).
     pub gamepad_log: bool,
+    /// The switches changed on the Switches page, by name: everything here is passed as the
+    /// script's `-Set`, and every switch that isn't here keeps following the script's default.
+    pub overrides: BTreeMap<String, String>,
     /// Light or dark.
     pub shade: Shade,
+    /// English or Chinese.
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -259,7 +307,9 @@ impl Default for Settings {
             input: InputMode::Coexist,
             every: false,
             gamepad_log: false,
+            overrides: BTreeMap::new(),
             shade: Shade::Dark,
+            language: Language::En,
         }
     }
 }
@@ -446,7 +496,30 @@ mod tests {
         assert_eq!(settings.game_exe, "G:\\g.exe");
         assert_eq!(settings.detail, Detail::Hydra);
         assert!(!to_text(&settings).contains("later"));
-        assert!(to_text(&settings).contains("\"version\": 2"));
+        assert!(to_text(&settings).contains("\"version\": 4"));
+    }
+
+    #[test]
+    fn a_version_two_file_loads_with_no_switch_overrides() {
+        let loaded = parse(r#"{"version": 2, "game_exe": "G:\\g.exe", "every": true}"#);
+        let Loaded::Read(settings) = loaded else {
+            panic!("{loaded:?}")
+        };
+        assert_eq!(settings.game_exe, "G:\\g.exe");
+        assert!(settings.every);
+        assert!(settings.overrides.is_empty());
+    }
+
+    #[test]
+    fn switch_overrides_survive_a_round_trip() {
+        let mut settings = Settings::default();
+        settings
+            .overrides
+            .insert("VICTORY_TEARING".to_owned(), "0".to_owned());
+        let Loaded::Read(read) = parse(&to_text(&settings)) else {
+            panic!("the text the launcher writes must read back")
+        };
+        assert_eq!(read.overrides, settings.overrides);
     }
 
     #[test]

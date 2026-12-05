@@ -9,6 +9,8 @@
 pub enum Kind {
     Build,
     Play,
+    /// Translate every shader the game ships into the cache, offline, without starting the game.
+    Precompile,
 }
 
 impl Kind {
@@ -17,6 +19,7 @@ impl Kind {
         match self {
             Self::Build => "Build",
             Self::Play => "Play",
+            Self::Precompile => "Precompile",
         }
     }
 
@@ -25,6 +28,7 @@ impl Kind {
         match self {
             Self::Build => "Building the runtime",
             Self::Play => "Starting the game",
+            Self::Precompile => "Precompiling the game's shaders",
         }
     }
 }
@@ -96,6 +100,21 @@ impl Blocked {
             Self::GameExeMissing(path) => format!("There's no executable there: {path}"),
         }
     }
+
+    /// The same, in the language the window is showing.
+    pub fn words_in(&self, language: crate::config::Language) -> String {
+        use crate::lang::{fill, t};
+        match self {
+            Self::NoGameExe => t(
+                language,
+                "Choose your game's executable on the Game files page to begin.",
+            )
+            .to_owned(),
+            Self::GameExeMissing(path) => {
+                fill(language, "There's no executable there: {}", &[path])
+            }
+        }
+    }
 }
 
 /// The primary action: what it is, and why it can't be taken, if it can't.
@@ -155,6 +174,7 @@ pub fn secondary(facts: &Facts) -> Vec<(Action, bool)> {
     }
     match head.action {
         Action::Run(Kind::Build) => Vec::new(),
+        Action::Run(Kind::Precompile) => Vec::new(),
         Action::Run(Kind::Play) => vec![(Action::Run(Kind::Build), true)],
         Action::Cancel => Vec::new(),
     }
@@ -178,28 +198,31 @@ pub struct StatusLine {
     pub text: String,
 }
 
-/// The status line for these facts, with what's under way while something runs.
-pub fn status(facts: &Facts, under_way: Option<&str>) -> StatusLine {
+/// The status line for these facts, with what's under way while something runs, in the language
+/// the window is showing ([`crate::lang`]).
+pub fn status(facts: &Facts, under_way: Option<&str>, language: crate::config::Language) -> StatusLine {
+    use crate::lang::{fill, t};
     let line = |tone, word, text: String| StatusLine { tone, word, text };
     if let Some(kind) = facts.running {
+        let what = t(language, kind.running());
         let text = match under_way {
-            Some(stage) => format!("{}: {stage}", kind.running()),
-            None => format!("{}…", kind.running()),
+            Some(stage) => fill(language, "{}: {}", &[what, stage]),
+            None => fill(language, "{}…", &[what]),
         };
-        return line(Tone::Running, "Running", text);
+        return line(Tone::Running, t(language, "Running"), text);
     }
     if let Some(last) = &facts.last {
         if last.cancelled {
             return line(
                 Tone::Info,
-                "Stopped",
-                format!("{} was cancelled.", last.kind.verb()),
+                t(language, "Stopped"),
+                fill(language, "{} was cancelled.", &[t(language, last.kind.verb())]),
             );
         }
         if !last.succeeded() {
             let how = match last.code {
-                Some(code) => format!("exit code {code}"),
-                None => "it didn't run".to_owned(),
+                Some(code) => fill(language, "exit code {}", &[&code.to_string()]),
+                None => t(language, "it didn't run").to_owned(),
             };
             let words = last
                 .words
@@ -207,32 +230,41 @@ pub fn status(facts: &Facts, under_way: Option<&str>) -> StatusLine {
                 .map(|words| format!(": {words}"))
                 .unwrap_or_default();
             let what = match last.kind {
-                Kind::Play => "The launcher script",
-                kind => kind.verb(),
+                Kind::Play => t(language, "The launcher script"),
+                Kind::Precompile => t(language, "Precompile"),
+                kind => t(language, kind.verb()),
             };
             return line(
                 Tone::Failed,
-                "Failed",
-                format!("{what} failed ({how}){words}"),
+                t(language, "Failed"),
+                format!("{} ({how}){words}", fill(language, "{} failed", &[what])),
             );
         }
     }
     let primary = primary(facts);
     if let Some(blocked) = &primary.blocked {
-        return line(Tone::Waiting, "Setup", blocked.words());
+        return line(
+            Tone::Waiting,
+            t(language, "Setup"),
+            blocked.words_in(language),        );
     }
     match primary.action {
         Action::Run(Kind::Build) => line(
             Tone::Waiting,
-            "Build first",
-            "The runtime isn't built yet. Build it, then play.".to_owned(),
+            t(language, "Build first"),
+            t(language, "The runtime isn't built yet. Build it, then play.").to_owned(),
         ),
         Action::Run(Kind::Play) => line(
             Tone::Passed,
-            "Ready",
-            format!("Ready to play {}", facts.game_exe),
+            t(language, "Ready"),
+            fill(language, "Ready to play {}", &[&facts.game_exe]),
         ),
-        Action::Cancel => line(Tone::Running, "Running", String::new()),
+        Action::Run(Kind::Precompile) => line(
+            Tone::Waiting,
+            t(language, "Setup"),
+            t(language, "Precompile the game's shaders before the first run.").to_owned(),
+        ),
+        Action::Cancel => line(Tone::Running, t(language, "Running"), String::new()),
     }
 }
 
@@ -256,7 +288,7 @@ mod tests {
         assert_eq!(primary.action, Action::Run(Kind::Play));
         assert_eq!(primary.blocked, Some(Blocked::NoGameExe));
         assert!(!primary.enabled());
-        let status = status(&facts, None);
+        let status = status(&facts, None, crate::config::Language::En);
         assert_eq!(status.tone, Tone::Waiting);
         assert!(status.text.contains("executable"));
         assert!(secondary(&facts).is_empty());
@@ -284,7 +316,7 @@ mod tests {
             blocked: None
         });
         assert!(secondary(&facts).is_empty());
-        assert_eq!(status(&facts, None).word, "Build first");
+        assert_eq!(status(&facts, None, crate::config::Language::En).word, "Build first");
     }
 
     #[test]
@@ -296,7 +328,7 @@ mod tests {
         assert_eq!(primary(&facts).action, Action::Run(Kind::Play));
         assert!(primary(&facts).enabled());
         assert_eq!(secondary(&facts), vec![(Action::Run(Kind::Build), true)]);
-        assert_eq!(status(&facts, None).tone, Tone::Passed);
+        assert_eq!(status(&facts, None, crate::config::Language::En).tone, Tone::Passed);
     }
 
     #[test]
@@ -308,7 +340,7 @@ mod tests {
         assert_eq!(primary(&facts).action, Action::Cancel);
         assert!(primary(&facts).enabled());
         assert!(secondary(&facts).is_empty());
-        let status = status(&facts, Some("Compiling victory"));
+        let status = status(&facts, Some("Compiling victory"), crate::config::Language::En);
         assert_eq!(status.tone, Tone::Running);
         assert_eq!(status.text, "Building the runtime: Compiling victory");
         assert_eq!(Action::Cancel.label(), "Cancel");
@@ -325,7 +357,7 @@ mod tests {
             }),
             ..fresh()
         };
-        let line = status(&facts, None);
+        let line = status(&facts, None, crate::config::Language::En);
         assert_eq!(line.tone, Tone::Failed);
         assert_eq!(
             line.text,
@@ -341,6 +373,6 @@ mod tests {
             }),
             ..fresh()
         };
-        assert_eq!(status(&cancelled, None).word, "Stopped");
+        assert_eq!(status(&cancelled, None, crate::config::Language::En).word, "Stopped");
     }
 }

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The command lines the launcher runs: build the native runtime with Cargo, and start the game
+//! The command lines the launcher runs: build the native runtime with Cargo, start the game
 //! through `tools\launch-all-inputs.ps1` with the chosen console, DLSS mode, resolution, level of
-//! detail and switches. The script owns every `VICTORY_*` value; the launcher only passes its
-//! arguments, so the two never drift apart.
+//! detail and switches, and pre-translate shaders offline. The script owns every `VICTORY_*`
+//! default; the launcher passes its arguments, and the switches the player changed as the script's
+//! `-Set`, so the two never drift apart.
 
 use crate::config::{Detail, Settings, Sharpen};
+use std::path::Path;
 
 /// Which system the commands are for. The runtime runs on Windows; Linux is only a stand-in for
 /// the command-shape tests.
@@ -153,11 +155,43 @@ pub fn play(platform: Platform, repo: &str, settings: &Settings) -> Result<Comma
     if settings.gamepad_log {
         args.push("-GamepadLog".to_owned());
     }
+    let set = crate::switches::set_text(&settings.overrides);
+    if !set.is_empty() {
+        args.extend(["-Set".to_owned(), set]);
+    }
     Ok(Command {
         program: platform.shell().to_owned(),
         args,
         env: Vec::new(),
         cwd: repo.to_owned(),
+    })
+}
+
+/// Translates every shader the game ships into the shader cache without starting it:
+/// `target\release\victory.exe translate <game folder> --pipelines`, in the game's own folder, with
+/// the cache folder Play uses as `VICTORY_CACHE_DIR` so both fill and read the same one. The
+/// translation is the same work the first load would do, done once, up front (`apps/victory/src/
+/// translate.rs` walks the folder); `--pipelines` also builds the host pipelines. Nothing of the
+/// game runs, and nothing is written inside the repository.
+pub fn precompile(platform: Platform, repo: &str, settings: &Settings) -> Result<Command, Missing> {
+    let exe = settings.game_exe.trim();
+    if exe.is_empty() {
+        return Err(Missing::GameExe);
+    }
+    let folder = Path::new(exe)
+        .parent()
+        .map(|parent| parent.display().to_string())
+        .unwrap_or_else(|| exe.to_owned());
+    let mut env = Vec::new();
+    let cache = settings.cache_dir.trim();
+    if !cache.is_empty() {
+        env.push(("VICTORY_CACHE_DIR".to_owned(), cache.to_owned()));
+    }
+    Ok(Command {
+        program: platform.join(repo, "target\\release\\victory.exe"),
+        args: vec!["translate".to_owned(), folder.clone(), "--pipelines".to_owned()],
+        env,
+        cwd: folder,
     })
 }
 
@@ -255,6 +289,66 @@ mod tests {
         assert!(!args.iter().any(|arg| arg == "-GamepadLog"));
         assert_eq!(
             play(Platform::Windows, "C:\\src", &Settings::default()),
+            Err(Missing::GameExe)
+        );
+    }
+
+    #[test]
+    fn changed_switches_are_passed_as_one_set_argument() {
+        let mut chosen = settings();
+        chosen
+            .overrides
+            .insert("VICTORY_TEARING".to_owned(), "0".to_owned());
+        chosen
+            .overrides
+            .insert("VICTORY_TEXTURE_STAGE_MS".to_owned(), "12".to_owned());
+        let command = play(Platform::Windows, "C:\\src", &chosen).unwrap();
+        let at = command.args.iter().position(|arg| arg == "-Set").unwrap();
+        assert_eq!(
+            command.args[at + 1],
+            "VICTORY_TEARING=0;VICTORY_TEXTURE_STAGE_MS=12"
+        );
+        assert!(!play(Platform::Windows, "C:\\src", &settings())
+            .unwrap()
+            .args
+            .contains(&"-Set".to_owned()));
+    }
+
+    #[test]
+    fn precompile_translates_the_game_folder_into_the_plays_cache() {
+        let chosen = Settings {
+            cache_dir: "D:\\cache".to_owned(),
+            ..settings()
+        };
+        let command = precompile(Platform::Windows, "C:\\src", &chosen).unwrap();
+        assert_eq!(command.program, "C:\\src\\target\\release\\victory.exe");
+        assert_eq!(
+            command.args,
+            vec![
+                "translate".to_owned(),
+                "G:\\Games".to_owned(),
+                "--pipelines".to_owned(),
+            ]
+        );
+        assert_eq!(
+            command.env,
+            vec![(
+                "VICTORY_CACHE_DIR".to_owned(),
+                "D:\\cache".to_owned()
+            )]
+        );
+        assert_eq!(command.cwd, "G:\\Games");
+        assert!(command.display().contains("--pipelines"));
+    }
+
+    #[test]
+    fn precompile_without_a_cache_folder_leaves_the_variable_alone() {
+        let mut chosen = settings();
+        chosen.cache_dir = String::new();
+        let command = precompile(Platform::Windows, "C:\\src", &chosen).unwrap();
+        assert!(command.env.is_empty());
+        assert_eq!(
+            precompile(Platform::Windows, "C:\\src", &Settings::default()),
             Err(Missing::GameExe)
         );
     }
