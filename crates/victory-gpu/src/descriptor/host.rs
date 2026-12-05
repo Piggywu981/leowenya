@@ -16,9 +16,34 @@ use super::slots::DynamicSlots;
 use super::{VIEW_TAG, View, view_at};
 use crate::host::host;
 
-/// The stride words occupy the start of the upload buffer. The aligned tail
-/// is bound as its own root SRV when a shader reads guest view addresses.
-pub(crate) const VIEW_ADDRESSES_OFFSET: u64 = victory_shader::emit::SLOT_STRIDES_COUNT as u64 * 4;
+/// The stride words occupy the start of the upload buffer. Then the places of
+/// the title's view slots, one dword each, at dword `SLOT_STRIDES_COUNT` of
+/// that table (`victory_shader::emit::set_view_remap` reads place `i` there);
+/// the aligned tail after them is bound as its own root SRV when a shader
+/// reads guest view addresses.
+pub(crate) const PLACES_OFFSET: u64 = victory_shader::emit::SLOT_STRIDES_COUNT as u64 * 4;
+/// The places table is given the whole strides region's size, so a heap with
+/// every slot of the title's has room there.
+pub(crate) const VIEW_ADDRESSES_OFFSET: u64 = PLACES_OFFSET + victory_shader::emit::SLOT_STRIDES_COUNT as u64 * 4;
+
+/// Title slots kept one to one in a capped view heap ([`Places`]); every place
+/// from there to the dynamic slots is the pool's. In its world the title keeps
+/// 400,000 to 570,000 views past this at once and turns over some 130,000 a
+/// second (a pool of 65,536 ran out 33 s in).
+const AS_IS: u32 = 1 << 16;
+
+/// Whether a capped view heap places the title's slots through a table
+/// ([`Places`]; `VICTORY_VIEW_REMAP=0`: slots past what fits read null, as
+/// before). On by default: without it a title with more slots than the host's
+/// heap holds reads the null slot for every one past the fit.
+fn view_remap_on() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_VIEW_REMAP") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_REMAP").is_none_or(|v| v != "0"))
+}
 
 /// Bound dynamic raw views to their host buffer. Set VICTORY_RAW_VIEW_CLAMP=0
 /// to use the requested range without querying the host width. From
@@ -228,6 +253,9 @@ pub(crate) struct HostHeap {
     /// its GPU address and its mapping.
     strides: Option<(ID3D12Resource, u64, usize)>,
     strides_wb: bool,
+    /// Where the title's view slots lie in this heap, when it holds fewer than
+    /// the title has ([`Places`]; else slot `i` is place `i`).
+    places: Option<Places>,
     /// Title slots with a nonzero guest address, including views whose
     /// physical host descriptor is deferred. Used to clear overwritten slots.
     addressed: Slots,
@@ -3206,10 +3234,19 @@ pub(crate) fn probe_view_limit() {
         } else {
             PORTABLE_VIEWS
         };
+        // A host that caps view heaps holds fewer slots than a retail title has
+        // (1,245,184): the title's slots past what fits are placed through the
+        // strides table (`Places`) rather than read as the null slot. Decided
+        // here, before the first shader is translated, because a shader keeps the
+        // table it was translated with.
+        let capped = !twins && views == PORTABLE_VIEWS && view_remap_on();
+        victory_shader::emit::set_view_remap(capped);
         tracing::info!(
             views,
             raw_twins = twins,
-            "host view heaps hold {views} views; view indices are clamped to the null slot at the end from the first shader on"
+            placed = capped,
+            "host view heaps hold {views} views; view indices are clamped to the null slot at the end from the first shader on{}",
+            if capped { ", and a slot past the fit is placed through the strides table" } else { "" }
         );
         victory_shader::emit::set_view_heap_limit(views - 1);
     });
@@ -3305,6 +3342,124 @@ fn dynamic_slots(count: u32, null: u32, requested: Option<u32>) -> u32 {
     extra
 }
 
+/// Where a view heap smaller than the title's (NVIDIA: 1,000,000 views; the
+/// retail game's heap has 1,245,184) puts the slots past what it can keep one
+/// to one. Title slots below `as_is` are the places of the same number; one
+/// from `as_is` on that gets a view is given a place of the pool, freed when it
+/// is made null again; dynamic slot `count + k` is place `dynamic_at + k`.
+/// Shaders read every view index's place from the strides table
+/// (`victory_shader::emit::set_view_remap`), dword `SLOT_STRIDES_COUNT + index`.
+/// (From fxceless/victory-fork pull request 638 by lichenlang89, as carried in
+/// VIctory-NVIDIA-pr638-test.)
+///
+/// The title's views lie all over its heap (the views of one frame among them),
+/// so no fold of the slot numbers keeps them apart.
+struct Places {
+    as_is: u32,
+    /// Title slots: `as_is` up to this.
+    count: u32,
+    /// Where dynamic slots start, and the null place every index without a
+    /// place reads.
+    dynamic_at: u32,
+    null_at: u32,
+    /// Where a view goes that finds the pool empty: a place no index reads.
+    sink: u32,
+    /// Per title slot from `as_is` on: its place plus one (0: none).
+    of: Vec<std::sync::atomic::AtomicU32>,
+    /// Free places of the pool, the longest free first: a place given back is
+    /// given out again only after every other, by when the frames that read it
+    /// have run.
+    free: Mutex<std::collections::VecDeque<u32>>,
+}
+
+impl Places {
+    /// The places of a heap of `count` title slots whose host heap ends at
+    /// `null_at` and keeps `dynamic` slots of its own.
+    fn new(count: u32, null_at: u32, dynamic: u32) -> Self {
+        let dynamic_at = null_at.saturating_sub(dynamic);
+        let as_is = AS_IS.min(count).min(dynamic_at.saturating_sub(1));
+        // The top place of the pool is the sink: no index reads it.
+        let sink = dynamic_at.saturating_sub(1).max(as_is);
+        let free = (as_is..sink).collect();
+        Self {
+            as_is,
+            count,
+            dynamic_at,
+            null_at,
+            sink,
+            of: (0..count.saturating_sub(as_is))
+                .map(|_| std::sync::atomic::AtomicU32::new(0))
+                .collect(),
+            free: Mutex::new(free),
+        }
+    }
+
+    /// The place of title slot `index` (which must be `as_is` or more and below
+    /// `count`), given one of the pool the first time it is asked for.
+    fn place(&self, index: u32) -> u32 {
+        let Some(entry) = self.of.get(index.wrapping_sub(self.as_is) as usize) else {
+            return self.null_at;
+        };
+        let held = entry.load(std::sync::atomic::Ordering::Acquire);
+        if held != 0 {
+            return held - 1;
+        }
+        let taken = self
+            .free
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(self.sink);
+        entry.store(taken + 1, std::sync::atomic::Ordering::Release);
+        taken
+    }
+
+    /// Slot `index` reads nothing again: its place goes back to the pool.
+    fn give_back(&self, index: u32) -> Option<u32> {
+        let entry = self.of.get(index.wrapping_sub(self.as_is) as usize)?;
+        let held = entry.swap(0, std::sync::atomic::Ordering::AcqRel);
+        if held == 0 {
+            return None;
+        }
+        let place = held - 1;
+        if place != self.sink {
+            self.free.lock().unwrap_or_else(|e| e.into_inner()).push_back(place);
+        }
+        Some(place)
+    }
+
+    /// Writes the places table into a freshly made strides mapping: a slot
+    /// below `as_is` reads itself, and one from there on reads the null place
+    /// until it is given one.
+    fn fill(&self, data: *mut u8) {
+        for index in 0..self.count {
+            let place = if index < self.as_is { index } else { self.null_at };
+            // SAFETY: the caller passes the mapping of the strides buffer, which
+            // holds `SLOT_STRIDES_COUNT` dwords and then this table.
+            unsafe {
+                (data as *mut u32)
+                    .add(victory_shader::emit::SLOT_STRIDES_COUNT as usize + index as usize)
+                    .write(place);
+            }
+        }
+    }
+}
+
+/// Writes the places table of a heap that holds every slot one to one: slot
+/// `index` reads place `index` (`set_view_remap` is on for this host, and this
+/// heap needs no pool).
+fn fill_places_one_to_one(data: *mut u8, count: u32) {
+    for index in 0..count {
+        // SAFETY: the caller passes the mapping of the strides buffer, which
+        // holds `SLOT_STRIDES_COUNT` dwords and then one place per title slot.
+        unsafe {
+            (data as *mut u32)
+                .add(victory_shader::emit::SLOT_STRIDES_COUNT as usize + index as usize)
+                .write(index);
+        }
+    }
+}
+
 impl HostHeap {
     pub(crate) fn new(sampler: bool, count: u32) -> Option<Self> {
         Self::new_with(sampler, count, None, dynamic_slots_override())
@@ -3355,6 +3510,7 @@ impl HostHeap {
         } else {
             dynamic_slots(count, null, requested_dynamic)
         };
+        let mut remapped = false;
         let (heap, count, size) = if null == 0 {
             match make(count + extra) {
                 Ok(heap) => (heap, count, count + extra),
@@ -3365,7 +3521,16 @@ impl HostHeap {
             }
         } else {
             let size = if raw == 0 { null + 1 } else { 2 * raw };
-            let fitted = if count + extra <= null {
+            // A title with more slots than the host's heap holds: place the ones
+            // past the fit through a table ([`Places`]) instead of losing them.
+            // `count` stays the title's, so a slot number still means the slot the
+            // title made, and every slot keeps its bookkeeping.
+            remapped = !sampler
+                && count + extra > null
+                && victory_shader::emit::view_remap()
+                && null > extra + AS_IS
+                && count > AS_IS;
+            let fitted = if count + extra <= null || remapped {
                 count
             } else {
                 // shortcut: descriptors past the host's limit are left out; a title that reaches
@@ -3387,6 +3552,22 @@ impl HostHeap {
                 }
             }
         };
+        // The translation reads a slot's place out of the strides table when the
+        // host places them, so every view heap of such a host fills that table:
+        // with its own slots where they fit, and with the pool where they do not.
+        let placing = !sampler && victory_shader::emit::view_remap() && null != 0;
+        let places = remapped.then(|| Places::new(count, null, extra));
+        if let Some(places) = &places {
+            tracing::info!(
+                count,
+                size,
+                as_is = places.as_is,
+                dynamic_at = places.dynamic_at,
+                pool = places.dynamic_at - places.as_is - 1,
+                "host view heap holds {size} slots and the title has {count}: slots from {} on are placed through a table",
+                places.as_is
+            );
+        }
         // SAFETY: a live heap.
         let (cpu, step) = unsafe {
             (
@@ -3414,6 +3595,11 @@ impl HostHeap {
                     data.add(VIEW_ADDRESSES_OFFSET as usize).cast::<u64>().write(u64::from(count));
                     buffer.GetGPUVirtualAddress()
                 };
+                if let Some(places) = &places {
+                    places.fill(data);
+                } else if placing {
+                    fill_places_one_to_one(data, count);
+                }
                 crate::host::name(&buffer, || "view strides and guest addresses by heap slot".to_owned());
                 Some(((buffer, gpu, data as usize), wb))
             })
@@ -3448,6 +3634,7 @@ impl HostHeap {
             free: std::sync::atomic::AtomicU32::new(extra),
             strides,
             strides_wb,
+            places,
             addressed: Slots::new(if sampler { 0 } else { count as usize }),
             buffers: Slots::new(count as usize),
             changed: Slots::new(count as usize),
@@ -5518,6 +5705,7 @@ impl HostHeap {
             null_view(self.at(index));
             self.put(index);
             self.write_stride(index, 0);
+            self.release_place(index);
         }
         self.clear_twin(index);
         self.keep(index, None);
@@ -5713,6 +5901,7 @@ impl HostHeap {
 
     /// The shader-visible handle of slot `index`.
     pub(crate) fn gpu_handle(&self, index: u32) -> D3D12_GPU_DESCRIPTOR_HANDLE {
+        let index = self.place_of(index);
         D3D12_GPU_DESCRIPTOR_HANDLE {
             ptr: self.gpu + u64::from(index) * u64::from(self.step),
         }
@@ -5848,10 +6037,65 @@ impl HostHeap {
         unsafe { host.device.CopyDescriptorsSimple(1, self.cpu(to), from, kind) };
     }
 
+    /// The place slot `index` reads in this heap: the slot itself when every
+    /// slot fits ([`Places`]: none), else a place of the pool for a title slot
+    /// from `as_is` on and `dynamic_at + k` for dynamic slot `count + k`.
+    ///
+    /// A raw twin (`raw + index`) is never placed: it comes `bounded`, so
+    /// `heap_handle_at` leaves it alone, and `raw` is above every slot number.
+    fn place_of(&self, index: u32) -> u32 {
+        let Some(places) = &self.places else {
+            return index;
+        };
+        if index < places.as_is {
+            return index;
+        }
+        if index < places.count {
+            let place = places.place(index);
+            // The shader reads the place out of the table, so the table has to
+            // name it before the slot is used.
+            self.set_place(index, place);
+            return place;
+        }
+        if index < places.count + self.dynamic {
+            return places.dynamic_at + (index - places.count);
+        }
+        index
+    }
+
+    /// Title slot `index` reads place `place` from now on.
+    fn set_place(&self, index: u32, place: u32) {
+        let Some((_, _, data)) = self.strides else {
+            return;
+        };
+        if index >= victory_shader::emit::SLOT_STRIDES_COUNT {
+            return;
+        }
+        // SAFETY: the strides mapping holds `SLOT_STRIDES_COUNT` stride words and
+        // then one place per title slot, which `index` is one of.
+        unsafe {
+            (data as *mut u32)
+                .add(victory_shader::emit::SLOT_STRIDES_COUNT as usize + index as usize)
+                .write(place);
+        }
+    }
+
+    /// Slot `index` reads nothing again: its place goes back to the pool, and
+    /// the table names the null place for it.
+    fn release_place(&self, index: u32) {
+        let Some(places) = &self.places else {
+            return;
+        };
+        if places.give_back(index).is_some() {
+            self.set_place(index, places.null_at);
+        }
+    }
+
     fn cpu(&self, index: u32) -> D3D12_CPU_DESCRIPTOR_HANDLE {
         // Lists already sent read the slot as it is: new memory a view
         // could show is waited for first (`VICTORY_RESIDENT_LATER`).
         crate::host::settle();
+        let index = self.place_of(index);
         D3D12_CPU_DESCRIPTOR_HANDLE {
             ptr: self.cpu + index as usize * self.step as usize,
         }
@@ -8088,6 +8332,64 @@ mod tests {
 
     fn range(size: u64, offset: u64, len: u64) -> Option<(u64, u32)> {
         rr(size, offset, len).0
+    }
+
+    /// A heap with fewer places than the title has slots (NVIDIA's 1,000,000
+    /// views against the retail game's 1,245,184): the slots from `as_is` on are
+    /// given places of the pool, a slot keeps its place for as long as it keeps
+    /// a view, and the place comes back when the slot is made null again.
+    #[test]
+    fn a_capped_heap_places_the_slots_it_cannot_keep_one_to_one() {
+        let places = Places::new(1_245_184, 999_999, 100);
+        assert_eq!(places.as_is, AS_IS);
+        assert_eq!(places.dynamic_at, 999_899);
+        assert_eq!(places.sink, 999_898, "the top place is kept for a pool that runs dry");
+        assert!(
+            places.dynamic_at - places.as_is - 1 > 900_000,
+            "the pool is what the host heap has left"
+        );
+        assert_eq!(places.of.len(), (1_245_184 - AS_IS) as usize);
+
+        // Two slots past the fit read two places, and each keeps its own.
+        let first = places.place(700_000);
+        let second = places.place(700_001);
+        assert!((AS_IS..places.sink).contains(&first), "{first}");
+        assert!((AS_IS..places.sink).contains(&second), "{second}");
+        assert_ne!(first, second, "two slots never share a place");
+        assert_eq!(places.place(700_000), first, "a slot keeps its place");
+
+        // Made null, the place goes back behind every place not yet given out:
+        // by the time a slot takes it, the frames that read the old view have run.
+        assert_eq!(places.give_back(700_000), Some(first));
+        assert_eq!(places.give_back(700_000), None, "one place back per slot");
+        let next = places.place(800_000);
+        assert_ne!(next, first, "a place comes back only after every other");
+        assert_eq!(next, second + 1, "the pool is handed out in order");
+    }
+
+    /// A pool that runs dry hands out the sink: a place no index reads, so a
+    /// view nothing can hold does not overwrite the null slot every unmade slot
+    /// reads.
+    #[test]
+    fn a_pool_that_runs_dry_goes_to_the_sink() {
+        let places = Places::new(200_000, 70_000, 10);
+        assert_eq!(places.as_is, AS_IS);
+        assert_eq!(places.dynamic_at, 69_990);
+        let pool = places.dynamic_at - places.as_is - 1;
+        let mut seen = std::collections::HashSet::new();
+        for slot in AS_IS..AS_IS + pool {
+            let place = places.place(slot);
+            assert!(seen.insert(place), "a place was handed out twice");
+            assert_ne!(place, places.sink);
+        }
+        assert_eq!(places.place(AS_IS + pool), places.sink, "the pool is empty");
+        assert_ne!(places.sink, places.null_at, "the sink is not the null slot");
+
+        // With every other place out, the one given back is the one handed out:
+        // that is what keeps a place out of use until its old view cannot be read.
+        let back = places.place(AS_IS);
+        assert_eq!(places.give_back(AS_IS), Some(back));
+        assert_eq!(places.place(AS_IS + pool + 1), back);
     }
 
     /// The table of the first review, plus the counterexample it found: 100
@@ -11116,6 +11418,16 @@ void main() {
     #[test]
     fn host_heap_honors_dynamic_slots_within_portable_views_cap() {
         let nvidia_null = PORTABLE_VIEWS - 1;
+        // A host that places the title's slots (`set_view_remap`) keeps the
+        // title's own count and puts the pool below the dynamic ones; one that
+        // does not keeps only what fits.
+        let title_slots = |dynamic: u32| {
+            if victory_shader::emit::view_remap() {
+                1_000_000
+            } else {
+                nvidia_null - dynamic
+            }
+        };
         let Some(default_heap) = HostHeap::new_with(false, 1_000_000, Some(nvidia_null), None)
         else {
             return;
@@ -11123,21 +11435,21 @@ void main() {
         // SAFETY: live heap query.
         assert_eq!(unsafe { default_heap.heap.GetDesc().NumDescriptors }, PORTABLE_VIEWS);
         assert_eq!(default_heap.dynamic, PORTABLE_DYNAMIC_DEFAULT);
-        assert_eq!(default_heap.count, nvidia_null - PORTABLE_DYNAMIC_DEFAULT);
+        assert_eq!(default_heap.count, title_slots(PORTABLE_DYNAMIC_DEFAULT));
 
         let raised = HostHeap::new_with(false, 1_000_000, Some(nvidia_null), Some(393_216))
             .expect("PORTABLE_VIEWS heap with 393,216 dynamic slots");
         // SAFETY: live heap query.
         assert_eq!(unsafe { raised.heap.GetDesc().NumDescriptors }, PORTABLE_VIEWS);
         assert_eq!(raised.dynamic, 393_216);
-        assert_eq!(raised.count, nvidia_null - 393_216);
+        assert_eq!(raised.count, title_slots(393_216));
         assert_eq!(raised.dynamic(393_216), Some(raised.count));
         assert_eq!(raised.dynamic(1), None);
 
         let capped = HostHeap::new_with(false, 1_000_000, Some(nvidia_null), Some(900_000))
             .expect("PORTABLE_VIEWS heap with capped dynamic slots");
         assert_eq!(capped.dynamic, PORTABLE_DYNAMIC_CAP);
-        assert_eq!(capped.count, nvidia_null - PORTABLE_DYNAMIC_CAP);
+        assert_eq!(capped.count, title_slots(PORTABLE_DYNAMIC_CAP));
         assert_eq!(capped.dynamic(PORTABLE_DYNAMIC_CAP), Some(capped.count));
     }
 

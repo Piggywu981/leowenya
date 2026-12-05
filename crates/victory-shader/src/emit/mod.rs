@@ -145,7 +145,8 @@ pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, PAIR_MISS_ENTRIES, ROOT_CBV_SPACE, SAMPLED_MARKS, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEET, SLOT_MEMORY, SLOT_PAIR_MISSES, SLOT_SAMPLED, SLOT_STRIDES, SLOT_TLAS_BASE, SLOT_TLAS_MAX,
     SLOT_STRIDES_COUNT, SLOT_TABLE_STRIDES, SLOT_VIEW_ADDRESSES, USER_DATA_SPACE, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, USER_DISPATCH_THREADS_X, USER_MEMORY_BASE, USER_ROOT_ADDRESS, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_PIXEL_MASK,
-    constants_raw, program_key, raw_views, set_raw_views, set_view_heap_limit, view_heap_limit,
+    constants_raw, program_key, raw_views, set_raw_views, set_view_heap_limit, set_view_remap,
+    view_heap_limit, view_remap,
 };
 
 /// The loop limit without an override: 2^20.
@@ -572,6 +573,12 @@ pub fn translation_fingerprint() -> Vec<u8> {
     out.extend_from_slice(&lower::host_max_wave().to_le_bytes());
     out.extend_from_slice(&lower::host_rdna().to_le_bytes());
     out.extend_from_slice(&shader::view_heap_limit().to_le_bytes());
+    // A host that places the title's view slots through a table emits a load
+    // the other one does not: its containers are not the same, and only the
+    // one that remaps says so (a host that needs none keeps its fingerprint).
+    if shader::view_remap() {
+        out.push(1);
+    }
     out.extend_from_slice(&shader::raw_views().to_le_bytes());
     out.extend_from_slice(&loop_limit().to_le_bytes());
     out.push(group_sync());
@@ -2197,6 +2204,26 @@ mod tests {
     use super::bitcode::Attr;
     use super::lower::LOOP_LIMIT;
     use super::parse_loop_limit;
+
+    /// The remap is part of what a container depends on: a host that places
+    /// the title\'s view slots through a table emits a load the other one does
+    /// not, so the two must not share a cache entry.
+    #[test]
+    fn a_host_that_places_view_slots_translates_its_own_containers() {
+        static ONCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = ONCE.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            !super::shader::view_remap(),
+            "the remap is off until a capped host asks for it"
+        );
+        let before = super::translation_fingerprint();
+        super::shader::set_view_remap(true);
+        let during = super::translation_fingerprint();
+        super::shader::set_view_remap(false);
+        assert_ne!(before, during, "the fingerprint has to tell the two apart");
+        assert_eq!(before, super::translation_fingerprint(), "and be the same again");
+        assert!(!super::shader::view_remap());
+    }
 
     /// The LLVM text `dxc -dumpbin` prints for a DXIL container, when dxc
     /// is installed.
