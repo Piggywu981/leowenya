@@ -164,6 +164,10 @@ pub enum Message {
     /// Put the settings, the paths and the last lines of output on the clipboard, redacted,
     /// for a bug report.
     CopyReport,
+    /// Which video card Windows named, once, when the window opened.
+    CardFound(Option<String>),
+    /// One of [`crate::cards::PROFILES`], by its place in the table.
+    Profile(usize),
     Act(Action),
     Process(process::Event),
     Scale(f32),
@@ -206,6 +210,8 @@ pub struct Launcher {
     pub scale: f32,
     /// What the Switches page's search box holds.
     pub search: String,
+    /// The video card Windows named when the window opened, if it named one.
+    pub card: Option<String>,
     veils: Vec<(&'static str, image::Handle)>,
 }
 
@@ -236,6 +242,7 @@ impl Launcher {
             synchronous: false,
             scale: 1.0,
             search: String::new(),
+            card: None,
             veils: Palette::ALL
                 .iter()
                 .map(|palette| {
@@ -303,7 +310,11 @@ impl Launcher {
         let scene = launcher.scene_next(Instant::now());
         (
             launcher,
-            Task::batch([Chrome::boot().map(Message::Chrome), scene]),
+            Task::batch([
+                Chrome::boot().map(Message::Chrome),
+                scene,
+                crate::cards::ask().map(Message::CardFound),
+            ]),
         )
     }
 
@@ -654,6 +665,23 @@ impl Launcher {
                         .to_owned(),
                 );
                 return iced::clipboard::write(text);
+            }
+            Message::CardFound(card) => self.card = card,
+            Message::Profile(at) => {
+                if let Some(profile) = crate::cards::profiles().get(at) {
+                    self.settings.console = profile.console;
+                    self.settings.dlss = profile.dlss;
+                    self.settings.res = profile.res;
+                    self.settings.detail = profile.detail;
+                    self.settings.sharpen = profile.sharpen;
+                    let done = crate::lang::fill(
+                        self.settings.language,
+                        "Set up for {}.",
+                        &[profile.name],
+                    );
+                    self.note = Some(done);
+                    self.save();
+                }
             }
             Message::Act(Action::Cancel) => {
                 if let Some(running) = &mut self.running {
@@ -1119,7 +1147,64 @@ impl Launcher {
         .into()
     }
 
+    /// Which card Windows named, and the one row of [`crate::cards::PROFILES`] that fits it.
+    ///
+    /// Nothing here is a measurement, so the group says what the row is for and offers the one
+    /// press that writes it into the settings above it; the console, upscaling, resolution, detail
+    /// and sharpening the row carries stay visible and editable on this page afterwards.
+    fn card_group(&self) -> Element<'_, Message> {
+        let mut card = group(self.say("Your card")).description(self.say(
+            "Windows names the adapter once, when the window opens, and the launcher looks for \
+             the row that fits. No row here measures your frame rate: each is a starting point, \
+             and what it writes stays editable above and below.",
+        ));
+        match self.card.as_deref() {
+            Some(name) => {
+                let (profile, at, matched) = crate::cards::suggestion(name);
+                let chinese = self.settings.language == Language::Zh;
+                let (label, wrote) = if chinese {
+                    (profile.name_zh, profile.note_zh)
+                } else {
+                    (profile.name, profile.note)
+                };
+                let note = if matched {
+                    wrote
+                } else {
+                    self.say(
+                        "No row of this table matched the name; the catch-all row is the safe \
+                         start rather than a guess.",
+                    )
+                };
+                let said = format!("{} {}", self.say("Windows names it:"), name);
+                card = card
+                    .item(
+                        container(text::meta(said))
+                            .padding([space::L, space::XL])
+                    )
+                    .row(
+                        row(label.to_owned())
+                            .description(note)
+                            .control(
+                                button(self.say("Set up for this card"))
+                                    .on_press(Message::Profile(at)),
+                            ),
+                    );
+            }
+            None => {
+                card = card.item(
+                    container(text::meta(self.say(
+                        "This machine did not say which card it has, so the shipped defaults are \
+                         what the page starts from.",
+                    )))
+                    .padding([space::L, space::XL]),
+                );
+            }
+        }
+        card.into()
+    }
+
     fn performance_page(&self) -> Element<'_, Message> {
+        let card = self.card_group();
         let console = group(self.say("Console"))
             .description(self.say("The console profile the title runs as."))
             .item(
@@ -1233,6 +1318,7 @@ impl Launcher {
             );
         column![
             self.page_title(self.say("Performance")),
+            card,
             console,
             dlss,
             res,

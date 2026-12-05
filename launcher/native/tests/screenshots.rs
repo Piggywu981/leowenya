@@ -179,6 +179,25 @@ fn performance_page() {
 }
 
 #[test]
+fn your_card() {
+    both("performance-card", WIDE, |launcher| {
+        configured(launcher);
+        launcher.page = Page::Performance;
+        launcher.settings.detail = Detail::Hydra;
+        launcher.card = Some("NVIDIA GeForce RTX 4070".to_owned());
+    });
+    both("performance-card-unknown", WIDE, |launcher| {
+        configured(launcher);
+        launcher.page = Page::Performance;
+        launcher.card = Some("Intel(R) Iris(R) Xe Graphics".to_owned());
+    });
+    both("performance-card-silent", WIDE, |launcher| {
+        configured(launcher);
+        launcher.page = Page::Performance;
+    });
+}
+
+#[test]
 fn switches_page() {
     both("switches", WIDE, |launcher| {
         configured(launcher);
@@ -218,6 +237,9 @@ fn the_pages_in_chinese() {
             launcher.settings.detail = Detail::Custom;
             launcher.disk.victory = true;
             launcher.page = page;
+            if page == Page::Performance {
+                launcher.card = Some("AMD Radeon RX 7800 XT".to_owned());
+            }
         };
         both(name, WIDE, set_up);
     }

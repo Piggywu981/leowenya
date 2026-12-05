@@ -11,6 +11,7 @@
 pub mod app;
 pub mod backdrop;
 pub mod commands;
+pub mod cards;
 pub mod config;
 pub mod lang;
 pub mod output;

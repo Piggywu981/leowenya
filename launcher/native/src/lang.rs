@@ -248,6 +248,15 @@ const ZH: &[(&str, &str)] = &[
     ("This processor has no AVX2, which the runtime needs to start the title. There is nothing to try here: the game can't run on this machine.", "这颗处理器没有 AVX2，而运行时需要它才能启动游戏。这里没有别的办法可试：这台机器跑不了这个游戏。"),
     ("{}: {}", "{}：{}"),
     ("{} failed", "{} 失败"),
+    // What the Performance page says about the card it found, and the one press that writes
+    // a row of cards.rs into the settings.
+    ("Your card", "你的显卡"),
+    ("Windows names the adapter once, when the window opens, and the launcher looks for the row that fits. No row here measures your frame rate: each is a starting point, and what it writes stays editable above and below.", "窗口打开时，Windows 会报一次显卡型号，启动器再找对得上的那一行。这里的每一行都不是实测帧数，只是个起点；它写进去的设置随时能在上下两栏里改。"),
+    ("Windows names it:", "Windows 报的型号："),
+    ("Set up for this card", "按这张卡设置"),
+    ("Set up for {}.", "已按 {} 设置。"),
+    ("No row of this table matched the name; the catch-all row is the safe start rather than a guess.", "表里没有一行对得上这个名字；兜底那行是安全的起点，不是猜的。"),
+    ("This machine did not say which card it has, so the shipped defaults are what the page starts from.", "这台机器没报出显卡型号，所以这一页从出厂默认值开始。"),
 ];
 
 /// The English string, or its Chinese row.
