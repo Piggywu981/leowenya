@@ -965,6 +965,112 @@ fn title_affinity() -> TitleAffinity {
     })
 }
 
+/// `RelationCache`.
+const RELATION_CACHE: i32 = 2;
+
+/// The host's description of itself by `relation`
+/// (`GetLogicalProcessorInformationEx`): of each entry, its bytes.
+#[cfg(windows)]
+fn described(relation: i32) -> Option<Vec<Vec<u8>>> {
+    use windows_sys::Win32::System::SystemInformation::GetLogicalProcessorInformationEx;
+    let mut len = 0u32;
+    // SAFETY: a size query; the call is told there is no buffer.
+    unsafe { GetLogicalProcessorInformationEx(relation, std::ptr::null_mut(), &mut len) };
+    // (In 8-byte words: the entries hold 8-byte masks.)
+    let mut words = vec![0u64; (len as usize).div_ceil(8).max(1)];
+    if len == 0 {
+        return None;
+    }
+    // SAFETY: the buffer holds `len` bytes, aligned for the entries.
+    let ok = unsafe { GetLogicalProcessorInformationEx(relation, words.as_mut_ptr().cast(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).take(len as usize).collect();
+    let mut entries = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= bytes.len() {
+        let size = word(&bytes, at + 4, 4) as usize;
+        if size < 8 || at + size > bytes.len() {
+            return None;
+        }
+        if word(&bytes, at, 4) == u64::try_from(relation).unwrap_or(u64::MAX) {
+            entries.push(bytes[at..at + size].to_vec());
+        }
+        at += size;
+    }
+    Some(entries)
+}
+
+/// The `n` bytes of `bytes` at `at` as a number, little-endian.
+fn word(bytes: &[u8], at: usize, n: usize) -> u64 {
+    bytes[at..at + n].iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b))
+}
+
+/// The host's third-level caches over its group-0 processors: of each, its
+/// level, its size and the processors under it.
+#[cfg(windows)]
+fn caches() -> Vec<(u32, u64, u64)> {
+    /// A cache's entry: its level at 8, its size at 12, the group count at 38,
+    /// its processors' mask at 40 and their group at 48.
+    const ENTRY: usize = 56;
+    described(RELATION_CACHE)
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.len() >= ENTRY && word(entry, 38, 2) == 1 && word(entry, 48, 2) == 0)
+        .map(|entry| {
+            (
+                u32::try_from(word(entry, 8, 1)).unwrap_or(0),
+                word(entry, 12, 4),
+                word(entry, 40, 8),
+            )
+        })
+        .collect()
+}
+
+/// The host's better cores, as a mask of its group-0 processors: of its cores
+/// of the fastest efficiency class, those under the largest third-level cache
+/// where the sizes of the caches over them differ (a processor with the
+/// stacked cache on one half of its cores), else all of that class. `0` where
+/// the host describes no core.
+fn better_of(classed: &[(u8, u64)], caches: &[(u32, u64, u64)]) -> u64 {
+    let Some(fastest) = classed.iter().map(|core| core.0).max() else {
+        return 0;
+    };
+    let class = classed
+        .iter()
+        .filter(|core| core.0 == fastest)
+        .fold(0, |all, core| all | core.1);
+    let over: Vec<&(u32, u64, u64)> = caches
+        .iter()
+        .filter(|cache| cache.0 == 3 && cache.2 & class != 0)
+        .collect();
+    let Some(largest) = over.iter().map(|cache| cache.1).max() else {
+        return class;
+    };
+    let under = over
+        .iter()
+        .filter(|cache| cache.1 == largest)
+        .fold(0, |all, cache| all | cache.2)
+        & class;
+    if under == 0 { class } else { under }
+}
+
+/// Logical processor numbers, those of `better` first, then by efficiency
+/// class (higher is faster), then by number.
+fn order_better_first(cores: &[(u8, u8)], better: u64) -> Vec<u8> {
+    if better == 0 {
+        return order_fast_first(cores);
+    }
+    let mut cores = cores.to_vec();
+    cores.sort_by(|a, b| {
+        let in_a = better >> a.0 & 1 == 1;
+        let in_b = better >> b.0 & 1 == 1;
+        in_b.cmp(&in_a).then(b.1.cmp(&a.1)).then(a.0.cmp(&b.0))
+    });
+    cores.into_iter().map(|c| c.0).collect()
+}
+
 /// The host's logical processors of group 0, fastest first: by efficiency
 /// class (higher is faster), then by number; and how many are of the fastest
 /// kind. `None` if they could not be read.
@@ -1023,7 +1129,14 @@ fn fast_first() -> Option<(&'static [u8], usize)> {
                 }
                 at += info.Size as usize;
             }
-            Some((order_fast_first(&cores), fastest(&cores)))
+            // (Each processor as its own core: the cache it sits under decides which
+            // of the fastest class come first.)
+            let classed: Vec<(u8, u64)> = cores
+                .iter()
+                .map(|&(n, class)| (class, 1u64.checked_shl(u32::from(n)).unwrap_or(0)))
+                .collect();
+            let better = better_of(&classed, &caches());
+            Some((order_better_first(&cores, better), fastest(&cores)))
         })
         .as_ref()
         .map(|(order, fast)| (order.as_slice(), *fast))
@@ -2119,5 +2232,59 @@ mod tests {
             let last = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             assert_eq!(last, ERROR_INSUFFICIENT_BUFFER);
         }
+    }
+
+    #[test]
+    fn a_larger_cache_says_which_of_two_alike_cores_is_better() {
+        // (class, the processors of each core)
+        let classed = [(1u8, 0b0000_1111u64), (1, 0b1111_0000)];
+        // (level, size, the processors under it)
+        let caches = [(3u32, 32u64 << 20, 0b1111_0000u64), (3, 96 << 20, 0b0000_1111)];
+        assert_eq!(better_of(&classed, &caches), 0b0000_1111);
+    }
+
+    #[test]
+    fn caches_of_one_size_make_all_of_their_cores_better() {
+        let classed = [(1u8, 0b0000_1111u64), (1, 0b1111_0000)];
+        let caches = [(3u32, 32u64 << 20, 0b1111_0000u64), (3, 32 << 20, 0b0000_1111)];
+        assert_eq!(better_of(&classed, &caches), 0b1111_1111);
+    }
+
+    #[test]
+    fn a_host_that_describes_no_cache_has_one_kind_of_better_core() {
+        let classed = [(1u8, 0b0000_1111u64), (1, 0b1111_0000)];
+        assert_eq!(better_of(&classed, &[]), 0b1111_1111);
+    }
+
+    #[test]
+    fn a_slower_class_is_never_better_whatever_cache_it_sits_under() {
+        let classed = [(2u8, 0b0000_1111u64), (1, 0b1111_0000)];
+        let caches = [(3u32, 96u64 << 20, 0b1111_0000u64), (3, 32 << 20, 0b0000_1111)];
+        assert_eq!(better_of(&classed, &caches), 0b0000_1111);
+    }
+
+    #[test]
+    fn a_host_with_no_core_is_told_apart_from_one_with_no_better_core() {
+        assert_eq!(better_of(&[], &[(3, 32 << 20, 0b1111)]), 0);
+    }
+
+    #[test]
+    fn the_cores_under_the_larger_cache_are_given_the_first_processors() {
+        let cores: Vec<(u8, u8)> = (0..8).map(|n| (n, 1u8)).collect();
+        assert_eq!(order_better_first(&cores, 0b1111_0000), vec![4, 5, 6, 7, 0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_host_with_no_better_cores_keeps_its_order() {
+        let cores: Vec<(u8, u8)> = (0..8).map(|n| (n, 1u8)).collect();
+        assert_eq!(order_better_first(&cores, 0b1111_1111), vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(order_better_first(&cores, 0), vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn within_one_cache_the_faster_class_comes_first() {
+        // All four under the larger cache; processors 2 and 3 are the faster class.
+        let cores = [(0u8, 1u8), (1, 1), (2, 2), (3, 2)];
+        assert_eq!(order_better_first(&cores, 0b1111), vec![2, 3, 0, 1]);
     }
 }
