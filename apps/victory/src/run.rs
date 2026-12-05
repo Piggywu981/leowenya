@@ -486,23 +486,39 @@ impl LateDlls {
                     inner: &old,
                     dlls: &new,
                 };
+                // Every import bound before any `DllMain` runs; a failure here
+                // is the batch's, and the caller's unwind path unmaps all of it.
+                let mut failure = None;
                 for (name, dll) in &new {
-                    println!(
-                        "title dll      {name} at {:#x} (loaded by the title)",
-                        dll.base()
+                    if let Err(e) = bind(name, dll, &resolver) {
+                        failure = Some(e.context(format!("binding {name}")));
+                        break;
+                    }
+                    victory_hle::runtime::set_image_path(
+                        dll.base(),
+                        &self.title_dir.join(name),
                     );
-                    show(name, dll.bind_imports(&resolver, self.policy)?);
-                    set_image_path(dll.base(), &self.title_dir.join(name));
                 }
-                for (name, dll) in &new {
-                    stage_image_path(dll.base(), &self.title_dir.join(name));
+                if failure.is_none() {
+                    for (name, dll) in &new {
+                        stage_image_path(dll.base(), &self.title_dir.join(name));
+                    }
+                    // Visible to this thread before their `DllMain`s run (which
+                    // may load more), and hidden from other threads until every
+                    // `DllMain` in this batch succeeds.
+                    mapped.extend(new.iter().cloned());
                 }
-                // Visible to this thread before their `DllMain`s run (which
-                // may load more), and hidden from other threads until every
-                // `DllMain` in this batch succeeds.
-                mapped.extend(new.iter().cloned());
-                new
+                (new, failure)
             };
+            let (new, failure) = new;
+                        if let Some(error) = failure {
+                for (_, dll) in new.into_iter().rev() {
+                    forget_image(dll.base());
+                    // SAFETY: bound, never attached, never published.
+                    unsafe { dll.unload() };
+                }
+                return Err(error);
+            }
             if new.is_empty() {
                 return Ok(None);
             }
@@ -1135,4 +1151,72 @@ fn from_hex(s: &str) -> Result<Vec<u8>> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(anyhow::Error::from))
         .collect()
+}
+
+/// The title's executable: the file given, or the one executable in the
+/// folder given (reading a folder as a file fails with "Access is denied",
+/// which says nothing of the mistake).
+fn title_executable(given: &Path) -> Result<std::path::PathBuf> {
+    if !given.is_dir() {
+        anyhow::ensure!(
+            given.exists(),
+            "{} does not exist: give the title's executable, or the folder it is in",
+            given.display()
+        );
+        return Ok(given.to_path_buf());
+    }
+    let mut exes: Vec<std::path::PathBuf> = std::fs::read_dir(given)
+        .with_context(|| format!("listing {}", given.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+        .collect();
+    exes.sort();
+    let game = |p: &std::path::PathBuf| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("game"))
+    };
+    if exes.len() > 1 && exes.iter().filter(|p| game(p)).count() == 1 {
+        exes.retain(game);
+    }
+    match exes.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => anyhow::bail!(
+            "{} is a folder with no executable in it: give the title's executable, or the folder it is in",
+            given.display()
+        ),
+        _ => anyhow::bail!(
+            "{} is a folder with {} executables in it: give the title's own",
+            given.display(),
+            exes.len()
+        ),
+    }
+}
+
+/// The scene scale to patch the title's FidelityFX path in at, if at all, and
+/// what to say of a change to what was asked.
+#[cfg(windows)]
+fn upscaler_mode(
+    wanted: bool,
+    dlss_available: bool,
+    series_s: bool,
+    asked: victory_hle::streamline::Mode,
+) -> (Option<victory_hle::streamline::Mode>, Option<&'static str>) {
+    use victory_hle::streamline::Mode;
+    match (wanted, dlss_available, series_s) {
+        (false, _, _) => (None, None),
+        (true, true, _) => (Some(asked), None),
+        (true, false, false) => (
+            None,
+            Some(
+                "the title's FidelityFX path is left out: without DLSS the title's own FidelityFX upscales, which takes the Series S sizes only (1920x1080 out), and at this output the title stops at its first upscaling; frame generation and VICTORY_FSR_PATH need DLSS on Series X",
+            ),
+        ),
+        (true, false, true) if matches!(asked, Mode::Dlaa | Mode::Quality) => (Some(asked), None),
+        (true, false, true) => (
+            Some(Mode::Quality),
+            Some(
+                "scene at 1280x720 (quality): without DLSS the title's own FidelityFX upscales, which takes 1280x720 or 1920x1080 in only",
+            ),
+        ),
+    }
 }

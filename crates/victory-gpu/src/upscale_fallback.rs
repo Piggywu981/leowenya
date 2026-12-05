@@ -96,7 +96,7 @@ impl Pass {
 /// The typed format a texture is read and written as here: its own, or its
 /// typeless family's, among those a compute shader can store to without an
 /// extra format check. `None` for others (and sRGB, which takes no UAV).
-fn store_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn store_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         1 | 2 => DXGI_FORMAT_R32G32B32A32_FLOAT,
         9 | 10 => DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -108,7 +108,7 @@ fn store_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 }
 
 /// The format the colour input is read as (any shader-readable one).
-fn read_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn read_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     store_format(format).or(match format.0 {
         29 | 87 | 91 => Some(format),
         90 => Some(DXGI_FORMAT_B8G8R8A8_UNORM),

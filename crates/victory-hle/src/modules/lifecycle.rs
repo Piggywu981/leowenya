@@ -1,8 +1,9 @@
 //! The title's life cycle. A console title is never told it is closing:
-//! quitting it or launching a new game first suspends it (its suspend
-//! routines run, and it has a second to save) and then ends the process.
-//! Closing the title's window does the same here; a new launch then starts
-//! `victory` again, which waits for this process to be gone.
+//! quitting it or launching a new game first constrains it (its
+//! constrained-change routines run), then suspends it (its suspend routines
+//! run, and it has a second to save) and then ends the process. Closing the
+//! title's window does the same here; a new launch then starts `victory`
+//! again, which waits for this process to be gone.
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 #![allow(clippy::too_many_arguments)]
@@ -13,7 +14,8 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
@@ -554,7 +556,9 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let (orig_w, orig_h) = (width, height);
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (ex_style, x, y) = offscreen_at_creation(parent, ex_style, x, y);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -580,7 +584,9 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
+    let (orig_w, orig_h) = (width, height);
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (ex_style, x, y) = offscreen_at_creation(parent, ex_style, x, y);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -591,25 +597,104 @@ pub extern "system" fn CreateWindowExA(
     hwnd
 }
 
+/// Whether the title's window is kept off every screen
+/// (`VICTORY_WINDOW_OFFSCREEN=1`; off by default): background test runs
+/// (nothing of a test may show on the user's screen). The top-level window
+/// is made at -32000,-32000 with no taskbar button, is never activated (it
+/// does not take the keyboard from the user), and every later move of it
+/// stays there ([`window_proc`], `WM_WINDOWPOSCHANGING`, on the title's own
+/// thread, so no move from outside can lose a race with it). It is not
+/// minimized or hidden: the title renders and presents as on screen. The
+/// scripted keys (`VICTORY_KEYS`) work without focus. Fullscreen and mouse
+/// capture are skipped for it. (Port of ScarlettPort 5831360.)
+fn offscreen() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_OFFSCREEN").is_some_and(|v| v == "1"))
+}
+
+/// Where [`offscreen`] puts a window.
+const OFFSCREEN: i32 = -32000;
+
+/// [`offscreen`]: a top-level window's extended style and place at creation.
+fn offscreen_at_creation(parent: HWND, ex_style: u32, x: i32, y: i32) -> (u32, i32, i32) {
+    if !offscreen() || !parent.is_null() {
+        return (ex_style, x, y);
+    }
+    tracing::info!("the title's window is kept off the screen (VICTORY_WINDOW_OFFSCREEN=1)");
+    (ex_style | wm::WS_EX_TOOLWINDOW | wm::WS_EX_NOACTIVATE, OFFSCREEN, OFFSCREEN)
+}
+
 /// A console title sizes its window to its render target (
 /// the title: 3840x2160 on a Series X), which can exceed the host's screen.
 /// A top-level window larger than the work area is shrunk to fit, keeping
 /// its proportions, and centred; what it shows is scaled to it (the swap
-/// chain stretches).
+/// chain stretches). `VICTORY_WINDOW_MAX=WIDTHxHEIGHT` applies a smaller
+/// limit without changing the title's render targets.
 fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+    if parent.is_null() && width >= 320 && height >= 200 {
+        ensure_dpi_aware();
+    }
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
     let known =
         unsafe { wm::SystemParametersInfoW(wm::SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
-    let fitted = fit_into(&area, width, height);
-    if !parent.is_null() || known == 0 || fitted == (width, height) {
+    let limit = window_limit();
+    let fitted = fit_with_limit(&area, width, height, limit);
+    if !parent.is_null() || known == 0 {
         return (x, y, width, height);
     }
-    tracing::info!(width, height, to = ?fitted, "title window fitted to the screen");
+    if fitted == (width, height) {
+        if x == 0 && y == 0 && width >= 320 && height >= 200 {
+            let left = area.left + (area.right - area.left - width) / 2;
+            let top = area.top + (area.bottom - area.top - height) / 2;
+            return (left, top, width, height);
+        }
+        return (x, y, width, height);
+    }
+    tracing::info!(width, height, to = ?fitted, ?limit, "title window fitted to the screen");
     let (w, h) = fitted;
     let left = area.left + (area.right - area.left - w) / 2;
     let top = area.top + (area.bottom - area.top - h) / 2;
     (left, top, w, h)
+}
+
+fn parse_window_limit(value: &str) -> Option<(i32, i32)> {
+    let (width, height) = value.trim().split_once(['x', 'X'])?;
+    let (width, height) = (width.trim().parse().ok()?, height.trim().parse().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+fn window_limit() -> Option<(i32, i32)> {
+    static LIMIT: std::sync::OnceLock<Option<(i32, i32)>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let value = std::env::var_os("VICTORY_WINDOW_MAX")?;
+        let parsed = value.to_str().and_then(parse_window_limit);
+        if parsed.is_none() {
+            tracing::warn!(
+                ?value,
+                "ignoring invalid VICTORY_WINDOW_MAX; expected positive WIDTHxHEIGHT"
+            );
+        }
+        parsed
+    })
+}
+
+fn fit_with_limit(
+    area: &RECT,
+    width: i32,
+    height: i32,
+    limit: Option<(i32, i32)>,
+) -> (i32, i32) {
+    let Some((max_width, max_height)) = limit else {
+        return fit_into(area, width, height);
+    };
+    let bounded = RECT {
+        left: 0,
+        top: 0,
+        right: (area.right - area.left).min(max_width),
+        bottom: (area.bottom - area.top).min(max_height),
+    };
+    fit_into(&bounded, width, height)
 }
 
 /// `width` x `height` scaled down to fit `area`, or unchanged if it fits
@@ -704,19 +789,41 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // A user close (close button, Alt+F4, window or taskbar menu); a
-    // console title never sees one, nor a WM_CLOSE from it.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
-        end_title("window closed", Box::new(|| {}));
-        return 0;
+    if message == wm::WM_SETCURSOR
+        && (lparam as u16) == wm::HTCLIENT as u16
+        && !super::gameinput::native_mouse_enabled()
+        && super::gameinput::mnk::enabled()
+        && unsafe { wm::GetForegroundWindow() } == hwnd
+    {
+        // F1 open: the arrow, for the mouse is free then.
+        let menu = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            wm::SetCursor(if menu { wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW) } else { std::ptr::null_mut() })
+        };
+        return 1;
     }
-    // Alt or F10 puts a window into menu mode: the system runs a modal menu
-    // loop on the thread that owns the window, which is the title's. The
-    // title then stops (no frames, no input) until a key ends the loop, and
-    // nothing shows it, since the window has no menu bar;
-    // the title aborts itself about half a minute later. A console has no window
-    // menu. The mouse still opens it from the title bar.
-    if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
+    if message == wm::WM_SETFOCUS {
+        english_input();
+    }
+    // The title's own icon is let through; ours arrive the same way.
+    if message == wm::WM_SETICON && !super::icon::is_ours(lparam) {
+        tracing::debug!(big = wparam == wm::ICON_BIG as usize, "icon: the title set its own");
+    }
+    // A live theme switch: the top-level window's caption follows it.
+    // SAFETY: a plain query on our window.
+    if message == wm::WM_SETTINGCHANGE && unsafe { wm::GetParent(hwnd) }.is_null() {
+        super::theme::apply_for_setting(hwnd, lparam);
+    }
+    if message == wm::WM_MOUSEWHEEL {
+        // The wheel as WheelUp / WheelDown in the mouse and keyboard bindings.
+        super::gameinput::mnk::wheel_scroll(hwnd, ((wparam >> 16) as u16 as i16).into());
+    }
+    // A close asked of the window ends the title as the console would (`close_request`).
+    // SAFETY: the window this procedure runs for.
+    let top_level = message == wm::WM_CLOSE && unsafe { wm::GetParent(hwnd) }.is_null();
+    if let Some(why) = close_request(message, wparam, top_level) {
+        super::gameinput::on_window_unfocused(hwnd);
+        end_title(why, Box::new(|| {}));
         return 0;
     }
     // Alt or F10 puts a window into menu mode: the system runs a modal menu
@@ -960,6 +1067,20 @@ extern "system" fn window_proc(
     }
 }
 
+/// How a close asked of the window is said in the log, if `message` is one: the
+/// user's (close button, Alt+F4, the window or taskbar menu: `SC_CLOSE`), or a
+/// `WM_CLOSE` to the top-level window from another program (`Process.CloseMainWindow`,
+/// `taskkill` without `/F`). A console title never sees either. Passed on to the
+/// title, a `WM_CLOSE` destroyed the window while the title went on presenting to
+/// it, until the process was killed (#726).
+fn close_request(message: u32, wparam: WPARAM, top_level: bool) -> Option<&'static str> {
+    match message {
+        wm::WM_SYSCOMMAND if wparam & 0xFFF0 == wm::SC_CLOSE as usize => Some("window closed"),
+        wm::WM_CLOSE if top_level => Some("window closed (WM_CLOSE)"),
+        _ => None,
+    }
+}
+
 /// Suspends the title as the console does when it ends it, runs `then`
 /// (once), then ends the process. Returns at once; later calls do nothing.
 pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
@@ -967,9 +1088,12 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let constrain = constrained().clone();
-    let suspend = routines().clone();
-    tracing::info!(routines = suspend.len(), "{why}: suspending the title");
+    tracing::info!(
+        constrained = CONSTRAINED.len(),
+        routines = ROUTINES.len(),
+        "{why}: suspending the title"
+    );
+    victory_gpu::log_defrag_counters();
     // Whoever comes first (the routines or the deadline) runs `then`; the
     // other waits for it, so the process never ends halfway through.
     let then = std::sync::Arc::new(Mutex::new(Some(then)));
@@ -985,15 +1109,22 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     // Not on the calling thread: titles hand the suspend to their window
     // thread and wait for it inside the routine.
     std::thread::spawn(move || {
-        for (_, routine, context) in suspend {
-            routine(1, context as *mut c_void);
-        }
+        constrain_then_suspend(&CONSTRAINED, &ROUTINES);
         finish("title suspended");
     });
     std::thread::spawn(move || {
         std::thread::sleep(SUSPEND_DEADLINE);
         late("title did not finish suspending in time");
     });
+}
+
+/// Runs the constrained-change routines (constrained), then the suspend
+/// routines (quiesced), as the console does when it suspends a title.
+/// Grand Theft Auto VI's suspend routine waits for a state that only its
+/// constrained routine brings about; called alone it never returns.
+fn constrain_then_suspend(constrain: &Notifications, suspend: &Notifications) {
+    constrain.notify(1);
+    suspend.notify(1);
 }
 
 /// Set in the environment of a relaunched `victory`: an inherited handle
@@ -1053,6 +1184,8 @@ pub fn wait_for_previous() {
 }
 
 fn end() {
+    // A pad left rumbling would run on until it is switched off.
+    crate::modules::gameinput::stop_rumble();
     // Compiled host pipelines kept for the next run.
     #[cfg(windows)]
     victory_gpu::pipeline::save_pipeline_cache();
@@ -1123,6 +1256,342 @@ mod tests {
     }
 
     #[test]
+    fn constrained_registrations_come_and_go() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut a, mut b) = (0, 0);
+        assert_eq!(
+            RegisterAppConstrainedChangeNotification(Some(noop), std::ptr::null_mut(), &mut a),
+            0
+        );
+        assert_eq!(
+            RegisterAppConstrainedChangeNotification(Some(noop), std::ptr::null_mut(), &mut b),
+            0
+        );
+        assert_eq!(
+            RegisterAppConstrainedChangeNotification(None, std::ptr::null_mut(), &mut a),
+            ERROR_INVALID_PARAMETER
+        );
+        UnregisterAppConstrainedChangeNotification(a);
+        let left: Vec<_> = CONSTRAINED.lock().entries.iter().map(|r| r.0).collect();
+        assert_eq!(left, [b]);
+        UnregisterAppConstrainedChangeNotification(b);
+    }
+
+    /// What `recording_routine` saw: (context, flag) per call, in order.
+    static CALLS: Mutex<Vec<(usize, u8)>> = Mutex::new(Vec::new());
+
+    extern "system" fn recording_routine(flag: u8, context: *mut c_void) {
+        CALLS.lock().unwrap().push((context as usize, flag));
+    }
+
+    #[test]
+    fn constrained_routines_run_before_suspend_routines() {
+        let constrain = Notifications::new();
+        let suspend = Notifications::new();
+        let mut id = 0;
+        for ctx in [10usize, 11] {
+            assert_eq!(
+                constrain.register(Some(recording_routine), ctx as *mut c_void, &mut id),
+                0
+            );
+        }
+        for ctx in [20usize, 21] {
+            assert_eq!(
+                suspend.register(Some(recording_routine), ctx as *mut c_void, &mut id),
+                0
+            );
+        }
+        constrain_then_suspend(&constrain, &suspend);
+        assert_eq!(*CALLS.lock().unwrap(), [(10, 1), (11, 1), (20, 1), (21, 1)]);
+    }
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn unregister_waits_for_in_flight_lifecycle_callbacks() {
+        use std::sync::mpsc;
+
+        struct Context {
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+            destroyed: AtomicBool,
+            saw_destroyed: AtomicBool,
+        }
+
+        extern "system" fn slow_routine(_: u8, ctx: *mut c_void) {
+            // SAFETY: points to `Context` kept alive until the test joins both threads.
+            let ctx = unsafe { &*ctx.cast::<Context>() };
+            let _ = ctx.entered.send(());
+            let _ = ctx.release.lock().unwrap().recv();
+            if ctx.destroyed.load(Ordering::Acquire) {
+                ctx.saw_destroyed.store(true, Ordering::Release);
+            }
+        }
+
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for is_constrained in [false, true] {
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let ctx = std::sync::Arc::new(Context {
+                entered: entered_tx,
+                release: Mutex::new(release_rx),
+                destroyed: AtomicBool::new(false),
+                saw_destroyed: AtomicBool::new(false),
+            });
+            let mut reg = 0usize;
+            let raw = std::sync::Arc::as_ptr(&ctx) as *mut c_void;
+            let rc = if is_constrained {
+                RegisterAppConstrainedChangeNotification(Some(slow_routine), raw, &mut reg)
+            } else {
+                RegisterAppStateChangeNotification(Some(slow_routine), raw, &mut reg)
+            };
+            assert_eq!(rc, 0);
+
+            let dispatch = std::thread::spawn(|| {
+                constrain_then_suspend(&CONSTRAINED, &ROUTINES);
+            });
+
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("callback entered");
+
+            let (unreg_tx, unreg_rx) = mpsc::channel();
+            let ctx_unreg = ctx.clone();
+            let unreg = std::thread::spawn(move || {
+                if is_constrained {
+                    UnregisterAppConstrainedChangeNotification(reg);
+                } else {
+                    UnregisterAppStateChangeNotification(reg);
+                }
+                ctx_unreg.destroyed.store(true, Ordering::Release);
+                let _ = unreg_tx.send(());
+            });
+
+            let returned_early = unreg_rx.recv_timeout(Duration::from_millis(50)).is_ok();
+            let _ = release_tx.send(());
+            if !returned_early {
+                unreg_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("unregister completed after callback returned");
+            }
+            dispatch.join().unwrap();
+            unreg.join().unwrap();
+            assert!(
+                !returned_early && !ctx.saw_destroyed.load(Ordering::Acquire),
+                "unregister returned while callback was still running (constrained={is_constrained}, returned_early={returned_early}, saw_destroyed={})",
+                ctx.saw_destroyed.load(Ordering::Acquire),
+            );
+        }
+    }
+
+    #[test]
+    fn unregister_skips_unstarted_sibling_and_suspend_callbacks() {
+        struct UnregOther {
+            called: AtomicBool,
+            targets: [(bool, AtomicUsize); 2],
+        }
+        struct Flag(AtomicBool);
+
+        extern "system" fn unreg_siblings(_: u8, ctx: *mut c_void) {
+            // SAFETY: points to `UnregOther` live for the duration of the test.
+            let ctx = unsafe { &*ctx.cast::<UnregOther>() };
+            ctx.called.store(true, Ordering::SeqCst);
+            for (is_constrained, target) in &ctx.targets {
+                let id = target.load(Ordering::Acquire);
+                if id != 0 {
+                    if *is_constrained {
+                        UnregisterAppConstrainedChangeNotification(id);
+                    } else {
+                        UnregisterAppStateChangeNotification(id);
+                    }
+                }
+            }
+        }
+        extern "system" fn mark_called(_: u8, ctx: *mut c_void) {
+            // SAFETY: points to `Flag` live for the duration of the test.
+            let flag = unsafe { &*ctx.cast::<Flag>() };
+            flag.0.store(true, Ordering::SeqCst);
+        }
+
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let c1_ctx = UnregOther {
+            called: AtomicBool::new(false),
+            targets: [(true, AtomicUsize::new(0)), (false, AtomicUsize::new(0))],
+        };
+        let c2_ctx = Flag(AtomicBool::new(false));
+        let s1_ctx = Flag(AtomicBool::new(false));
+        let s2_ctx = UnregOther {
+            called: AtomicBool::new(false),
+            targets: [(false, AtomicUsize::new(0)), (false, AtomicUsize::new(0))],
+        };
+        let s3_ctx = Flag(AtomicBool::new(false));
+
+        let (mut c1, mut c2, mut s1, mut s2, mut s3) = (0, 0, 0, 0, 0);
+        assert_eq!(
+            RegisterAppConstrainedChangeNotification(
+                Some(unreg_siblings),
+                (&raw const c1_ctx) as *mut c_void,
+                &mut c1
+            ),
+            0
+        );
+        assert_eq!(
+            RegisterAppConstrainedChangeNotification(
+                Some(mark_called),
+                (&raw const c2_ctx) as *mut c_void,
+                &mut c2
+            ),
+            0
+        );
+        assert_eq!(
+            RegisterAppStateChangeNotification(
+                Some(mark_called),
+                (&raw const s1_ctx) as *mut c_void,
+                &mut s1
+            ),
+            0
+        );
+        assert_eq!(
+            RegisterAppStateChangeNotification(
+                Some(unreg_siblings),
+                (&raw const s2_ctx) as *mut c_void,
+                &mut s2
+            ),
+            0
+        );
+        assert_eq!(
+            RegisterAppStateChangeNotification(
+                Some(mark_called),
+                (&raw const s3_ctx) as *mut c_void,
+                &mut s3
+            ),
+            0
+        );
+        c1_ctx.targets[0].1.store(c2, Ordering::Release);
+        c1_ctx.targets[1].1.store(s1, Ordering::Release);
+        s2_ctx.targets[0].1.store(s3, Ordering::Release);
+
+        constrain_then_suspend(&CONSTRAINED, &ROUTINES);
+
+        UnregisterAppConstrainedChangeNotification(c1);
+        UnregisterAppConstrainedChangeNotification(c2);
+        UnregisterAppStateChangeNotification(s1);
+        UnregisterAppStateChangeNotification(s2);
+        UnregisterAppStateChangeNotification(s3);
+
+        assert!(c1_ctx.called.load(Ordering::SeqCst));
+        assert!(s2_ctx.called.load(Ordering::SeqCst));
+        assert!(
+            !c2_ctx.0.load(Ordering::SeqCst),
+            "unregistered sibling constrained callback must not run"
+        );
+        assert!(
+            !s1_ctx.0.load(Ordering::SeqCst),
+            "suspend callback unregistered during constrained phase must not run"
+        );
+        assert!(
+            !s3_ctx.0.load(Ordering::SeqCst),
+            "unregistered sibling suspend callback must not run"
+        );
+    }
+
+    #[test]
+    fn self_unregister_does_not_deadlock_while_other_thread_waits_and_unrelated_returns() {
+        use std::sync::mpsc;
+
+        struct Context {
+            is_constrained: bool,
+            reg: AtomicUsize,
+            self_unregistered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+            destroyed: AtomicBool,
+            saw_destroyed: AtomicBool,
+        }
+
+        extern "system" fn self_unreg_routine(_: u8, ctx: *mut c_void) {
+            // SAFETY: points to `Context` kept alive until all threads join.
+            let ctx = unsafe { &*ctx.cast::<Context>() };
+            let reg = ctx.reg.load(Ordering::Acquire);
+            if ctx.is_constrained {
+                UnregisterAppConstrainedChangeNotification(reg);
+            } else {
+                UnregisterAppStateChangeNotification(reg);
+            }
+            let _ = ctx.self_unregistered.send(());
+            let _ = ctx.release.lock().unwrap().recv();
+            if ctx.destroyed.load(Ordering::Acquire) {
+                ctx.saw_destroyed.store(true, Ordering::Release);
+            }
+        }
+
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for is_constrained in [false, true] {
+            let (self_tx, self_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let ctx = std::sync::Arc::new(Context {
+                is_constrained,
+                reg: AtomicUsize::new(0),
+                self_unregistered: self_tx,
+                release: Mutex::new(release_rx),
+                destroyed: AtomicBool::new(false),
+                saw_destroyed: AtomicBool::new(false),
+            });
+            let mut reg = 0usize;
+            let raw = std::sync::Arc::as_ptr(&ctx) as *mut c_void;
+            let rc = if is_constrained {
+                RegisterAppConstrainedChangeNotification(Some(self_unreg_routine), raw, &mut reg)
+            } else {
+                RegisterAppStateChangeNotification(Some(self_unreg_routine), raw, &mut reg)
+            };
+            assert_eq!(rc, 0);
+            ctx.reg.store(reg, Ordering::Release);
+
+            let dispatch = std::thread::spawn(|| {
+                constrain_then_suspend(&CONSTRAINED, &ROUTINES);
+            });
+
+            self_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("callback self-unregistered without deadlocking");
+
+            // Unregistering zero or an unrelated registration must not block
+            // behind this in-flight callback.
+            UnregisterAppStateChangeNotification(0);
+            UnregisterAppConstrainedChangeNotification(0);
+            UnregisterAppStateChangeNotification(usize::MAX);
+            UnregisterAppConstrainedChangeNotification(usize::MAX);
+
+            // Another thread unregistering the same registration must still wait
+            // until the dispatch thread finishes running the callback.
+            let (other_tx, other_rx) = mpsc::channel();
+            let ctx_other = ctx.clone();
+            let other = std::thread::spawn(move || {
+                if is_constrained {
+                    UnregisterAppConstrainedChangeNotification(reg);
+                } else {
+                    UnregisterAppStateChangeNotification(reg);
+                }
+                ctx_other.destroyed.store(true, Ordering::Release);
+                let _ = other_tx.send(());
+            });
+
+            let returned_early = other_rx.recv_timeout(Duration::from_millis(50)).is_ok();
+            let _ = release_tx.send(());
+            if !returned_early {
+                other_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("other thread's unregister finished after callback returned");
+            }
+            dispatch.join().unwrap();
+            other.join().unwrap();
+            assert!(
+                !returned_early && !ctx.saw_destroyed.load(Ordering::Acquire),
+                "other thread's unregister returned while self-unregistered callback was still running (constrained={is_constrained})",
+            );
+        }
+    }
+
+    #[test]
     fn oversized_windows_shrink_to_the_screen() {
         let area = RECT {
             left: 0,
@@ -1136,6 +1605,100 @@ mod tests {
             fit_into(&area, wm::CW_USEDEFAULT, 0),
             (wm::CW_USEDEFAULT, 0)
         );
+    }
+
+    #[test]
+    fn configured_window_limit_fits_4k_into_1080p() {
+        let area = RECT {
+            left: 100,
+            top: 50,
+            right: 2660,
+            bottom: 1490,
+        };
+        assert_eq!(fit_with_limit(&area, 3840, 2160, Some((1920, 1080))), (1920, 1080));
+        assert_eq!(fit_with_limit(&area, 640, 480, Some((1920, 1080))), (640, 480));
+        assert_eq!(fit_with_limit(&area, 3840, 2160, None), (2560, 1440));
+    }
+
+    #[test]
+    fn configured_window_limit_still_respects_the_work_area() {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(fit_with_limit(&area, 3840, 2160, Some((2560, 1440))), (1848, 1040));
+        assert_eq!(
+            fit_with_limit(&area, wm::CW_USEDEFAULT, 0, Some((1920, 1080))),
+            (wm::CW_USEDEFAULT, 0)
+        );
+    }
+
+    #[test]
+    fn configured_window_limit_preserves_non_widescreen_proportions() {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        };
+        assert_eq!(fit_with_limit(&area, 1600, 1200, Some((1920, 1080))), (1440, 1080));
+    }
+
+    #[test]
+    fn window_limit_requires_two_positive_dimensions() {
+        assert_eq!(parse_window_limit("1920x1080"), Some((1920, 1080)));
+        assert_eq!(parse_window_limit(" 1920 X 1080 "), Some((1920, 1080)));
+        for bad in [
+            "",
+            "1920",
+            "0x1080",
+            "1920x0",
+            "-1x1080",
+            "1920x-1",
+            "1920x1080x2",
+            "2147483648x1080",
+        ] {
+            assert_eq!(parse_window_limit(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn fullscreen_box_preserves_aspect_on_ultrawide_and_tall_screens() {
+        // 4K 16:9 on a 5120x2160 (21:9) display: native 1:1 3840x2160 centred with 640px bars.
+        assert_eq!(fullscreen_box(5120, 2160, 3840, 2160, false), (640, 0, 3840, 2160));
+        // 1440p 16:9 on a 5120x2160 (21:9) display: scaled 1.5x to 3840x2160 centred.
+        assert_eq!(fullscreen_box(5120, 2160, 2560, 1440, false), (640, 0, 3840, 2160));
+        // 1440p 16:9 on a 5120x1440 (32:9) display: 2560x1440 centred with 1280px bars.
+        assert_eq!(fullscreen_box(5120, 1440, 2560, 1440, false), (1280, 0, 2560, 1440));
+        // 16:9 on a 16:10 (2560x1600) display: letterboxed vertically at 2560x1440.
+        assert_eq!(fullscreen_box(2560, 1600, 2560, 1440, false), (0, 80, 2560, 1440));
+        // Explicit stretch fills the screen.
+        assert_eq!(fullscreen_box(5120, 2160, 3840, 2160, true), (0, 0, 5120, 2160));
+    }
+
+    #[test]
+    fn borderless_style_drops_the_frame_and_keeps_the_rest() {
+        let style = wm::WS_OVERLAPPEDWINDOW | wm::WS_VISIBLE;
+        let ex = wm::WS_EX_WINDOWEDGE | wm::WS_EX_CLIENTEDGE | wm::WS_EX_TOPMOST;
+        let (s, e) = borderless_style(style, ex);
+        assert_eq!(s, wm::WS_POPUP | wm::WS_VISIBLE);
+        assert_eq!(e, wm::WS_EX_TOPMOST);
+        assert_eq!(borderless_style(s, e), (s, e));
+    }
+
+    #[test]
+    fn alt_enter_is_told_from_enter_and_other_keys() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F4, VK_RETURN};
+        let alt = 1isize << 29;
+        let ret = VK_RETURN as usize;
+        assert!(is_alt_enter(wm::WM_SYSKEYDOWN, ret, alt));
+        assert!(is_alt_enter(wm::WM_SYSKEYUP, ret, alt));
+        assert!(is_alt_enter(wm::WM_SYSCHAR, 0x0d, alt));
+        assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, ret, 0));
+        assert!(!is_alt_enter(wm::WM_KEYDOWN, ret, alt));
+        assert!(!is_alt_enter(wm::WM_SYSKEYDOWN, VK_F4 as usize, alt));
     }
 
     #[test]
@@ -1226,5 +1789,30 @@ mod tests {
         }
         let seen = COMMANDS.with(|c| c.borrow().clone());
         assert_eq!(seen, [wm::SC_MINIMIZE as usize]);
+    }
+
+    /// The user's close and another program's WM_CLOSE to the top-level window
+    /// end the title; nothing else does.
+    #[test]
+    fn closes_asked_of_the_window_end_the_title() {
+        let command = |c: u32| close_request(wm::WM_SYSCOMMAND, c as usize, true);
+        assert_eq!(command(wm::SC_CLOSE), Some("window closed"));
+        assert_eq!(command(wm::SC_CLOSE | 2), Some("window closed")); // the low bits are the system's
+        assert_eq!(close_request(wm::WM_CLOSE, 0, true), Some("window closed (WM_CLOSE)"));
+        assert_eq!(close_request(wm::WM_CLOSE, 0, false), None); // a child window's
+        for c in [wm::SC_KEYMENU, wm::SC_MINIMIZE, wm::SC_MAXIMIZE] {
+            assert_eq!(command(c), None);
+        }
+        for message in [wm::WM_DESTROY, wm::WM_NCDESTROY, wm::WM_SIZE] {
+            assert_eq!(close_request(message, wm::SC_CLOSE as usize, true), None);
+        }
+    }
+
+    #[test]
+    fn client_xy_extracts_signed_coordinates() {
+        assert_eq!(client_xy(0), (0, 0));
+        assert_eq!(client_xy(((540_i32 << 16) | 960_i32) as isize), (960, 540));
+        let neg = ((-12_i16 as u16 as usize) << 16) | (-5_i16 as u16 as usize);
+        assert_eq!(client_xy(neg as isize), (-5, -12));
     }
 }

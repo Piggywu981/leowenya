@@ -7,7 +7,7 @@ use std::ffi::{CStr, c_char, c_void};
 
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{
-    Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing, put, text, token,
+    Guid, HRESULT, Interface, Methods, Object, S_OK, add_ref, missing, put, text, token, with_spare,
 };
 use crate::runtime;
 
@@ -122,13 +122,18 @@ extern "system" fn launch_new_game(
         .unwrap_or_default();
     let ours: Vec<_> = std::env::args_os().skip(1).collect();
     let command = relaunch_args(ours, current.as_os_str(), &exe, &args);
-    super::lifecycle::end_title(
-        "XLaunchNewGame",
-        Box::new(move || super::lifecycle::relaunch(command)),
-    );
-    loop {
-        std::thread::park();
+    #[cfg(windows)]
+    {
+        super::lifecycle::end_title(
+            "XLaunchNewGame",
+            Box::new(move || super::lifecycle::relaunch(command)),
+        );
+        loop {
+            std::thread::park();
+        }
     }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// Our own arguments for the relaunch: the title's executable replaced by
@@ -140,14 +145,52 @@ fn relaunch_args(
     args: &str,
 ) -> Vec<std::ffi::OsString> {
     let mut out: Vec<_> = ours.into_iter().take_while(|a| a != "--").collect();
+    // `runtime` makes the image path absolute when it maps the title, so a
+    // relative launch argument is not textually equal to it. Normalise the
+    // same way before matching, or a relaunch would run the old executable.
     if !exe.is_empty()
-        && let Some(slot) = out.iter_mut().find(|a| a.as_os_str() == current)
+        && let Some(slot) = out.iter_mut().find(|a| {
+            a.as_os_str() == current
+                || std::path::absolute(a).is_ok_and(|p| p.as_os_str() == current)
+        })
     {
         *slot = exe.into();
     }
     if !args.trim().is_empty() {
         out.push("--".into());
-        out.extend(args.split_whitespace().map(Into::into));
+        out.extend(split_args(args).into_iter().map(Into::into));
+    }
+    out
+}
+
+/// Splits the title's command-line tail into arguments, keeping double-quoted
+/// strings together (including empty ones). Windows command lines quote only
+/// with `"`: an apostrophe is ordinary text, as in `O'Brien`.
+fn split_args(args: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for c in args.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if !quoted && c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(current);
     }
     out
 }
@@ -216,6 +259,7 @@ static TITLE_VTABLE: Methods<14> = with_spare([
     add_ref as *const (),
     title_id as *const (),        // 0x18
     launch_new_game as *const (), // 0x20
+    missing::<5> as *const (), // 0x28 XLaunchRestartOnCrash
 ]);
 
 static FEATURES_VTABLE: Methods<12> = with_spare([
@@ -265,6 +309,26 @@ mod tests {
     use crate::modules::xgameruntime::method;
 
     #[test]
+    fn the_title_table_has_room_after_its_last_method() {
+        crate::modules::xgameruntime::assert_room(&super::TITLE_VTABLE, 6);
+    }
+
+    #[test]
+    fn the_features_table_has_room_after_its_last_method() {
+        crate::modules::xgameruntime::assert_room(&super::FEATURES_VTABLE, 4);
+    }
+
+    #[test]
+    fn the_invites_table_has_room_after_its_last_method() {
+        crate::modules::xgameruntime::assert_room(&super::INVITES_VTABLE, 8);
+    }
+
+    #[test]
+    fn the_events_table_has_room_after_its_last_method() {
+        crate::modules::xgameruntime::assert_room(&super::EVENTS_VTABLE, 4);
+    }
+
+    #[test]
     fn a_relaunch_keeps_our_options() {
         let ours: Vec<std::ffi::OsString> =
             ["run", "G:/game.exe", "--execute", "--console", "series-s", "--", "-old"]
@@ -278,6 +342,37 @@ mod tests {
         let other = relaunch_args(ours, current, "G:/other.exe", "");
         assert_eq!(other.len(), 5);
         assert_eq!(other[1], "G:/other.exe");
+    }
+
+    #[test]
+    fn a_relaunch_replaces_a_relative_startup_executable() {
+        // `runtime::set_image_path` makes this absolute before the launch.
+        let current = std::path::absolute("game.exe").unwrap();
+        let ours: Vec<std::ffi::OsString> =
+            ["run", "game.exe", "--execute", "--console", "series-s", "--", "-old"]
+                .map(Into::into)
+                .into();
+        let again = relaunch_args(
+            ours,
+            current.as_os_str(),
+            "other.exe",
+            r#"--config="C:\Program Files\game" "" -name=O'Brien -y"#,
+        );
+        let expected: Vec<std::ffi::OsString> = [
+            "run",
+            "other.exe",
+            "--execute",
+            "--console",
+            "series-s",
+            "--",
+            r"--config=C:\Program Files\game",
+            "",
+            "-name=O'Brien",
+            "-y",
+        ]
+        .map(Into::into)
+        .into();
+        assert_eq!(again, expected, "the requested exe and quoted args survive");
     }
 
     #[test]

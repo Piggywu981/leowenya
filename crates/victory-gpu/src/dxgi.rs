@@ -207,8 +207,8 @@ static ADAPTER_FUNCTIONS: Table<24> = {
 const _: () = assert!(object::slots(&ADAPTER_FUNCTIONS) >= object::console_slots::ADAPTER);
 
 /// IUnknown 3, object 4, factory 5 + 2 + 11.
-static FACTORY_FUNCTIONS: Table<32> = {
-    let mut f = object::missing_table::<FACTORY, 32>();
+static FACTORY_FUNCTIONS: Table<40> = {
+    let mut f = object::missing_table::<FACTORY, 40>();
     f[0] = factory_query as *const ();
     f[7] = factory_adapters as *const (); // 0x38
     f[12] = factory_adapters as *const (); // 0x60, the same for version 1
@@ -312,79 +312,6 @@ extern "system" fn modes(
         return MORE_DATA;
     }
     *count = n;
-    S_OK
-}
-
-/// A display mode as the console lists it: size, refresh rate (numerator,
-/// denominator), format, scanline order, scaling, flags.
-#[repr(C)]
-struct Mode {
-    width: u32,
-    height: u32,
-    refresh: [u32; 2],
-    format: u32,
-    scanlines: u32,
-    scaling: u32,
-    flags: u32,
-}
-const _: () = assert!(size_of::<Mode>() == 32);
-
-/// The size of the display the console reports: `VICTORY_DISPLAY_MODE=WxH`
-/// if set (as a console reports the television it is plugged into: a
-/// Series X on a 1080p set lists a 1080p mode), else 3840x2160.
-/// shortcut: not yet the host display's own size by default; make it so
-/// once a title is seen to render for the mode it is given.
-fn display_size() -> (u32, u32) {
-    static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
-    *SIZE.get_or_init(|| {
-        let asked = std::env::var("VICTORY_DISPLAY_MODE").ok().and_then(|v| {
-            let (w, h) = v.trim().split_once(['x', 'X'])?;
-            Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
-        });
-        let size = match asked {
-            Some((w, h)) if (640..=7680).contains(&w) && (360..=4320).contains(&h) => (w, h),
-            _ => (3840, 2160),
-        };
-        tracing::info!(width = size.0, height = size.1, "display mode reported to the title");
-        size
-    })
-}
-
-/// The console's mode list: one 4K mode at 60 Hz (the title looks
-/// for a 120 Hz one to allow 120 Hz frame intervals).
-/// shortcut: fixed mode, not the host display's; report the host's rates if
-/// a title paces by them.
-extern "system" fn modes(
-    _: This,
-    _format: u32,
-    _flags: u32,
-    count: *mut u32,
-    out: *mut Mode,
-) -> HRESULT {
-    // SAFETY: the title passes its count (null is tolerated).
-    let Some(count) = (unsafe { count.as_mut() }) else {
-        return E_INVALIDARG;
-    };
-    if out.is_null() {
-        *count = 1;
-        return S_OK;
-    }
-    if *count < 1 {
-        return MORE_DATA;
-    }
-    *count = 1;
-    let (width, height) = display_size();
-    let mode = Mode {
-        width,
-        height,
-        refresh: [60, 1],
-        format: 0,
-        scanlines: 1, // progressive
-        scaling: 0,
-        flags: 0,
-    };
-    // SAFETY: checked non-null; room for `count` >= 1 modes.
-    unsafe { out.write(mode) };
     S_OK
 }
 

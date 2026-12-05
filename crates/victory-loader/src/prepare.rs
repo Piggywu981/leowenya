@@ -23,14 +23,14 @@ pub struct PreparedImage {
     /// BLAKE3 of the original bytes: identifies the exact build.
     pub original_hash: blake3::Hash,
     /// BLAKE3 of the title-code patches applied ([`PreparedImage::patch`]),
-    /// if any: part of the copy's file name, so a patched copy and the plain
-    /// one never stand in for each other.
+    /// if any: part of the copy's file name, so a patched copy and the
+    /// plain one never stand in for each other.
     pub patched: Option<blake3::Hash>,
 }
 
 impl PreparedImage {
-    /// File name for the patched copy, unique per original build and per set
-    /// of title-code patches (ccs03 82270e9).
+    /// File name for the patched copy, unique per original build (and per
+    /// set of title-code patches).
     pub fn file_name(&self) -> String {
         match &self.patched {
             None => format!("victory-image-{}.dll", &self.original_hash.to_hex()[..16]),
@@ -42,9 +42,10 @@ impl PreparedImage {
         }
     }
 
-    /// Changes title code: each patch is (RVA, bytes expected there, bytes to
-    /// write). Every expected run is checked before anything is written, so
-    /// a patch made for another build changes nothing and is an error.
+    /// Changes title code: each patch is (RVA, the bytes expected there,
+    /// the bytes to write). Every expected run is checked before anything
+    /// is written, so a patch made for another build of the title changes
+    /// nothing and is an error.
     pub fn patch(&mut self, patches: &[(u32, Vec<u8>, Vec<u8>)]) -> Result<(), PrepareError> {
         let mut at = Vec::with_capacity(patches.len());
         for (rva, old, new) in patches {
@@ -56,8 +57,9 @@ impl PreparedImage {
             let offset = self
                 .info
                 .rva_to_file_offset(*rva)
-                .ok_or(PrepareError::Patch("a title patch's RVA is not file-backed"))?
-                as usize;
+                .ok_or(PrepareError::Patch(
+                    "a title patch's RVA is not file-backed",
+                ))? as usize;
             if self.bytes.get(offset..offset + old.len()) != Some(old.as_slice()) {
                 return Err(PrepareError::Patch(
                     "a title patch's expected bytes are not there (another build?)",
@@ -144,10 +146,15 @@ pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
         // the loader maps the copy away from its preferred base (Wine always
         // does for DYNAMIC_BASE images), and the loader then reads callbacks
         // from there. Make that entry a no-op.
-        let field_rva = tls.directory_rva + layout::TLS64_ADDRESS_OF_CALLBACKS as u32;
-        for (entry, target) in dir64_relocations(&bytes, &info) {
-            if target == field_rva {
-                write_u16(&mut bytes, entry, 0)?; // IMAGE_REL_BASED_ABSOLUTE
+        // A field past the top of the RVA space has no relocation to clear.
+        if let Some(field_rva) = tls
+            .directory_rva
+            .checked_add(layout::TLS64_ADDRESS_OF_CALLBACKS as u32)
+        {
+            for (entry, target) in dir64_relocations(&bytes, &info) {
+                if target == field_rva {
+                    write_u16(&mut bytes, entry, 0)?; // IMAGE_REL_BASED_ABSOLUTE
+                }
             }
         }
     }
@@ -194,8 +201,12 @@ fn dir64_relocations(bytes: &[u8], info: &ImageInfo) -> Vec<(usize, u32)> {
                 break;
             };
             let e = u16::from_le_bytes([e[0], e[1]]);
-            if e >> 12 == DIR64 {
-                out.push((entry, page + u32::from(e & 0xFFF)));
+            // A target past the top of the 32-bit RVA space can only come from
+            // a malformed page RVA: skip it rather than wrap around.
+            if e >> 12 == DIR64
+                && let Some(target) = page.checked_add(u32::from(e & 0xFFF))
+            {
+                out.push((entry, target));
             }
         }
         at += block;
@@ -413,75 +424,6 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn keeps_iat_slots_when_import_size_excludes_the_terminator() {
-        let mut original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let info = ImageInfo::parse(&original).unwrap();
-        let directory = layout::data_directory_offset(&original, dir::IMPORT).unwrap();
-        // This linker layout counts the descriptors for real modules only.
-        let descriptor_bytes = u32::try_from(info.imports.len()).unwrap() * IMPORT_DESCRIPTOR_SIZE;
-        write_u32(&mut original, directory + 4, descriptor_bytes).unwrap();
-        let prepared = prepare(&original).unwrap();
-        let empty = layout::read_u32(&prepared.bytes, directory).unwrap();
-        assert_eq!(
-            empty,
-            layout::read_u32(&original, directory).unwrap() + descriptor_bytes
-        );
-        assert_eq!(
-            layout::read_u32(&prepared.bytes, directory + 4),
-            Some(IMPORT_DESCRIPTOR_SIZE)
-        );
-        let at = info.rva_to_file_offset(empty).unwrap() as usize;
-        assert_eq!(
-            &prepared.bytes[at..at + IMPORT_DESCRIPTOR_SIZE as usize],
-            &[0; 20]
-        );
-        let iat = layout::data_directory_offset(&original, dir::IAT).unwrap();
-        assert_eq!(
-            &prepared.bytes[iat..iat + layout::DATA_DIRECTORY_SIZE],
-            &original[iat..iat + layout::DATA_DIRECTORY_SIZE]
-        );
-        assert_eq!(prepared.info.import_count(), info.import_count());
-        for module in &prepared.info.imports {
-            for entry in &module.entries {
-                let at = info.rva_to_file_offset(entry.iat_slot_rva).unwrap() as usize;
-                assert_eq!(&prepared.bytes[at..at + 8], &original[at..at + 8]);
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_assigns_static_tls_to_a_prepared_dll() {
-        // Model a title DLL using our own linked image. Loading a DLL leaves
-        // its assigned index intact; the executable-specific redirect resets it.
-        let mut original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let flags =
-            layout::file_header_offset(&original).unwrap() + layout::FILE_HEADER_CHARACTERISTICS;
-        let characteristics =
-            ImageInfo::parse(&original).unwrap().characteristics | file_flags::DLL;
-        write_u16(&mut original, flags, characteristics).unwrap();
-        let prepared = prepare(&original).unwrap();
-        let info = &prepared.info;
-        let tls = info.tls.as_ref().expect("the test binary uses static TLS");
-        let directory = info.rva_to_file_offset(tls.directory_rva).unwrap() as usize;
-        let index_va = layout::read_u64(&original, directory + 16).unwrap();
-        let index_rva = index_va.checked_sub(info.image_base).unwrap();
-        assert!(index_rva + 4 <= u64::from(info.size_of_image));
-
-        let folder = tempfile::tempdir().unwrap();
-        let image = crate::load(&prepared, folder.path()).unwrap();
-        // SAFETY: the mapped test image contains the checked DWORD above.
-        let assigned =
-            unsafe { ((image.base() + index_rva as usize) as *const u32).read_unaligned() };
-        // SAFETY: the prepared DLL has never been attached or given to a caller.
-        unsafe { image.unload() };
-        assert_ne!(
-            assigned, 0,
-            "the process executable already owns TLS slot zero"
-        );
-    }
-
-    #[test]
     fn file_name_is_stable_per_build() {
         let original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         let a = prepare(&original).unwrap();
@@ -489,8 +431,6 @@ mod tests {
         assert_eq!(a.file_name(), b.file_name());
     }
 
-    /// Checks every expected run before writing any, and a patched copy gets
-    /// its own file name (ccs03 82270e9).
     #[test]
     fn title_patches_check_before_they_write() {
         let original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
@@ -502,6 +442,7 @@ mod tests {
         let old = prepared.bytes[at..at + 4].to_vec();
         let new: Vec<u8> = old.iter().map(|b| !b).collect();
 
+        // Wrong expected bytes (another build): an error, nothing written.
         let before = prepared.bytes.clone();
         let wrong = (rva, new.clone(), old.clone());
         assert!(

@@ -14,6 +14,11 @@
 //! onto a cleared target with the usual blending holds); planes after the
 //! second, and the placement and scaling a plane's parameters can ask for,
 //! are not read.
+//!
+//! Only `record_stretch` is wired in so far (`victory-hle`'s FidelityFX
+//! upscale); the two-plane compose is `host.rs`'s own, so the pass here
+//! waits for the core it was written against.
+#![allow(dead_code)]
 
 use std::sync::Mutex;
 

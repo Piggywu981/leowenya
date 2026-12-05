@@ -39,6 +39,23 @@ static HEAP_BLOCKS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// Physical-memory sections made (`XMemAllocatePhysicalPages`), and the
 /// bytes they reserve; their committed part is in the census.
 static SECTIONS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// The title's `XMemMapPhysicalPages` calls since the last line, the
+/// microseconds spent inside them (waits for flights included) and the pages
+/// they took. This is the number a smaller `SECTION_MB` would cut: mandy's
+/// `findings.md` measures title memory held for mapping changes at 43.2 ms a
+/// frame with 2 MiB sections and 10.6 with 16 MiB, against a 91.7 ms frame.
+static MAP_CALLS: AtomicU64 = const { AtomicU64::new(0) };
+static MAP_US: AtomicU64 = const { AtomicU64::new(0) };
+static MAP_PAGES: AtomicU64 = const { AtomicU64::new(0) };
+
+/// One call of the title's mapping took `us` microseconds and mapped `pages`
+/// pages. Called where the call is made (the console's own entry points), so
+/// the time is the whole call, the waits it did included.
+pub fn map_pages(us: u64, pages: u64) {
+    MAP_CALLS.fetch_add(1, Relaxed);
+    MAP_US.fetch_add(us, Relaxed);
+    MAP_PAGES.fetch_add(pages, Relaxed);
+}
 
 /// An `XMemAlloc` block of `size` bytes was made (`made`) or freed.
 pub fn heap_block(size: usize, made: bool) {
@@ -228,6 +245,7 @@ fn log() {
     let [lists_held, lists_held_bytes] = [crate::host::ALIVE[6].load(Relaxed), crate::host::ALIVE[7].load(Relaxed)];
     let heap = [HEAP_BLOCKS[0].load(Relaxed), HEAP_BLOCKS[1].load(Relaxed)];
     let sections = [SECTIONS[0].load(Relaxed), SECTIONS[1].load(Relaxed)];
+    let [map_calls, map_us, map_pages] = [MAP_CALLS.swap(0, Relaxed), MAP_US.swap(0, Relaxed), MAP_PAGES.swap(0, Relaxed)];
     // The pipeline library's file is mapped: file pages, not commit.
     let mapped_other = census.mapped[1].saturating_sub(library);
     // Ours, in the process's own commit. The texture staging and the upload
@@ -235,6 +253,14 @@ fn log() {
     let ours = shader_bytes + translated_bytes + copies[1] + heap[1];
     let found = census.private[0] + census.mapped[0] + ours;
     let seen = census.private[0] + census.private[1] + census.mapped[0] + mapped_other;
+    let mapping = if map_calls == 0 {
+        String::new()
+    } else {
+        format!(
+            "; the title mapped pages {map_calls} times in the interval, {:.1} ms inside those calls, {map_pages} pages",
+            map_us as f64 / 1000.0
+        )
+    };
     let heaps = if std::env::var_os("VICTORY_PROCESS_HEAPS").is_some_and(|v| v != "0") {
         let (allocated, committed, n) = heaps();
         format!(
@@ -260,7 +286,7 @@ fn log() {
          containers {} ({} MB), translated shaders {} ({} MB host code), host copies of title memory {} ({} MB), XMem \
          heap blocks {} ({} MB); the pipeline library file {} MB, last save {} MB, {} MB let go from memory | in the \
          PC's memory shared with the card: staging of textures {} MB, upload buffers held by lists {} ({} MB) | named \
-         {} MB, unnamed {} MB of the private bytes; largest at host addresses: {}{heaps}",
+         {} MB, unnamed {} MB of the private bytes; largest at host addresses: {}{heaps}{mapping}",
         mb(private),
         mb(working),
         mb(seen),

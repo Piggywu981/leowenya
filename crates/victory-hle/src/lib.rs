@@ -50,6 +50,26 @@ pub mod runtime;
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::console;
+/// The title's acceleration-structure builder, watched for sizes answered
+/// at its call (`VICTORY_BVH_SIZE_ANSWER`).
+#[cfg(windows)]
+pub use victory_gpu::dxr;
+/// DLSS and frame generation (`VICTORY_DLSS`, `VICTORY_FRAMEGEN`).
+#[cfg(windows)]
+pub use victory_gpu::streamline;
+pub use victory_gpu::save_share;
+/// Lines the start adds to the notice at the top of the picture.
+#[cfg(windows)]
+pub use victory_gpu::start_notice;
+#[cfg(windows)]
+pub use victory_gpu::reserve_upload_space;
+#[cfg(all(windows, feature = "diagnostics"))]
+pub use victory_gpu::replay;
+
+#[cfg(windows)]
+pub use victory_gpu::pipeline::known as known_pipelines;
+#[cfg(windows)]
+pub use victory_gpu::heap_hooks;
 
 use victory_loader::{ImportResolver, Provenance, Resolution};
 use victory_pe::ImportSymbol;

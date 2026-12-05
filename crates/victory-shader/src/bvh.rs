@@ -66,7 +66,7 @@
 //! the console rounds, which of two boxes entered at the same distance it
 //! returns first, and what it returns for a ray exactly through an edge
 //! (here: a hit in both triangles of the edge) or for kinds 6 and 7 (here:
-//! a triangle miss; the title's programs do not read it).
+//! all ones, `[u32::MAX; 4]`, as the hardware returns).
 
 /// The result dword for a box the ray misses, or a child that is not there.
 pub const NONE: u32 = 0xffff_ffff;
@@ -127,7 +127,10 @@ pub fn intersect(words: &[u32; 28], kind: u32, ray: &Ray, sort: bool) -> [u32; 4
         4 => boxes(&children(words), &boxes16(words), ray, sort),
         5 => boxes(&children(words), &boxes32(words), ray, sort),
         k @ 0..=3 => triangle(&triangle_vertices(words, k), ray).map(f32::to_bits),
-        _ => MISS.map(f32::to_bits),
+        // An instance or a procedural node: the hardware answers -1 in all
+        // four dwords (AMD GPURT IntersectCommon.hlsl: "User defined node.
+        // HW returns -1"); the traversal handles the node itself.
+        _ => [u32::MAX; 4],
     }
 }
 
@@ -196,9 +199,10 @@ pub fn boxes(children: &[u32; 4], boxes: &[[f32; 6]; 4], ray: &Ray, sort: bool) 
         }
         let enter = near[0].max(near[1]).max(near[2]);
         let leave = far[0].min(far[1]).min(far[2]);
-        // Empty builder slots can have inverted infinite bounds. Their
-        // pointers must keep the miss distance when sorting real hits.
-        // Matches the DXIL guard in emit/intersect.rs.
+        // A box whose minimum x is NaN is switched off. A child that is not
+        // there may have inverted infinite bounds, which every ray enters at
+        // minus infinity: it would be first of the sorted children and end
+        // the walk before them (DexNom/VIctory bc3cd4b0).
         if children[n] != NONE && !b[0].is_nan() && leave >= enter.max(0.0) && enter < ray.extent {
             ids[n] = children[n];
             distances[n] = enter;
@@ -289,21 +293,13 @@ pub fn half_to_f32(h: u16) -> f32 {
 pub(crate) mod tests {
     use super::*;
 
-    /// An empty builder slot has inverted infinite bounds (min = +inf,
-    /// max = -inf): every ray "enters" it at minus infinity, so it would sort
-    /// first and end the walk before the real children. Its pointer must stay
-    /// `NONE` (DexNom/VIctory bc3cd4b0; matches the DXIL guard in
-    /// emit/intersect.rs).
+    /// An empty slot's inverted infinite bounds do not come before the
+    /// children a ray enters (after DexNom/VIctory bc3cd4b0).
     #[test]
     fn an_empty_slot_is_never_entered() {
         let inside = |x: f32| [x - 1.0, -1.0, -1.0, x + 1.0, 1.0, 1.0];
         let (up, down) = (f32::INFINITY, f32::NEG_INFINITY);
-        let bounds = [
-            inside(30.0),
-            [up, up, up, down, down, down],
-            inside(10.0),
-            [up, up, up, down, down, down],
-        ];
+        let bounds = [inside(30.0), [up, up, up, down, down, down], inside(10.0), [up, up, up, down, down, down]];
         let ray = Ray::new([0.0; 3], [1.0, 0.0, 0.0], 100.0);
         assert_eq!(boxes(&[8, NONE, 16, NONE], &bounds, &ray, true), [16, 8, NONE, NONE]);
     }
@@ -671,11 +667,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn instances_and_procedural_nodes_return_a_triangle_miss() {
+    fn instances_and_procedural_nodes_return_all_ones() {
+        // As the hardware (AMD GPURT IntersectCommon.hlsl: "User defined
+        // node. HW returns -1"): the traversal handles such a node itself.
         let node = triangles(&TRIANGLE, 9);
         let ray = Ray::new([0.0; 3], [0.0, 0.0, 1.0], 100.0);
         for k in [6, 7] {
-            assert_eq!(intersect(&node, k, &ray, true), MISS.map(f32::to_bits));
+            assert_eq!(intersect(&node, k, &ray, true), [u32::MAX; 4]);
         }
     }
 

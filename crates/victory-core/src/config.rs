@@ -389,6 +389,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_config_env_is_ignored() {
+        let empty = |k: &str| (k == "VICTORY_CONFIG").then(OsString::new);
+        assert_eq!(explicit_config_path(empty), None);
+        let set = |k: &str| (k == "VICTORY_CONFIG").then(|| OsString::from("custom.toml"));
+        assert_eq!(
+            explicit_config_path(set),
+            Some(PathBuf::from("custom.toml"))
+        );
+    }
+
+    #[test]
     fn example_config_parses() {
         let text = include_str!("../../../victory.example.toml");
         let parsed: FileConfig = toml::from_str(text).unwrap();
@@ -413,5 +424,37 @@ mod tests {
             ..Default::default()
         };
         assert!(cfg.data_subdir("x").is_err());
+    }
+
+    fn resolve_dirs(cache: &Path, data: &Path) -> Result<Config> {
+        let file = FilePaths {
+            cache_dir: Some(cache.to_path_buf()),
+            data_dir: Some(data.to_path_buf()),
+            ..Default::default()
+        };
+        Config::resolve(file, None, |_| None)
+    }
+
+    #[test]
+    fn data_dir_equal_to_cache_dir_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(resolve_dirs(tmp.path(), tmp.path()).is_err());
+    }
+
+    #[test]
+    fn data_dir_inside_cache_dir_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        assert!(resolve_dirs(&cache, &cache.join("data")).is_err());
+        assert!(resolve_dirs(&cache, &cache.join("a/../data")).is_err());
+    }
+
+    #[test]
+    fn sibling_with_similar_prefix_and_cache_inside_data_are_allowed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        assert!(resolve_dirs(&cache, &tmp.path().join("cache-old")).is_ok());
+        let data = tmp.path().join("data");
+        assert!(resolve_dirs(&data.join("cache"), &data).is_ok());
     }
 }

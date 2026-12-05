@@ -154,31 +154,6 @@ pub(crate) fn disk_free(dir: &Path) -> u64 {
     u64::MAX
 }
 
-/// What the host disk under `dir` has free (unlimited if unknown).
-pub(crate) fn disk_free(dir: &Path) -> u64 {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
-        let mut free = 0;
-        let null = std::ptr::null_mut();
-        // SAFETY: a NUL-terminated path and a valid output.
-        let ok = unsafe {
-            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-                wide.as_ptr(),
-                &mut free,
-                null,
-                null,
-            )
-        };
-        if ok != 0 {
-            return free;
-        }
-    }
-    let _ = dir;
-    u64::MAX
-}
-
 fn space() -> SpaceInfo {
     let title = runtime::title();
     let used = used_bytes(&title.storage);

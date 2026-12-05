@@ -177,6 +177,7 @@ const ITEMS: &[Item] = &[
     Item { var: "VICTORY_MENU_DLSS", label: "DLSS", values: &[("quality", "QUALITY"), ("balanced", "BALANCED"), ("performance", "PERFORMANCE"), ("ultraperformance", "ULTRA PERFORMANCE"), ("dlaa", "DLAA (NATIVE)"), ("off", "OFF")], live: false },
     Item { var: "VICTORY_MENU_FRAMEGEN", label: "FRAME GENERATION", values: &[("0", "OFF"), ("2", "2X"), ("3", "3X"), ("4", "4X"), ("5", "5X"), ("6", "6X (MOST)")], live: false },
     Item { var: "VICTORY_MENU_FG_TYPE", label: "FRAME GEN TYPE", values: &[("auto", "AUTO"), ("dlss", "DLSS"), ("fsr", "FSR 3 (OLDER CARDS)"), ("fsr4", "FSR 4 (EXPERIMENTAL)")], live: false },
+    Item { var: "VICTORY_SHARPEN", label: "SHARPEN (NIS, AFTER DLSS)", values: &[("0", "OFF"), ("0.25", "LOW"), ("0.5", "MEDIUM"), ("0.75", "HIGH"), ("1", "MAX")], live: true },
     Item { var: "VICTORY_MOVIE_GATE", label: "FRAME GEN PAUSED IN MOVIES", values: UNSET_ON, live: false },
     Item { var: MFG, label: "MFG UNLOCKER (MOD, RTX 20/30)", values: UNSET_ON, live: false },
     Item { var: FORCE_MFG, label: "FORCE 3X ON RTX 40 (MOD)", values: UNSET_ON, live: false },
@@ -242,6 +243,11 @@ fn about_item(var: &str) -> [&'static str; 3] {
             "WHICH FRAME GENERATION: DLSS ON RTX 40 AND LATER, OR",
             "AMD FSR 3 ON OLDER CARDS (2X ONLY). AUTO PICKS THE ONE",
             "YOUR CARD RUNS.",
+        ],
+        "VICTORY_SHARPEN" => [
+            "NVIDIA'S SHARPEN PASS ON THE PICTURE DLSS JUST MADE, BEFORE",
+            "THE GAME TONE-MAPS IT. OFF: WHAT DLSS GIVES. MEDIUM AND",
+            "HIGH COST ALMOST NOTHING HERE. NEEDS DLSS ON.",
         ],
         "VICTORY_MOVIE_GATE" => [
             "ON: FRAME GENERATION PAUSES WHILE THE GAME PLAYS A MOVIE.",
@@ -664,7 +670,7 @@ fn watch_keys() {
                         let fire = held[i] == 0
                             || (repeatable
                                 && held[i] >= REPEAT_DELAY
-                                && (held[i] - REPEAT_DELAY) % REPEAT_EVERY == 0);
+                                && (held[i] - REPEAT_DELAY).is_multiple_of(REPEAT_EVERY));
                         if fire {
                             MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner()).push(MenuKey::Keyboard(vk));
                         }
@@ -1169,6 +1175,8 @@ impl Menu {
             "VICTORY_FPS_LINE" => fps_line_on().store(value != "0", Ordering::Relaxed),
             "VICTORY_PANEL" => super::panel::shown().store(value == "1", Ordering::Relaxed),
             "VICTORY_ADVISOR" => super::panel::advisor_shown().store(value == "1", Ordering::Relaxed),
+            // The pass reads the number itself, so this is what makes it live.
+            "VICTORY_SHARPEN" => crate::sharpen::set(value),
             _ => {}
         }
     }

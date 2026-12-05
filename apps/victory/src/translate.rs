@@ -242,6 +242,10 @@ pub fn run(
     list: bool,
     jobs: Option<usize>,
 ) -> Result<()> {
+    // Dumped shaders and validator reports are game-derived (rule #1).
+    if let Some(dir) = std::env::var_os("VICTORY_EMIT_DUMP") {
+        victory_core::ensure_outside_repo(Path::new(&dir))?;
+    }
     let paths = crate::default_paths(paths)?;
     // `VICTORY_HOST_MAX_WAVE=32`: translate as for a host whose waves have
     // at most 32 lanes (as the runtime does on such a card).
@@ -867,6 +871,153 @@ fn tally_structured(program: &ir::Program, s: &structure::Structured, t: &mut Ta
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Skip known texture, media, and metadata packs that cannot contain shader containers.
+fn may_hold_shaders(path: &std::path::Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        None => true,
+        Some(ext) => !matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "ttpf"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "dds"
+                | "bik"
+                | "bk2"
+                | "wem"
+                | "bnk"
+                | "xml"
+                | "pri"
+                | "config"
+                | "alignmentchunk"
+        ),
+    }
+}
+
+/// Runs one shader's precompile so a panic is recorded as that shader's
+/// failure instead of escaping a scoped worker and stopping the whole batch.
+fn contain_panic<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(result) => result,
+        Err(payload) => Err(format!(
+            "translation panicked: {}",
+            panic_text(payload.as_ref())
+        )),
+    }
+}
+
+/// What a caught panic said, for the failure summary.
+fn panic_text(payload: &(dyn Any + Send)) -> &str {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        text
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text
+    } else {
+        "non-string panic"
+    }
+}
+
+/// One file at a time. A single worker cannot overlap another file here,
+/// so use the caller rather than spawning a thread and immediately joining it.
+fn for_sources<T: Sync>(jobs: &[T], threads: usize, work: impl Fn(&T) + Sync) {
+    match threads.min(jobs.len()) {
+        0 => (),
+        1 => jobs.iter().for_each(work),
+        n => {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..n {
+                    s.spawn(|| {
+                        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            work(job);
+                        }
+                    });
+                }
+            });
+        }
+    }
+}
+
+/// `precompile`'s progress: the file being worked on out of all of them, and the bytes of
+/// the files before it out of all their bytes.
+fn progress_line(shaders: usize, at: (usize, usize, u64, u64), secs: f64) -> String {
+    let (file, files, bytes_before, total_bytes) = at;
+    format!(
+        "{shaders} shaders in the cache, file {file} of {files} ({} %, {} % of bytes), {secs:.0} s",
+        file * 100 / files.max(1),
+        bytes_before * 100 / total_bytes.max(1),
+    )
+}
+
+/// Every shader found into the cache runs translate from.
+pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>) -> Result<()> {
+    let cfg = victory_core::Config::load()?;
+    victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
+    let paths = crate::default_paths(paths)?;
+    let threads =
+        jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
+    let started = std::time::Instant::now();
+    let seen = Mutex::new(HashSet::new());
+    let done = AtomicUsize::new(0);
+    let failed = Mutex::new(BTreeMap::<String, (usize, String)>::new());
+    // Counted first, from metadata alone, so progress has a total to print against.
+    let mut files = Vec::new();
+    for root in &paths {
+        for entry in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() || !may_hold_shaders(entry.path()) {
+                continue;
+            }
+            let len = entry.metadata().map_or(0, |m| m.len());
+            if len <= MAX_FILE {
+                files.push((entry.into_path(), len));
+            }
+        }
+    }
+    let total_bytes: u64 = files.iter().map(|f| f.1).sum();
+    let mut bytes_before = 0;
+    for (index, (path, len)) in files.iter().enumerate() {
+        let at = (index + 1, files.len(), bytes_before, total_bytes);
+        bytes_before += len;
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        let jobs = sources(&data);
+        for_sources(&jobs, threads, |job| {
+            let Some(bytes) = job.bytes() else { return };
+            let hash = blake3::hash(&bytes);
+            if !lock(&seen).insert(hash) {
+                return;
+            }
+            match contain_panic(|| victory_hle::modules::d3d12x::precompile(&bytes)) {
+                Ok(_) => {
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n.is_multiple_of(1000) {
+                        println!("{}", progress_line(n, at, started.elapsed().as_secs_f64()));
+                    }
+                }
+                Err(why) => {
+                    let mut failed = lock(&failed);
+                    failed
+                        .entry(why)
+                        .or_insert_with(|| (0, hash.to_hex()[..16].to_owned()))
+                        .0 += 1;
+                }
+            }
+        });
+    }
+    let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
+    println!(
+        "{} shaders in the cache, {} do not translate, {:.0} s",
+        done.load(Ordering::Relaxed),
+        failed.values().map(|f| f.0).sum::<usize>(),
+        started.elapsed().as_secs_f64()
+    );
+    for (why, (n, hash)) in failed {
+        println!("  {n:>5}  {why}  (e.g. {hash})");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

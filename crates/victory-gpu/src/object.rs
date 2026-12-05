@@ -119,13 +119,26 @@ pub(crate) extern "system" fn add_ref(this: This) -> u32 {
     unsafe { &*this }.refs.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-/// Adds a reference to an object that has one; false if it has none any
-/// more (its last one is being released).
-#[cfg(windows)]
+/// A reference more to `this` only while it still has one: `false` if it is
+/// being released (its count reached 0) or would overflow `u32::MAX`. From
+/// CuteBooty/victory-8gb (after fxceless, victory-fork d4a528ba), for
+/// [`crate::resource::alias_of`].
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn add_ref_alive(this: This) -> bool {
     // SAFETY: `this` is one of our objects, not freed yet.
     let refs = &unsafe { &*this }.refs;
-    refs.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n > 0).then(|| n + 1)).is_ok()
+    refs.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+        if n > 0 { n.checked_add(1) } else { None }
+    })
+    .is_ok()
+}
+
+/// Whether `this` still has at least one live reference: `false` once its
+/// count has reached 0 and it is being released.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_alive(this: This) -> bool {
+    // SAFETY: `this` is one of our objects, not freed yet.
+    unsafe { &*this }.refs.load(Ordering::Acquire) > 0
 }
 
 pub(crate) extern "system" fn release(this: This) -> u32 {
@@ -345,26 +358,45 @@ const MAX_SLOTS: usize = 160;
 static REPORTED: [[AtomicBool; MAX_SLOTS]; KINDS.len()] =
     [const { [const { AtomicBool::new(false) }; MAX_SLOTS] }; KINDS.len()];
 
+/// The four registers a win64 method call carries its first arguments in,
+/// as hex. A report of an unexpected slot can then tell a call passing an
+/// interface GUID or a module address from one passing flags, a count or an
+/// out pointer, without a local patch to this stub.
+fn argument_text(args: [usize; 4]) -> String {
+    format!(
+        "{:#x} {:#x} {:#x} {:#x}",
+        args[0], args[1], args[2], args[3]
+    )
+}
+
 /// Logged once per slot, with the caller's offset in its module (the title
-/// image for title calls). Wrong for a slot that returns a value instead of
-/// an `HRESULT`.
-extern "system" fn missing<const KIND: usize, const SLOT: usize>() -> HRESULT {
+/// image for title calls) and the four argument registers. Wrong for a slot
+/// that returns a value instead of an `HRESULT`; and a call made with fewer
+/// real arguments shows whatever its registers held (on win64 all four are
+/// registers, so reading them never touches the caller's stack).
+extern "system" fn missing<const KIND: usize, const SLOT: usize>(
+    this: This,
+    second: usize,
+    third: usize,
+    fourth: usize,
+) -> HRESULT {
     if !REPORTED[KIND][SLOT].swap(true, Ordering::Relaxed) {
         let args = argument_text([this as usize, second, third, fourth]);
         tracing::warn!(
             object = KINDS[KIND],
             slot = format_args!("{:#x}", SLOT * 8),
-            caller = caller(),
+            caller = caller(1),
+            args = %args,
             "method not implemented"
         );
     }
     E_NOTIMPL
 }
 
-/// The return address of whoever called our caller, as `+offset` into its
-/// module.
+/// A return address `up` frames above our caller (1: whoever called our
+/// caller), as `+offset` into its module.
 #[inline(never)]
-fn caller() -> String {
+pub(crate) fn caller(up: u32) -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
@@ -373,8 +405,8 @@ fn caller() -> String {
             GetModuleHandleExW,
         };
         let mut frame = std::ptr::null_mut();
-        // SAFETY: room for one frame; skips this function and its caller.
-        if unsafe { RtlCaptureStackBackTrace(2, 1, &mut frame, std::ptr::null_mut()) } == 1 {
+        // SAFETY: room for one frame; skips this function and `up` callers.
+        if unsafe { RtlCaptureStackBackTrace(1 + up, 1, &mut frame, std::ptr::null_mut()) } == 1 {
             let mut module = std::ptr::null_mut();
             // SAFETY: looks up the module holding the address, no reference.
             let found = unsafe {

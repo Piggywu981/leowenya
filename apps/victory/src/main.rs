@@ -16,7 +16,7 @@ mod translate;
 mod warm;
 
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -396,9 +396,9 @@ enum Command {
         /// Print one line per program and outcome.
         #[arg(long)]
         list: bool,
-        /// Worker threads (default: every logical core).
+        /// Positive worker count (defaults to every logical core).
         #[arg(long)]
-        jobs: Option<usize>,
+        jobs: Option<NonZeroUsize>,
         /// Warm the run's shader cache: a file of shader hashes (the 16
         /// hex digits a run's log names a shader by, anywhere in a line);
         /// the containers with those hashes are translated into the
@@ -431,6 +431,80 @@ enum Command {
     /// docs/replay.md).
     #[cfg(all(windows, feature = "diagnostics"))]
     Replay(replay::Replay),
+    /// Play the configured title (what a start with no arguments does).
+    #[cfg(windows)]
+    Play(play::Play),
+    /// Translate every shader found into the cache `translate` reads from.
+    Shaders {
+        /// Shader containers, or folders to search (default: the configured titles).
+        paths: Vec<PathBuf>,
+        /// Threads to translate on (default: every core).
+        #[arg(long, value_parser = clap::value_parser!(NonZeroUsize))]
+        jobs: Option<NonZeroUsize>,
+    },
+    /// Translate the shaders the game used into the cache, so a start does not wait.
+    #[cfg(windows)]
+    Warm {
+        /// Threads to translate on (default: every core).
+        #[arg(long)]
+        jobs: Option<usize>,
+        /// Stop after this many pipelines.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Translate again what is already in the cache.
+        #[arg(long)]
+        again: bool,
+        /// Only the pipelines the game recorded as used.
+        #[arg(long)]
+        used: bool,
+        /// Only these hashes (comma separated).
+        #[arg(long)]
+        these: Option<String>,
+    },
+    /// Translate the shaders into the cache, then warm the pipelines the game used.
+    #[cfg(windows)]
+    Preload {
+        /// Shader containers, or folders to search (default: the configured titles).
+        paths: Vec<PathBuf>,
+        /// Threads to translate on (default: `VICTORY_PRELOAD_JOBS`, or every core).
+        #[arg(long)]
+        jobs: Option<usize>,
+        /// Only the pipelines the game recorded as used.
+        #[arg(long, conflicts_with = "all")]
+        used: bool,
+        /// Every pipeline, not only those the game used.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Fetch NVIDIA's DLSS and frame generation files from NVIDIA's GitHub
+    /// (about 70 MB) to where `play` looks for them.
+    #[cfg(windows)]
+    GetDlss,
+    /// Fetch AMD's FSR 3 frame generation files from AMD's GitHub (about
+    /// 30 MB) to where `play` looks for them.
+    #[cfg(windows)]
+    GetFsr,
+    /// Fetch Microsoft's newer Direct3D 12 runtime (D3D12Core.dll, about
+    /// 22 MB from nuget.org) into `D3D12` beside this program: Windows 10,
+    /// whose own Direct3D 12 does not run the translated shaders. `play`
+    /// does it by itself where it is needed.
+    #[cfg(windows)]
+    GetD3d12,
+    /// Fetch MFG Unlocker (someone else's mod, github.com/dashdogy/MFG-Unlocker,
+    /// about 5 MB): DLSS frame generation on RTX 20 and 30 cards, which NVIDIA
+    /// does not support. `play` loads it with F1's MFG UNLOCKER on.
+    #[cfg(windows)]
+    GetMfg,
+    /// Show the pads the game would read and, live, what each generic HID
+    /// pad (a no-name USB pad and the like) sends: its button numbers, for
+    /// `VICTORY_PAD_BUTTONS` in `victory-settings.txt`, its sticks and hat,
+    /// and the console pad's buttons they make.
+    #[cfg(windows)]
+    Pads {
+        /// How long to watch, in seconds.
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+    },
     /// Show the resolved configuration and check it.
     Config,
     /// Check NVIDIA Streamline, DLSS and DLSS Frame Generation on this PC
@@ -564,6 +638,10 @@ fn main() -> Result<()> {
     }
     let cli = Cli::parse();
     match cli.command {
+        // `play` is started above, before the environment is set up, and
+        // returns from there; this arm only makes the match exhaustive.
+        #[cfg(windows)]
+        Command::Play(_) => anyhow::bail!("`play` is started before this point"),
         Command::Inspect {
             file,
             imports,
@@ -597,10 +675,59 @@ fn main() -> Result<()> {
                 victory_shader::emit::set_host_max_wave(n);
             }
             if let Some(file) = warm {
-                return translate::warm(paths, &file, jobs);
+                return translate::warm(paths, &file, jobs.map(NonZeroUsize::get));
             }
-            translate::run(paths, validate, pipelines, list, jobs)
+            translate::run(paths, validate, pipelines, list, jobs.map(NonZeroUsize::get))
         }
+        Command::Shaders { paths, jobs } => {
+            translate::precompile(paths, jobs.map(NonZeroUsize::get))
+        }
+        #[cfg(windows)]
+        Command::Warm {
+            jobs,
+            limit,
+            again,
+            used,
+            these,
+        } => warm::run(jobs, limit, again, used, these),
+        #[cfg(windows)]
+        Command::Preload {
+            paths,
+            jobs,
+            used,
+            all,
+        } => {
+            // The launcher and the F1 menu's restart pass it as a switch.
+            let jobs = jobs
+                .or_else(|| std::env::var("VICTORY_PRELOAD_JOBS").ok()?.trim().parse().ok())
+                .filter(|&n| n > 0);
+            if let Some(n) = jobs {
+                println!("Preloading on {n} threads at a time (VICTORY_PRELOAD_JOBS / --jobs).");
+            }
+            play::explain_preload();
+            translate::precompile(paths, jobs)?;
+            if preload_used(used, all, warm::used_pipelines_recorded()?) {
+                warm::run(jobs, None, false, used, None)?;
+            }
+            // And the pipelines themselves in the library a start reads.
+            warm::into_library(jobs)
+        }
+        #[cfg(windows)]
+        Command::GetDlss => play::get_dlss(),
+        #[cfg(windows)]
+        Command::GetFsr => play::get_fsr(),
+        #[cfg(windows)]
+        Command::GetD3d12 => play::get_d3d12(),
+        #[cfg(windows)]
+        Command::GetMfg => play::get_mfg(),
+        #[cfg(windows)]
+        Command::Pads { seconds } => {
+            play::pad_settings();
+            victory_hle::modules::gameinput::monitor_pads(seconds);
+            Ok(())
+        }
+        #[cfg(all(windows, feature = "diagnostics"))]
+        Command::Replay(options) => replay::run(options),
         Command::Run {
             exe,
             unimplemented,
@@ -608,7 +735,21 @@ fn main() -> Result<()> {
             execute,
             console,
             title_args: _,
-        } => run::run(&exe, unimplemented, strict, execute, console),
+        } => {
+            // MFG Unlocker named by the F1 menu (or `victory-settings.txt`): `play`
+            // names the DLL itself in `VICTORY_MFG_UNLOCKER_DLL`, while this path only
+            // ever set the switch, so the mod was on in the settings and never loaded
+            // in the game. A DLL the launcher names wins: one MFG Unlocker, not two.
+            #[cfg(windows)]
+            if execute {
+                if std::env::var_os("VICTORY_MFG_UNLOCKER_DLL").is_some_and(|v| !v.is_empty()) {
+                    play::load_mfg();
+                } else {
+                    play::load_mfg_from_menu();
+                }
+            }
+            run::run(&exe, unimplemented, strict, execute, console)
+        }
         Command::Config => show_config(),
         #[cfg(windows)]
         Command::UpscalerCheck { output, device, present, validate, iterations, validate_framegen, lifecycle, frames, focus_wait, combined } => {
@@ -652,14 +793,27 @@ fn show_config() -> Result<()> {
     for t in &cfg.test_titles {
         println!("test_title  : {}", status(&Some(t.clone())));
     }
-    for p in cfg
-        .game_dir
-        .iter()
-        .chain(&cfg.test_titles)
-        .chain([&cfg.cache_dir, &cfg.data_dir])
-    {
+    report_policy_violations(
+        cfg.game_dir
+            .iter()
+            .chain(&cfg.test_titles)
+            .chain([&cfg.cache_dir, &cfg.data_dir]),
+        |line| println!("{line}"),
+    )?;
+    Ok(())
+}
+
+/// Every path that lies inside the repository, said and counted: this program
+/// reads and writes the user's own files only, never the checkout's.
+fn report_policy_violations<'a>(
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+    mut sink: impl FnMut(&str),
+) -> Result<()> {
+    let mut violations = 0usize;
+    for p in paths {
         if let Err(e) = victory_core::ensure_outside_repo(p) {
-            println!("POLICY VIOLATION: {e}");
+            violations += 1;
+            sink(&format!("POLICY VIOLATION: {e}"));
         }
     }
     anyhow::ensure!(
