@@ -21,7 +21,7 @@ use crate::ui::tokens::window as decorations;
 
 use crate::commands::{self, Command, Missing, Platform};
 use crate::config::{
-    self, Console, Dlss, Detail, InputMode, Language, Res, Settings, Shade, Sharpen,
+    self, Console, Dlss, Detail, InputMode, Language, Res, Settings, Shade, Sharpen, Unimplemented,
 };
 use crate::lang::t;
 use crate::output::Tracker;
@@ -155,6 +155,15 @@ pub enum Message {
     Preset(usize),
     /// Put every changed switch back to what the script passes.
     ResetOverrides,
+    /// Check every shader the precompile emits with `dxil.dll`'s validator.
+    ValidateShaders(bool),
+    /// The precompile's worker threads, as typed.
+    TranslateJobs(String),
+    /// What a call to a console function we haven't written does.
+    Unimplemented(Unimplemented),
+    /// Put the settings, the paths and the last lines of output on the clipboard, redacted,
+    /// for a bug report.
+    CopyReport,
     Act(Action),
     Process(process::Event),
     Scale(f32),
@@ -355,7 +364,71 @@ impl Launcher {
             loader: "victory.exe".to_owned(),
             running: self.running.as_ref().map(|running| running.kind),
             last: self.last.as_ref().map(|(outcome, ..)| outcome.clone()),
+            avx2: state::avx2(),
         }
+    }
+
+    /// The settings, the paths and the last lines of output, redacted, for a bug report. The
+    /// redaction is [`crate::report`]'s job; this only says what the report is made of.
+    pub fn bug_report(&self) -> String {
+        let settings = &self.settings;
+        let facts = self.facts();
+        let line = state::status(&facts, None, settings.language);
+        let tracker = self
+            .running
+            .as_ref()
+            .map(|running| &running.tracker)
+            .or(self.last.as_ref().map(|(_, _, tracker)| tracker));
+        let lines: Vec<String> = tracker
+            .map(|tracker| tracker.lines.iter().cloned().collect())
+            .unwrap_or_default();
+        let command = self
+            .running
+            .as_ref()
+            .map(|running| &running.command)
+            .or(self.last.as_ref().map(|(_, command, _)| command))
+            .filter(|command| !command.program.is_empty())
+            .map(Command::display);
+        let switches = crate::switches::set_text(&settings.overrides);
+        let version = VERSION.to_owned();
+        let yes_no = |on: bool| if on { "yes" } else { "no" }.to_owned();
+        let summary = vec![
+            ("Console", settings.console.arg().to_owned()),
+            ("DLSS", settings.dlss.arg().to_owned()),
+            ("Resolution", settings.res.arg().to_owned()),
+            ("Detail", settings.detail.arg().to_owned()),
+            ("Input", settings.input.arg().to_owned()),
+            (
+                "Missing imports",
+                settings
+                    .unimplemented
+                    .arg()
+                    .unwrap_or("the script's own policy")
+                    .to_owned(),
+            ),
+            ("Every optimisation", yes_no(settings.every)),
+            ("Gamepad log", yes_no(settings.gamepad_log)),
+            ("Validate shaders", yes_no(settings.validate_shaders)),
+        ];
+        let paths = vec![
+            ("Game executable", settings.game_exe.trim()),
+            ("Data folder", settings.data_dir.trim()),
+            ("Shader cache", settings.cache_dir.trim()),
+        ];
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .ok();
+        crate::report::for_a_bug_report(&crate::report::Setup {
+            version: &version,
+            language: settings.language.name(),
+            summary,
+            switches: &switches,
+            paths,
+            status: &line.text,
+            command: command.as_deref(),
+            lines: &lines,
+            home: home.as_deref(),
+        })
     }
 
     pub fn theme(&self) -> Theme {
@@ -557,6 +630,30 @@ impl Launcher {
             Message::ResetOverrides => {
                 self.settings.overrides.clear();
                 self.save();
+            }
+            Message::ValidateShaders(on) => {
+                self.settings.validate_shaders = on;
+                self.save();
+            }
+            Message::TranslateJobs(text) => {
+                self.settings.translate_jobs = text
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .take(3)
+                    .collect();
+                self.save();
+            }
+            Message::Unimplemented(policy) => {
+                self.settings.unimplemented = policy;
+                self.save();
+            }
+            Message::CopyReport => {
+                let text = self.bug_report();
+                self.note = Some(
+                    self.say("Copied. Paste it wherever you're reporting the problem.")
+                        .to_owned(),
+                );
+                return iced::clipboard::write(text);
             }
             Message::Act(Action::Cancel) => {
                 if let Some(running) = &mut self.running {
@@ -879,6 +976,19 @@ impl Launcher {
             .push(identity)
             .push(status_line)
             .push(actions);
+        // A report of what the window is doing, for wherever the player is reporting a problem.
+        // It is redacted on the way out (`crate::report`), so it can be pasted in public.
+        column_content = column_content.push(
+            across![
+                button(self.say("Copy info for a bug report")).on_press(Message::CopyReport),
+                text::meta(self.say(
+                    "The settings, the paths and the last lines of output, with your folder \
+                     named %USERPROFILE% and the game's own hashes taken out.",
+                )),
+            ]
+            .spacing(space::M)
+            .align_y(Center),
+        );
         if let Some(note) = &self.note {
             column_content = column_content.push(text::meta(note.clone()));
         }
@@ -1147,7 +1257,7 @@ impl Launcher {
             .item(
                 container(
                     across![
-                        text_field("VICTORY_TEXTURE_STAGE_MS, 纹理, 内存", &self.search)
+                        text_field(self.say("VICTORY_TEXTURE_STAGE_MS, texture, memory"), &self.search)
                             .on_input(Message::SwitchSearch),
                         button(self.say("Show all"))
                             .on_press(Message::SwitchSearch(String::new())),
@@ -1312,6 +1422,40 @@ impl Launcher {
                 )
                 .padding([space::L, space::XL]),
             );
+        let imports = group(self.say("Missing imports"))
+            .description(self.say(
+                "What happens when the title calls a console function this runtime hasn't \
+                 written. Passed to the script as -Unimplemented.",
+            ))
+            .item(
+                container(
+                    choice(Some(self.settings.unimplemented))
+                        .option(
+                            Unimplemented::Script,
+                            "Script",
+                            self.say(
+                                "Leave it to tools\\launch-all-inputs.ps1, whose own choice is trap.",
+                            ),
+                        )
+                        .option(
+                            Unimplemented::Trap,
+                            "trap",
+                            self.say(
+                                "Stop at the call, so a missing import shows up with a stack \
+                                 rather than a silent zero.",
+                            ),
+                        )
+                        .option(
+                            Unimplemented::Zero,
+                            "zero",
+                            self.say(
+                                "Log it once and carry on, where the title survives the zero.",
+                            ),
+                        )
+                        .on_choose(Message::Unimplemented),
+                )
+                .padding([space::L, space::XL]),
+            );
         let switches = group(self.say("Switches"))
             .row(
                 row(self.say("Coexist input"))
@@ -1339,6 +1483,7 @@ impl Launcher {
             self.page_title(self.say("Diagnostics")),
             custom,
             sharpen,
+            imports,
             switches,
         ]
         .spacing(space::XL)
@@ -1385,6 +1530,27 @@ impl Launcher {
                  GPU, because each shader also gets its host pipeline.",
             ))
             .item(container(precompile).padding([space::L, space::XL]))
+            .row(
+                row(self.say("Check every shader"))
+                    .description(self.say(
+                        "Passes --validate, so dxil.dll's validator reads every shader that comes \
+                         out of the translation. Slower, and the thing to turn on before \
+                         reporting a shader fault.",
+                    ))
+                    .control(
+                        switch(self.settings.validate_shaders)
+                            .on_toggle(Message::ValidateShaders),
+                    ),
+            )
+            .row(
+                row(self.say("Worker threads"))
+                    .description(self.say("Passes --jobs; empty uses every logical core."))
+                    .control(
+                        text_field("all cores", &self.settings.translate_jobs)
+                            .on_input(Message::TranslateJobs)
+                            .width(110),
+                    ),
+            )
             .item(
                 container(
                     text::interface(self.say(

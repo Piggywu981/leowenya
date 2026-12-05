@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 /// The settings file's version this launcher writes. Version 3 added [`Settings::overrides`], the
 /// switches changed on the Switches page; a version 2 file loads with none of them. Version 4
 /// added [`Settings::language`]; an older file loads in English, which is what it was written in.
-pub const VERSION: u32 = 4;
+/// Version 5 added [`Settings::unimplemented`], [`Settings::validate_shaders`] and
+/// [`Settings::translate_jobs`]; an older file loads with the script's own import policy, no
+/// validation and every core.
+pub const VERSION: u32 = 5;
 
 /// Where the settings live, under the platform's per-user configuration folder.
 ///
@@ -213,6 +216,29 @@ pub enum Shade {
     Light,
 }
 
+/// What a call to a console function we haven't written does (`--unimplemented`). `Script` passes
+/// no argument at all, leaving the launcher script's own choice in place; the other two name the
+/// runtime's two policies: stop at the call, or log once and hand back zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unimplemented {
+    #[default]
+    Script,
+    Trap,
+    Zero,
+}
+
+impl Unimplemented {
+    /// The value `launch-all-inputs.ps1 -Unimplemented` takes, or none to leave it alone.
+    pub const fn arg(self) -> Option<&'static str> {
+        match self {
+            Self::Script => None,
+            Self::Trap => Some("trap"),
+            Self::Zero => Some("zero"),
+        }
+    }
+}
+
 /// The window's language. English is what the code is written in, so it is the default and the
 /// fallback; Chinese is the table in [`crate::lang`], keyed by that English.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -280,6 +306,12 @@ pub struct Settings {
     pub every: bool,
     /// Log gamepad input (`-GamepadLog`).
     pub gamepad_log: bool,
+    /// What a call to a console function we haven't written does.
+    pub unimplemented: Unimplemented,
+    /// Check every shader the precompile emits with `dxil.dll`'s validator (`translate --validate`).
+    pub validate_shaders: bool,
+    /// Worker threads for the precompile (`translate --jobs`); empty is every logical core.
+    pub translate_jobs: String,
     /// The switches changed on the Switches page, by name: everything here is passed as the
     /// script's `-Set`, and every switch that isn't here keeps following the script's default.
     pub overrides: BTreeMap<String, String>,
@@ -307,6 +339,9 @@ impl Default for Settings {
             input: InputMode::Coexist,
             every: false,
             gamepad_log: false,
+            unimplemented: Unimplemented::Script,
+            validate_shaders: false,
+            translate_jobs: String::new(),
             overrides: BTreeMap::new(),
             shade: Shade::Dark,
             language: Language::En,
@@ -496,7 +531,19 @@ mod tests {
         assert_eq!(settings.game_exe, "G:\\g.exe");
         assert_eq!(settings.detail, Detail::Hydra);
         assert!(!to_text(&settings).contains("later"));
-        assert!(to_text(&settings).contains("\"version\": 4"));
+        assert!(to_text(&settings).contains("\"version\": 5"));
+    }
+
+    #[test]
+    fn a_version_four_file_loads_with_no_precompile_options() {
+        let loaded = parse(r#"{"version": 4, "game_exe": "G:\\g.exe", "language": "zh"}"#);
+        let Loaded::Read(settings) = loaded else {
+            panic!("{loaded:?}")
+        };
+        assert_eq!(settings.language, Language::Zh);
+        assert_eq!(settings.unimplemented, Unimplemented::Script);
+        assert!(!settings.validate_shaders);
+        assert!(settings.translate_jobs.is_empty());
     }
 
     #[test]

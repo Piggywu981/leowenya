@@ -159,6 +159,11 @@ pub fn play(platform: Platform, repo: &str, settings: &Settings) -> Result<Comma
     if !set.is_empty() {
         args.extend(["-Set".to_owned(), set]);
     }
+    // What a call to a console function we haven't written does. Left out entirely when the
+    // player hasn't chosen, so the script's own policy stands.
+    if let Some(policy) = settings.unimplemented.arg() {
+        args.extend(["-Unimplemented".to_owned(), policy.to_owned()]);
+    }
     Ok(Command {
         program: platform.shell().to_owned(),
         args,
@@ -173,6 +178,10 @@ pub fn play(platform: Platform, repo: &str, settings: &Settings) -> Result<Comma
 /// translation is the same work the first load would do, done once, up front (`apps/victory/src/
 /// translate.rs` walks the folder); `--pipelines` also builds the host pipelines. Nothing of the
 /// game runs, and nothing is written inside the repository.
+///
+/// Two of `translate`'s own options are passed when the player asks for them: `--validate` checks
+/// every emitted shader with `dxil.dll`'s validator (slower, and worth it before reporting a
+/// shader fault), and `--jobs` says how many threads to use.
 pub fn precompile(platform: Platform, repo: &str, settings: &Settings) -> Result<Command, Missing> {
     let exe = settings.game_exe.trim();
     if exe.is_empty() {
@@ -187,18 +196,36 @@ pub fn precompile(platform: Platform, repo: &str, settings: &Settings) -> Result
     if !cache.is_empty() {
         env.push(("VICTORY_CACHE_DIR".to_owned(), cache.to_owned()));
     }
+    let mut args = vec!["translate".to_owned(), folder.clone(), "--pipelines".to_owned()];
+    if settings.validate_shaders {
+        args.push("--validate".to_owned());
+    }
+    if let Some(jobs) = jobs(settings) {
+        args.extend(["--jobs".to_owned(), jobs.to_string()]);
+    }
     Ok(Command {
         program: platform.join(repo, "target\\release\\victory.exe"),
-        args: vec!["translate".to_owned(), folder.clone(), "--pipelines".to_owned()],
+        args,
         env,
         cwd: folder,
     })
 }
 
+/// The worker threads asked for, if a whole number above 0 is set: anything else is left to
+/// `translate`, which uses every logical core.
+pub fn jobs(settings: &Settings) -> Option<u32> {
+    settings
+        .translate_jobs
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|jobs| *jobs > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Console, Dlss, InputMode, Res};
+    use crate::config::{Console, Dlss, InputMode, Res, Unimplemented};
 
     fn settings() -> Settings {
         Settings {
@@ -339,6 +366,58 @@ mod tests {
         );
         assert_eq!(command.cwd, "G:\\Games");
         assert!(command.display().contains("--pipelines"));
+    }
+
+    #[test]
+    fn the_import_policy_is_passed_only_when_chosen() {
+        let mut chosen = settings();
+        chosen.unimplemented = Unimplemented::Zero;
+        let command = play(Platform::Windows, "C:\\src", &chosen).unwrap();
+        let at = command.args.iter().position(|arg| arg == "-Unimplemented").unwrap();
+        assert_eq!(command.args[at + 1], "zero");
+        chosen.unimplemented = Unimplemented::Trap;
+        let command = play(Platform::Windows, "C:\\src", &chosen).unwrap();
+        let at = command.args.iter().position(|arg| arg == "-Unimplemented").unwrap();
+        assert_eq!(command.args[at + 1], "trap");
+        assert!(!play(Platform::Windows, "C:\\src", &settings())
+            .unwrap()
+            .args
+            .contains(&"-Unimplemented".to_owned()));
+    }
+
+    #[test]
+    fn validation_and_jobs_are_passed_to_translate() {
+        let chosen = Settings {
+            validate_shaders: true,
+            translate_jobs: "6".to_owned(),
+            ..settings()
+        };
+        let command = precompile(Platform::Windows, "C:\\src", &chosen).unwrap();
+        assert_eq!(
+            command.args,
+            vec![
+                "translate".to_owned(),
+                "G:\\Games".to_owned(),
+                "--pipelines".to_owned(),
+                "--validate".to_owned(),
+                "--jobs".to_owned(),
+                "6".to_owned(),
+            ]
+        );
+        // Something that isn't a positive whole number is left to translate, which uses every core.
+        for nonsense in ["", "0", "-2", "all", "  "] {
+            let chosen = Settings {
+                translate_jobs: nonsense.to_owned(),
+                ..settings()
+            };
+            assert!(
+                !precompile(Platform::Windows, "C:\\src", &chosen)
+                    .unwrap()
+                    .args
+                    .contains(&"--jobs".to_owned()),
+                "{nonsense:?} should not pass --jobs"
+            );
+        }
     }
 
     #[test]

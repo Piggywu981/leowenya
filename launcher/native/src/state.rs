@@ -68,7 +68,7 @@ impl Outcome {
 }
 
 /// What exists, as the launcher sees it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     /// The game executable, as set; empty if not.
     pub game_exe: String,
@@ -81,6 +81,41 @@ pub struct Facts {
     pub running: Option<Kind>,
     /// How the last command ended, if one has.
     pub last: Option<Outcome>,
+    /// Whether this machine has AVX2, which the loader needs to write the title's call sites
+    /// (`crates\victory-loader\src\write_sites.rs:116`) and therefore Play cannot do without.
+    pub avx2: bool,
+}
+
+/// The empty state: nothing chosen, nothing built, nothing running. The one fact here that is
+/// about the machine rather than about the repository is taken as met, so a caller that hasn't
+/// probed doesn't claim the worst of a machine it hasn't looked at; [`crate::app`] sets it from
+/// [`avx2`].
+impl Default for Facts {
+    fn default() -> Self {
+        Self {
+            game_exe: String::new(),
+            game_exe_exists: false,
+            victory_exists: false,
+            loader: "victory.exe".to_owned(),
+            running: None,
+            last: None,
+            avx2: true,
+        }
+    }
+}
+
+/// Whether this machine has AVX2, which [`Facts::avx2`] wants. The loader writes the title's call
+/// sites with AVX-encoded stubs and refuses to start without it; saying so before Play is pressed
+/// is better than a stop a second later.
+pub fn avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
 }
 
 /// Why the primary action can't be taken.
@@ -88,6 +123,8 @@ pub struct Facts {
 pub enum Blocked {
     NoGameExe,
     GameExeMissing(String),
+    /// The machine is too old to run the title at all.
+    NoAvx2,
 }
 
 impl Blocked {
@@ -98,6 +135,11 @@ impl Blocked {
                 "Choose your game's executable on the Game files page to begin.".to_owned()
             }
             Self::GameExeMissing(path) => format!("There's no executable there: {path}"),
+            Self::NoAvx2 => {
+                "This processor has no AVX2, which the runtime needs to start the title. \
+                 There is nothing to try here: the game can't run on this machine."
+                    .to_owned()
+            }
         }
     }
 
@@ -113,6 +155,12 @@ impl Blocked {
             Self::GameExeMissing(path) => {
                 fill(language, "There's no executable there: {}", &[path])
             }
+            Self::NoAvx2 => t(
+                language,
+                "This processor has no AVX2, which the runtime needs to start the title. \
+                 There is nothing to try here: the game can't run on this machine.",
+            )
+            .to_owned(),
         }
     }
 }
@@ -154,6 +202,9 @@ pub fn primary(facts: &Facts) -> Primary {
             play,
             Blocked::GameExeMissing(facts.game_exe.clone()),
         );
+    }
+    if !facts.avx2 {
+        return blocked(play, Blocked::NoAvx2);
     }
     if facts.victory_exists {
         return ready(play);
@@ -329,6 +380,28 @@ mod tests {
         assert!(primary(&facts).enabled());
         assert_eq!(secondary(&facts), vec![(Action::Run(Kind::Build), true)]);
         assert_eq!(status(&facts, None, crate::config::Language::En).tone, Tone::Passed);
+    }
+
+    #[test]
+    fn a_machine_without_avx2_is_told_before_play_is_pressed() {
+        let facts = Facts {
+            victory_exists: true,
+            avx2: false,
+            ..fresh()
+        };
+        assert_eq!(primary(&facts).blocked, Some(Blocked::NoAvx2));
+        assert!(!primary(&facts).enabled());
+        assert!(secondary(&facts).is_empty());
+        let english = status(&facts, None, crate::config::Language::En);
+        assert_eq!(english.tone, Tone::Waiting);
+        assert!(english.text.contains("AVX2"), "{}", english.text);
+        let chinese = status(&facts, None, crate::config::Language::Zh);
+        assert!(chinese.text.contains("AVX2"), "{}", chinese.text);
+        assert!(
+            !chinese.text.is_ascii(),
+            "the Chinese line is Chinese: {}",
+            chinese.text
+        );
     }
 
     #[test]

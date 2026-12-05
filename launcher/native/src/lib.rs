@@ -16,6 +16,7 @@ pub mod lang;
 pub mod output;
 pub mod process;
 pub mod repo;
+pub mod report;
 pub mod scene;
 pub mod state;
 pub mod switches;

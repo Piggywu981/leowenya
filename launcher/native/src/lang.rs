@@ -113,7 +113,8 @@ const ZH: &[(&str, &str)] = &[
     ("Find a switch", "找开关"),
     ("Show all", "全部显示"),
     ("Reset", "复位"),
-    ("What Play will pass", "开始游戏时会传什么"),
+    ("VICTORY_TEXTURE_STAGE_MS, texture, memory", "VICTORY_TEXTURE_STAGE_MS、纹理、内存"),
+    ("What Play will pass", "「开始」会传什么"),
     (
         "Nothing changed: Play passes only what the script passes.",
         "没有改动：只传脚本本来就会传的。",
@@ -185,15 +186,6 @@ const ZH: &[(&str, &str)] = &[
          任何东西，也不会往仓库里写；缓存就是「开始」读的那个目录。要花一些时间，并且会用\
          显卡，因为每个着色器还会建一条宿主管线。",
     ),
-    (
-        "Once you have played, the log names each shader by a 16-digit hash. `victory translate \
-         --warm <that list>` translates only those, and wants VICTORY_HOST_WAVE and \
-         VICTORY_VIEW_LIMIT set to what the log says of the host. There is no button for it: the \
-         file has to exist first.",
-        "玩过一次之后，日志会用 16 位哈希给每个着色器命名。`victory translate --warm <那份清单>` \
-         只翻译这些，并且需要把 VICTORY_HOST_WAVE 和 VICTORY_VIEW_LIMIT 设成日志里写的那台机器。\
-         这条没有按钮：得先有那份清单文件。",
-    ),
     // What the commands are called, and how they end.
     ("Cancel", "取消"),
     ("Stop", "停止"),
@@ -237,7 +229,25 @@ const ZH: &[(&str, &str)] = &[
     ("Once you have played, the log names each shader by a 16-digit hash. `victory translate --warm <that list>` translates only those, after setting VICTORY_HOST_WAVE and VICTORY_VIEW_LIMIT to what the log says of the host.", "玩过一次以后，日志里每个着色器都有一个 16 位哈希。先按日志里宿主的那两个值设好 VICTORY_HOST_WAVE 和 VICTORY_VIEW_LIMIT，再用 `victory translate --warm <那份清单>` 只翻这些。"),
     ("{} switches", "{} 个开关"),
     ("Launcher {}", "启动器 {}"),
-    ("{} · {} DLSS · {} detail", "{} · {} DLSS · {} 细节"),
+    ("{} · {} DLSS · {} detail", "{} · {} DLSS · 细节：{}"),
+    // What the launcher says about a bug report, the precompile's own options, a missing
+    // import, and a machine that cannot run the title at all.
+    ("Copy info for a bug report", "复制问题报告信息"),
+    ("Copied. Paste it wherever you're reporting the problem.", "已复制。贴到你要报问题的地方就行。"),
+    ("The settings, the paths and the last lines of output, with your folder named %USERPROFILE% and the game's own hashes taken out.", "设置、路径和最后几行输出；里面的用户目录写成 %USERPROFILE%，游戏自己的哈希都去掉。"),
+    ("Missing imports", "缺失的导入"),
+    ("What happens when the title calls a console function this runtime hasn't written. Passed to the script as -Unimplemented.", "游戏调到本运行时还没写的控制台函数时怎么办。通过 -Unimplemented 传给脚本。"),
+    ("Leave it to tools\\launch-all-inputs.ps1, whose own choice is trap.", "交给 tools\\launch-all-inputs.ps1，脚本自己的选择是 trap。"),
+    ("Stop at the call, so a missing import shows up with a stack rather than a silent zero.", "在调用处停下，缺的导入会带着调用栈出现，而不是悄悄返回 0。"),
+    ("Log it once and carry on, where the title survives the zero.", "记一次日志然后继续，用于游戏扛得住这个 0 的情况。"),
+    ("Check every shader", "校验每个着色器"),
+    ("Passes --validate, so dxil.dll's validator reads every shader that comes out of the translation. Slower, and the thing to turn on before reporting a shader fault.", "传 --validate，让 dxil.dll 的校验器把翻译出来的每个着色器读一遍。慢一些，报着色器问题之前该打开它。"),
+    ("Worker threads", "工作线程"),
+    ("Passes --jobs; empty uses every logical core.", "传 --jobs；留空就用满所有逻辑核心。"),
+    ("{} changed, passed as one -Set: {}", "改了 {} 个，作为一条 -Set 传下去：{}"),
+    ("This processor has no AVX2, which the runtime needs to start the title. There is nothing to try here: the game can't run on this machine.", "这颗处理器没有 AVX2，而运行时需要它才能启动游戏。这里没有别的办法可试：这台机器跑不了这个游戏。"),
+    ("{}: {}", "{}：{}"),
+    ("{} failed", "{} 失败"),
 ];
 
 /// The English string, or its Chinese row.

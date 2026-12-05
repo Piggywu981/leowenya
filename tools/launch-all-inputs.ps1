@@ -12,6 +12,7 @@ param(
   [string]$SmallCull = '',
   [string]$VehicleLodBias = '',
   [string]$Set = '',
+  [ValidateSet('', 'trap', 'zero')][string]$Unimplemented = '',
   [switch]$GamepadLog,
   [switch]$PreviewOnly
 )
@@ -170,6 +171,14 @@ if ($InputMode -eq 'coexist') {
   $note = 'native: 1:1 mouse + bindings.ini keys + Sony/generic pad; an Xbox pad navigates F1 only.'
 }
 if ($GamepadLog) { $victoryArgs += @('--set', 'VICTORY_GAMEPAD_LOG=1') }
+
+# What a call to a console function we haven't written does (victory run --unimplemented,
+# apps/victory/src/main.rs:352-357, read by the loader's import table):
+#   (empty, the default): pass nothing, so the runtime's own choice stands, which is trap.
+#   trap: stop on the first such call, so a missing import shows up as a stop with a stack instead
+#     of a silent zero. The launcher's Diagnostics page offers this when reporting a fault.
+#   zero: log once per import and hand back zero, which keeps running where the title survives it.
+if ($Unimplemented) { $victoryArgs += @('--unimplemented', $Unimplemented) }
 
 # Level of detail (crates\victory-loader\src\detail.rs): the three values the title's own
 # settings hold (lodScale, smallCullThreshold, vehicleLodBias), stored over where
