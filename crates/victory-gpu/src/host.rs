@@ -9666,7 +9666,25 @@ impl Host {
 
     /// [`Host::execute_late`] of parts of submissions in one: another begins
     /// at each place of `order` in `parts` ([`joins`]).
-    pub(crate) fn execute_parts(&self, lists: Vec<crate::list::Detached>, order: Vec<usize>, parts: &[usize]) {
+    pub(crate) fn execute_parts(
+        &self,
+        mut lists: Vec<crate::list::Detached>,
+        mut order: Vec<usize>,
+        parts: &[usize],
+    ) {
+        // The worker's upload lists run ahead of the title's, in this same
+        // submission: texture states are settled by submission order, as
+        // between any two lists (`crate::heap_worker`).
+        let ahead = crate::heap_worker::take_ready();
+        let parts = if ahead.is_empty() {
+            parts.to_vec()
+        } else {
+            let more = ahead.len();
+            let parts = crate::heap_worker::splice_ahead(&lists, &mut order, parts, more);
+            lists.extend(ahead.into_iter().map(crate::list::Detached::ours));
+            parts
+        };
+        let parts = parts.as_slice();
         if order.is_empty() {
             crate::list::recycle(lists, &order);
             return;
@@ -12853,6 +12871,24 @@ impl HostList {
     /// submitted, keeping it alive until the list is reset.
     pub(crate) fn defer_texture(&self, staging: std::sync::Arc<crate::texture::Staging>) {
         self.deferred().copies.push(Step::Texture(staging));
+    }
+
+    /// Detiles the textures the list uploads now, ahead of its submission
+    /// ([`crate::texture::Staging::refresh_now`]); how many were left. What
+    /// the thread that uploads textures picked by index does with the lists
+    /// it closed ([`crate::heap_worker::Batch::flush`]), so that the
+    /// submission's own check finds the work done.
+    pub(crate) fn refresh_textures_ahead(&self) -> u64 {
+        let textures: Vec<std::sync::Arc<crate::texture::Staging>> = self
+            .deferred()
+            .copies
+            .iter()
+            .filter_map(|step| match step {
+                Step::Texture(staging) => Some(staging.clone()),
+                _ => None,
+            })
+            .collect();
+        textures.iter().filter(|staging| staging.refresh_now() > 0).count() as u64
     }
 
     /// The list's copies of a title texture read what the card detiles

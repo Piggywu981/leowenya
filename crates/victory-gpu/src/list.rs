@@ -310,6 +310,14 @@ impl Detached {
         &self.host
     }
 
+    /// A list of ours, recorded and closed by a thread of ours, to go to the
+    /// card ahead of the title's own ([`crate::heap_worker::take_ready`]): no
+    /// title uploads to keep alive, and a state of its own (nothing of the
+    /// title's is bound when it is made).
+    pub(crate) fn ours(host: crate::host::HostList) -> Self {
+        Detached { host, _uploads: Vec::new(), _state: crate::draw::State::default() }
+    }
+
     /// Releases only dynamic descriptor slots after the host fence completes.
     pub(crate) fn release_landed_slots(&mut self) {
         self._state.release_landed_slots();
@@ -446,7 +454,7 @@ fn lazy() -> bool {
 /// A host list open for recording: one that has run, as a title's list is
 /// after its reset, or a new one.
 #[cfg(windows)]
-fn fresh_list() -> Option<crate::host::HostList> {
+pub(crate) fn fresh_list() -> Option<crate::host::HostList> {
     let idle = {
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let taken = idle.0.pop();

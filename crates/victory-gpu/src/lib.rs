@@ -362,11 +362,11 @@ mod world_tests {
     }
 }
 // mod drvwatch;
-// `over` stays: `ffx`'s upscale stretch records through it. `heap_worker`
-// and `drvwatch` were written against the older core (`HostList::
-// refresh_textures_ahead`, `HostHeap::publish`, a private `heap_textures`);
-// this core does that work in `host.rs`'s own refresh passes, and the
-// driver watch is a diagnostic that was off unless asked for. Their files
-// stay; the build leaves them out until they are ported.
-// mod heap_worker;
+// `over` stays: `ffx`'s upscale stretch records through it. `heap_worker` is
+// back: `HostList::refresh_textures_ahead`, `HostHeap::publish` and
+// `draw::Into` are the pieces it was written against, ported for it (off
+// unless `VICTORY_HEAP_WORKER=1`, which needs `VICTORY_LATE_WAIT`). `drvwatch`
+// is a diagnostic that was off unless asked for; its file stays out.
+#[cfg(windows)]
+mod heap_worker;
 mod over;

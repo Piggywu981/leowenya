@@ -198,6 +198,22 @@ pub(crate) fn take_ready() -> Vec<HostList> {
         .collect()
 }
 
+/// Puts `more` of the worker's lists ahead of the title's in `order`, and
+/// moves `parts` with them, so that a part still names the list it named.
+pub(crate) fn splice_ahead(
+    lists: &[crate::list::Detached],
+    order: &mut Vec<usize>,
+    parts: &[usize],
+    more: usize,
+) -> Vec<usize> {
+    if more == 0 {
+        return parts.to_vec();
+    }
+    let first = lists.len();
+    order.splice(0..0, first..first + more);
+    parts.iter().map(|p| p + more).collect()
+}
+
 /// The heap the next pass is over, and what wakes the worker.
 struct Job {
     heap: Mutex<Option<HeldHeap>>,
@@ -276,7 +292,7 @@ fn worker() {
             let heap = heap.heap();
             if let Some(host) = heap.host() {
                 let mut batch = Batch::new(heap);
-                crate::draw::State::heap_textures(crate::draw::Into::Ahead(&mut batch), heap, host);
+                crate::draw::State::heap_textures(crate::draw::Into::Ahead(&mut batch), heap, host, None);
             }
         }
         STATS[0].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
@@ -284,5 +300,37 @@ fn worker() {
         while make_way() {
             std::thread::yield_now();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_the_switch_off_the_pass_is_the_recording_threads_own() {
+        // `on` reads the environment once and needs `VICTORY_HEAP_WORKER=1`;
+        // without it nothing is started, nothing is handed over, and no
+        // recording thread is ever asked to wait.
+        assert!(!on());
+        assert!(!make_way());
+        assert!(take_ready().is_empty());
+    }
+
+    #[test]
+    fn the_workers_lists_go_ahead_of_the_titles_and_the_parts_move_with_them() {
+        // Two of the title's lists, submitted as one, with a part boundary
+        // between them; one of the worker's goes in front.
+        let lists: Vec<crate::list::Detached> = Vec::new();
+        let mut order = vec![0, 1];
+        let parts = splice_ahead(&lists, &mut order, &[1], 1);
+        // The worker's list takes the first place, the title's follow, and
+        // the boundary still names the title's second list (now 2).
+        assert_eq!(order, vec![0, 0, 1]);
+        assert_eq!(parts, vec![2]);
+        // With nothing ready nothing moves.
+        let mut order = vec![0, 1];
+        assert_eq!(splice_ahead(&lists, &mut order, &[1], 0), vec![1]);
+        assert_eq!(order, vec![0, 1]);
     }
 }

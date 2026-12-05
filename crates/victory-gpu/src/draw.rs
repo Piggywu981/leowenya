@@ -404,7 +404,7 @@ static BAKE_UPLOAD: std::sync::Mutex<Option<BakeList>> = std::sync::Mutex::new(N
 /// Pending descriptor publications for a synchronous bake upload pass: slots
 /// stay on `neutral()` (or their previous compatible view) until the dedicated
 /// upload list has finished executing on the host GPU.
-struct BakeSync {
+pub(crate) struct BakeSync {
     publish: Vec<(u32, u64, u64)>,
     keep: Vec<std::sync::Arc<crate::resource::HostTexture>>,
 }
@@ -616,6 +616,37 @@ fn argument_copies(first: &std::sync::Arc<crate::shadow::Shadow>) -> Vec<(u64, I
         .map(std::sync::Arc::downgrade)
         .collect();
     live.iter().map(|s| (s.id(), s.buffer.clone())).collect()
+}
+
+/// Where the pass over textures picked by index records its uploads: into a
+/// list of the title's, or into lists of the thread that runs it ahead
+/// ([`crate::heap_worker`]).
+pub(crate) enum Into<'a> {
+    List(&'a HostList),
+    Ahead(&'a mut crate::heap_worker::Batch),
+}
+
+impl Into<'_> {
+    /// Runs `work` when the list carrying this pass's uploads is submitted.
+    #[cfg(feature = "diagnostics")]
+    fn defer_host(&mut self, work: impl Fn() + Send + 'static) {
+        match self {
+            Into::List(list) => list.defer_host(work),
+            Into::Ahead(batch) => {
+                if let Some(list) = batch.list() {
+                    list.defer_host(work);
+                }
+            }
+        }
+    }
+
+    /// `bytes` more uploaded into the worker's open list, which it closes and
+    /// hands to the next submission when it holds enough.
+    fn uploaded(&mut self, bytes: u64) {
+        if let Into::Ahead(batch) = self {
+            batch.uploaded(bytes);
+        }
+    }
 }
 
 /// What one title list has set, and what its host list was last given.
@@ -3556,7 +3587,9 @@ impl State {
         #[cfg(feature = "diagnostics")]
         let refreshed = std::time::Instant::now();
         stage.next("the heap pass: textures");
-        let _ = self.heap_textures(list, heap, host, None);
+        if !crate::heap_worker::kick(heap) {
+            let _ = Self::heap_textures(Into::List(list), heap, host, None);
+        }
         stage.end();
         #[cfg(feature = "diagnostics")]
         HEAP_SPLIT[2].fetch_add(refreshed.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -3971,6 +4004,12 @@ impl State {
         let Some(host) = heap.host() else {
             return;
         };
+        // With the pass on a thread of its own (`crate::heap_worker`) the
+        // early budget here is that thread's to spend: it is woken once a
+        // frame and does the whole pass.
+        if !is_bake && crate::heap_worker::kick(heap) {
+            return;
+        }
         if is_bake {
             let began = std::time::Instant::now();
             let mut bake_slot = BAKE_UPLOAD.lock().unwrap_or_else(|e| e.into_inner());
@@ -3986,6 +4025,10 @@ impl State {
             let exact = bake_exact();
             if let (Some(gpu), Some(BakeList(bake_list))) = (gpu, bake_slot.as_ref()) {
                 let mut sync = BakeSync { publish: Vec::new(), keep: Vec::new() };
+                // The worker stops where it is while the bake's uploads are
+                // recorded: they must be in the queue before the draw that
+                // samples them (`crate::heap_worker::urgent`).
+                let _pass = crate::heap_worker::on().then(crate::heap_worker::urgent);
                 // The flights in the air settled first: with `PLACED_READS` /
                 // `PLACED_ORDER` a submission no longer waits for them, and
                 // `bake_sources` reads the title's constants and records on
@@ -4021,7 +4064,7 @@ impl State {
                     }
                     BAKE_SERVED.store(0, Ordering::Relaxed);
                     PASS_BUDGET.set(Some((left, 2 << 30, true)));
-                    served = self.heap_textures(bake_list, heap, host, Some(&mut sync));
+                    served = Self::heap_textures(Into::List(bake_list), heap, host, Some(&mut sync));
                     PASS_BUDGET.set(None);
                 }
                 // Whatever the pass got to: the slots this very draw picks
@@ -4067,7 +4110,7 @@ impl State {
             EARLY_TEXTURE_PASSES[1].fetch_add(1, Ordering::Relaxed);
             PASS_BUDGET.set(Some((left, 2 << 30, true)));
             crate::texture::BAKING.set(exact);
-            let _ = self.heap_textures(list, heap, host, None);
+            let _ = Self::heap_textures(Into::List(list), heap, host, None);
             crate::texture::BAKING.set(false);
             PASS_BUDGET.set(None);
             BAKED_MS.fetch_add(began.elapsed().as_millis() as u64, Ordering::Relaxed);
@@ -4080,7 +4123,7 @@ impl State {
         };
         EARLY_TEXTURE_PASSES[0].fetch_add(1, Ordering::Relaxed);
         PASS_BUDGET.set(Some((budget.0, budget.1, false)));
-        let _ = self.heap_textures(list, heap, host, None);
+        let _ = Self::heap_textures(Into::List(list), heap, host, None);
         PASS_BUDGET.set(None);
     }
 
@@ -4173,9 +4216,8 @@ impl State {
     /// in place of others, and contents changed with no descriptor write,
     /// are missed (hook the page-mapping events for those).
     /// `VICTORY_HEAP_TEXTURES=0` turns it off.
-    fn heap_textures(
-        &self,
-        list: &HostList,
+    pub(crate) fn heap_textures(
+        mut into: Into<'_>,
         heap: &crate::descriptor::Heap,
         host: &crate::descriptor::host::HostHeap,
         mut sync: Option<&mut BakeSync>,
@@ -4426,6 +4468,13 @@ impl State {
             };
             let (index, write) = due[pos];
             let knew = known[pos];
+            // A recording thread that must run the pass itself (the bake
+            // before it) has said so: the worker stops where it is.
+            if matches!(&into, Into::Ahead(_)) && crate::heap_worker::make_way() {
+                HEAP_TEXTURE_PASSES[7].fetch_add(1, Ordering::Relaxed);
+                served = false;
+                break;
+            }
             let at_time = began.elapsed() > span;
             if at_time || SPENT.load(Ordering::Relaxed) >= bytes_at_most {
                 HEAP_TEXTURE_PASSES[if at_time { 6 } else { 7 }].fetch_add(1, Ordering::Relaxed);
@@ -4793,7 +4842,16 @@ impl State {
             };
             // A view over a texture the host copied into takes its levels
             // from it first (`crate::texture::seed_later`).
-            crate::texture::seed_pending(list, resource);
+            match &mut into {
+                Into::List(list) => {
+                    crate::texture::seed_pending(list, resource);
+                }
+                Into::Ahead(batch) => {
+                    if let Some(list) = batch.list() {
+                        crate::texture::seed_pending(list, resource);
+                    }
+                }
+            }
             let Ok(texture) = timed(5, || crate::resource::host_resource_for_upload(resource)) else {
                 served = false;
                 break;
@@ -4838,7 +4896,10 @@ impl State {
                     // Its bytes are in, or on the way there in a list before.
                     if late && texture.is_some_and(crate::pool::fresh) && !crate::texture::ahead::there(resource) {
                         if let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
-                            shown(1, || host.texture_slot_show_after(list, index, handle, key));
+                            match &mut into {
+                                Into::List(list) => shown(1, || host.texture_slot_show_after(list, index, handle, key)),
+                                Into::Ahead(batch) => batch.publish(index, handle, key),
+                            }
                         }
                     } else {
                         at_once(false);
@@ -4891,7 +4952,14 @@ impl State {
                 // (What was found mapped of it a moment ago is not asked
                 // again, unless the host copy may need more.)
                 crate::texture::PICKING.set(Some(there.filter(|_| partly.is_none()).unwrap_or(u64::MAX)));
-                timed(3, || readable(list, sampled.kind, view));
+                timed(3, || match &mut into {
+                    Into::List(list) => readable(list, sampled.kind, view),
+                    Into::Ahead(batch) => {
+                        if let Some(list) = batch.list() {
+                            readable(list, sampled.kind, view);
+                        }
+                    }
+                });
                 crate::texture::PICKING.set(None);
             }
             // A failed or deferred staging allocation leaves this slot due.
@@ -4909,11 +4977,23 @@ impl State {
                 }
                 sync.publish.push((index, handle, key));
             }
-            if shows_other && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
-                shown(2, || host.texture_slot_flip(list, index, handle, key));
-            }
-            if late && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
-                shown(1, || host.texture_slot_show_after(list, index, handle, key));
+            match &mut into {
+                Into::List(list) => {
+                    if shows_other && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                        shown(2, || host.texture_slot_flip(list, index, handle, key));
+                    }
+                    if late && let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                        shown(1, || host.texture_slot_show_after(list, index, handle, key));
+                    }
+                }
+                // On the worker the slot shows its view when the upload is in
+                // the queue ([`crate::descriptor::host::HostHeap::publish`], at
+                // the submission that carries it), never before.
+                Into::Ahead(batch) => {
+                    if let (Some(handle), Some(key)) = (heap.handle(index), upload_key) {
+                        batch.publish(index, handle, key);
+                    }
+                }
             }
             #[cfg(feature = "diagnostics")]
             if crate::book::on()
@@ -4922,7 +5002,7 @@ impl State {
                 use windows::core::Interface;
                 let raw = texture.as_raw() as usize;
                 let asked = crate::host::submissions();
-                list.defer_host(move || {
+                into.defer_host(move || {
                     let (started, finished) = crate::host::submissions();
                     crate::book::note(raw, || {
                         format!(
@@ -4977,6 +5057,7 @@ impl State {
             });
             rest(6, || crate::texture::unstage(resource));
             SPENT.fetch_add(bytes, Ordering::Relaxed);
+            into.uploaded(bytes);
             since_asked += bytes;
             if first_upload || (room && since_asked >= 32 << 20) {
                 since_asked = 0;

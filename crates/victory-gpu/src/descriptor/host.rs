@@ -404,6 +404,11 @@ struct Flip {
     late: Option<u64>,
 }
 
+/// Set while [`HostHeap::publish`] shows a slot the view its upload made:
+/// the mirror that makes that view must not queue the slot as one the title
+/// wrote (the upload is ours, and the slot is due for nothing).
+static PUBLISHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Whether a title slot shows a texture that is new to it only once the
 /// submission with its upload has finished (`VICTORY_SHOW_AFTER=1`; off).
 /// Shown at once, the lists already on the card read it by index while it is
@@ -4499,6 +4504,30 @@ impl HostHeap {
         }
     }
 
+    /// Whether the record at `handle` is still the one `key` names: the
+    /// record's tag, its index and its generation, as the upload read them.
+    fn record_is(handle: u64, key: u64) -> bool {
+        // SAFETY: the handle is a descriptor slot in title memory.
+        let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+        tag == VIEW_TAG && u64::from(generation) << 32 | u64::from(i) == key
+    }
+
+    /// Shows title slot `index` the view its record at `handle` holds, if
+    /// that record is still the one the upload was recorded for (`key`): what
+    /// the thread that uploads textures picked by index does at the
+    /// submission carrying its upload ([`crate::heap_worker::take_ready`]).
+    /// False when the title wrote the slot again meanwhile, which leaves the
+    /// view to that write's own turn in the queue.
+    pub(crate) fn publish(&self, index: u32, handle: u64, key: u64) -> bool {
+        if !Self::record_is(handle, key) {
+            return false;
+        }
+        PUBLISHING.store(true, std::sync::atomic::Ordering::Relaxed);
+        let shown = self.mirror(index, handle, true).is_some();
+        PUBLISHING.store(false, std::sync::atomic::Ordering::Relaxed);
+        shown
+    }
+
     /// What slot `index` shows until the uploaded record `key` is shown.
     /// A changed record leaves the slot and its pending work alone.
     fn show_later(&self, index: u32, handle: u64, key: u64) -> bool {
@@ -5134,6 +5163,11 @@ impl HostHeap {
         frame: u64,
         mut batch: Option<&mut QueueBatch>,
     ) {
+        // A publish shows a slot the view its upload made: not a write of the
+        // title's, and the slot is due for nothing.
+        if PUBLISHING.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
         // If `batch` already buffers an earlier op for `index`, flush first so
         // `self.marks` and `self.queued` reflect that prior op before we decide.
         if let Some(batch) = batch.as_deref_mut()
@@ -8324,6 +8358,23 @@ fn null_view(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_publish_is_refused_for_a_record_the_upload_was_not_recorded_for() {
+        // The upload read the record's index and generation; a slot whose
+        // record changed meanwhile keeps its own turn in the queue
+        // (`HostHeap::publish`), so the comparison is what this pins.
+        let record = [VIEW_TAG, 7, 3];
+        let handle = record.as_ptr() as u64;
+        let key = 3u64 << 32 | 7;
+        assert!(HostHeap::record_is(handle, key));
+        // Another generation, another index: not the record it was read from.
+        assert!(!HostHeap::record_is(handle, key + 1));
+        assert!(!HostHeap::record_is(handle, 3u64 << 32 | 8));
+        // Another tag: not a view at all.
+        let other = [VIEW_TAG + 1, 7, 3];
+        assert!(!HostHeap::record_is(other.as_ptr() as u64, key));
+    }
 
     fn rr(size: u64, offset: u64, len: u64) -> (Option<(u64, u32)>, Option<Cut>) {
         let (range, cut) = raw_range(size, offset, len);
