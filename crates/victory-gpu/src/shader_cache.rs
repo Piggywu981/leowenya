@@ -33,6 +33,7 @@ static MISSES: AtomicU64 = AtomicU64::new(0);
 pub fn use_shader_cache(dir: PathBuf) {
     #[cfg(windows)]
     crate::pipeline::samplers::use_folder(dir.with_file_name("pipelines"));
+    crate::pipeline::journal::use_dir(dir.with_file_name("pipeline-journal"));
     match Cache::open(dir) {
         Ok(cache) => {
             let days = std::env::var("VICTORY_SHADER_CACHE_DAYS").ok().and_then(|v| v.parse::<u64>().ok());

@@ -704,6 +704,8 @@ impl HostPipeline {
                 ..Default::default()
             };
             let name = super::library::name("compute", &root_blob, &[&code_bytes(&code(0))], "");
+            // A note while it is being made: a run that ends here leaves it.
+            let note = super::journal::enter(&name, &format!("compute+{}", code(0).BytecodeLength))?;
             let made = super::library::pipeline(
                 &name,
                 // SAFETY: the description points at live data.
@@ -723,6 +725,7 @@ impl HostPipeline {
                     super::refused::retry(shaders, &dxils, || unsafe { host.device.CreateComputePipelineState(&desc) })?
                 }
             };
+            drop(note);
             tracing::info!(?shaders, "host pipeline");
             crate::host::name(&pso, || format!("{shaders:?}"));
             return Some(HostPipeline {
@@ -799,6 +802,9 @@ impl HostPipeline {
                 &[&code_bytes(&ms), &code_bytes(&ps)],
                 &state,
             );
+            // A note while it is being made: a run that ends here leaves it.
+            let detail = format!("mesh+{}", code_bytes(&ms).len() + code_bytes(&ps).len());
+            let note = super::journal::enter(&name, &detail)?;
             let pso = match mesh_pipeline(&host.device, &root, ms, ps, g, depth_bounds, &name) {
                 Ok(pso) => pso,
                 Err(_) if super::library::naming_only() => return None,
@@ -808,6 +814,7 @@ impl HostPipeline {
                     return None;
                 }
             };
+            drop(note);
             tracing::info!(?shaders, "host mesh pipeline");
             crate::host::name(&pso, || format!("{shaders:?}"));
             return Some(HostPipeline {
@@ -897,7 +904,11 @@ impl HostPipeline {
                 || unsafe { host.device.CreateGraphicsPipelineState(desc) },
             )
         };
-        let mut made = make(&desc, &name(rect_gs.as_ref()));
+        let key = name(rect_gs.as_ref());
+        // A note while it is being made: a run that ends here leaves it.
+        let detail = format!("graphics+{}", desc.VS.BytecodeLength + desc.PS.BytecodeLength);
+        let note = super::journal::enter(&key, &detail)?;
+        let mut made = make(&desc, &key);
         if made.is_err() && super::library::naming_only() {
             return None;
         }
@@ -925,6 +936,7 @@ impl HostPipeline {
                 super::refused::retry(shaders, &dxils, || unsafe { host.device.CreateGraphicsPipelineState(&desc) })?
             }
         };
+        drop(note);
         tracing::info!(?shaders, "host pipeline");
         crate::host::name(&pso, || format!("{shaders:?}"));
         tracing::debug!(

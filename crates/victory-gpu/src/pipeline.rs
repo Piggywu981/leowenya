@@ -1282,6 +1282,10 @@ const _: () = assert!(object::slots(&FUNCTIONS) >= object::console_slots::PIPELI
 
 #[cfg(windows)]
 pub(crate) mod host;
+
+/// Notes which host pipeline was being made when a run ended, so that the
+/// one that ended it is refused from then on (`VICTORY_PIPELINE_JOURNAL=1`).
+pub(crate) mod journal;
 #[cfg(windows)]
 pub mod known;
 #[cfg(windows)]
@@ -1321,6 +1325,7 @@ pub fn use_pipeline_cache(dir: std::path::PathBuf) {
 /// run used, `library::finish`).
 #[cfg(windows)]
 pub fn save_pipeline_cache() {
+    journal::ending();
     refused::summary(true);
     library::finish();
 }

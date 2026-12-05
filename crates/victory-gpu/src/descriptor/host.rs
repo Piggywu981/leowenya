@@ -11420,9 +11420,11 @@ void main() {
         let nvidia_null = PORTABLE_VIEWS - 1;
         // A host that places the title's slots (`set_view_remap`) keeps the
         // title's own count and puts the pool below the dynamic ones; one that
-        // does not keeps only what fits.
-        let title_slots = |dynamic: u32| {
-            if victory_shader::emit::view_remap() {
+        // does not keeps only what fits. Each heap is asked which it is: the
+        // switch is process-wide, and another test may set it while this one
+        // runs.
+        let title_slots = |heap: &HostHeap, dynamic: u32| {
+            if heap.places.is_some() {
                 1_000_000
             } else {
                 nvidia_null - dynamic
@@ -11435,21 +11437,21 @@ void main() {
         // SAFETY: live heap query.
         assert_eq!(unsafe { default_heap.heap.GetDesc().NumDescriptors }, PORTABLE_VIEWS);
         assert_eq!(default_heap.dynamic, PORTABLE_DYNAMIC_DEFAULT);
-        assert_eq!(default_heap.count, title_slots(PORTABLE_DYNAMIC_DEFAULT));
+        assert_eq!(default_heap.count, title_slots(&default_heap, PORTABLE_DYNAMIC_DEFAULT));
 
         let raised = HostHeap::new_with(false, 1_000_000, Some(nvidia_null), Some(393_216))
             .expect("PORTABLE_VIEWS heap with 393,216 dynamic slots");
         // SAFETY: live heap query.
         assert_eq!(unsafe { raised.heap.GetDesc().NumDescriptors }, PORTABLE_VIEWS);
         assert_eq!(raised.dynamic, 393_216);
-        assert_eq!(raised.count, title_slots(393_216));
+        assert_eq!(raised.count, title_slots(&raised, 393_216));
         assert_eq!(raised.dynamic(393_216), Some(raised.count));
         assert_eq!(raised.dynamic(1), None);
 
         let capped = HostHeap::new_with(false, 1_000_000, Some(nvidia_null), Some(900_000))
             .expect("PORTABLE_VIEWS heap with capped dynamic slots");
         assert_eq!(capped.dynamic, PORTABLE_DYNAMIC_CAP);
-        assert_eq!(capped.count, title_slots(PORTABLE_DYNAMIC_CAP));
+        assert_eq!(capped.count, title_slots(&capped, PORTABLE_DYNAMIC_CAP));
         assert_eq!(capped.dynamic(PORTABLE_DYNAMIC_CAP), Some(capped.count));
     }
 
