@@ -1689,6 +1689,10 @@ fn create() -> anyhow::Result<Host> {
                 tracing::warn!("crash tracing asked for and not there: no device-removed data settings");
             }
         }
+        // Aftermath (`VICTORY_AFTERMATH=<folder>`): the card driver's own
+        // record of a fault, in a file Nsight Graphics opens. Before the
+        // device is made: the library takes no device made earlier.
+        crate::aftermath::enable();
         let mut device: Option<ID3D12Device> = None;
         // Diagnostics: the software adapter, on which a shader's wild access
         // is an access violation in this process (a crash report with the
@@ -1720,6 +1724,9 @@ fn create() -> anyhow::Result<Host> {
             .ok_or_else(windows::core::Error::empty)
             .context("D3D12CreateDevice returned an empty device")?;
         require_direct_heaps(&device);
+        // Aftermath: the library watches this device from now on, if it
+        // was enabled before the device was made.
+        crate::aftermath::attach(&device);
         // Before anything is made with it (`VICTORY_RECORD`).
         #[cfg(feature = "diagnostics")]
         crate::replay::record::from_env(&device);

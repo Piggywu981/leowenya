@@ -16,6 +16,7 @@
 //! `present` (swap chain).
 
 #[cfg(windows)]
+mod aftermath;
 mod ahead;
 #[cfg(windows)]
 mod alias_rt;

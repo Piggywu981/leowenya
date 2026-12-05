@@ -365,7 +365,7 @@ mod tests {
         let dst = host.uav_buffer_now(128 << 10).expect("dst uav");
         assert_eq!(unsafe { src.GetDesc() }.Width, 128 << 10);
 
-        let [ind1m_raw, ind2m_raw, bet4m_raw] = {
+        let [ind1m_raw, ind2m_raw, bet4m_raw, batch_raw] = {
             let list = host.new_list().expect("new_list");
             let _budget_gpu = list.budget().expect("budget with card_budget");
             let card_ref = list.card_budget.get().and_then(|c| c.as_ref()).expect("card_budget");
@@ -405,6 +405,7 @@ mod tests {
             host.execute(&[&list]);
             assert_eq!(host.log_messages(), None, "D3D12 debug layer clean on first run");
 
+            let batch_raw = batch_buf.as_raw() as usize;
             let ptrs = [
                 ind1m.as_raw() as usize,
                 ind2m.as_raw() as usize,
@@ -423,7 +424,7 @@ mod tests {
             wait_submissions_idle();
             drop(list);
             assert!(spare_has(ptrs[1], 2 << 20));
-            ptrs
+            [ptrs[0], ptrs[1], ptrs[2], batch_raw]
         };
 
         // Verify in-flight retirement queuing without touching global `STARTED`/`FINISHED`.
@@ -442,7 +443,6 @@ mod tests {
         );
 
         // Second `HostList` reuses the pooled buffers with exact Width and 0 D3D12 errors.
-        let hits_before = UAV_SPARE_STATS[0].load(Ordering::Relaxed);
         {
             let list2 = host.new_list().expect("new_list 2");
             let _ = list2.budget().expect("budget 2");
@@ -452,6 +452,10 @@ mod tests {
 
             let (batch2, _, _) = list2.batch_place().expect("batch_place 2");
             assert_eq!(unsafe { batch2.GetDesc() }.Width, 64 << 10);
+            assert_eq!(
+                batch2.as_raw() as usize, batch_raw,
+                "the 64 KiB batch buffer is the one the first list gave back"
+            );
             unsafe {
                 list2.list.ResourceBarrier(&[transition(
                     &batch2,
@@ -476,7 +480,10 @@ mod tests {
             list2.close();
             host.execute(&[&list2]);
             assert_eq!(host.log_messages(), None, "D3D12 debug layer clean on pooled reuse");
-            assert!(UAV_SPARE_STATS[0].load(Ordering::Relaxed) >= hits_before + 3);
+            // Three buffers came back from the pool, each shown above by being
+            // the very buffer the first list gave it. A count of the pool's
+            // global hits says the same and more weakly: it is process-wide, so
+            // another test's trim between the two reads empties it.
             wait_submissions_idle();
         }
 
