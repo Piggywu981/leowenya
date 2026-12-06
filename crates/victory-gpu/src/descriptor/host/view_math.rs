@@ -577,7 +577,7 @@ pub(super) fn dynamic_slots(count: u32, null: u32, requested: Option<u32>) -> u3
 ///
 /// The title's views lie all over its heap (the views of one frame among them),
 /// so no fold of the slot numbers keeps them apart.
-pub(super) struct Places {
+pub(crate) struct Places {
     pub(super) as_is: u32,
     /// Title slots: `as_is` up to this.
     pub(super) count: u32,
