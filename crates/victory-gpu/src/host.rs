@@ -5216,8 +5216,7 @@ struct Sent {
 /// it is on by default with the split. Only its slots half is here: its
 /// other half closed host lists when they are reset instead of when one is
 /// taken for a title's list, and this tree already leaves those lists open
-/// for the title's next reset (`HostList::leave_open`). Its diagnostics
-/// count of slot records (`VICTORY_SLOT_ORDER_COUNT`) is left out too.
+/// for the title's next reset (`HostList::leave_open`).
 ///
 /// Why: there the line's thread was 37 of a 39 ms frame (split-now-tl-3),
 /// 1.9 ms of it these slots (11,000 a frame, 7 ms on all threads), while the

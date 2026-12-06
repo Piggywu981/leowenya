@@ -24,6 +24,19 @@ impl CacheKey {
         CacheKey(h.finalize())
     }
 
+    /// Same as [`CacheKey::new`] over the concatenation of `parts`, without
+    /// allocating it: the shader cache keys `build || container` this way.
+    pub fn new_parts(converter: &dyn Converter, parts: &[&[u8]]) -> Self {
+        let mut h = blake3::Hasher::new();
+        h.update(converter.id().as_bytes());
+        h.update(&[0]);
+        h.update(&converter.version().to_le_bytes());
+        for part in parts {
+            h.update(part);
+        }
+        CacheKey(h.finalize())
+    }
+
     pub fn to_hex(&self) -> String {
         self.0.to_hex().to_string()
     }

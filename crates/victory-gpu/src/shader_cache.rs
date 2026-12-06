@@ -381,23 +381,26 @@ fn variant_key(
 fn shader_variant_as(container: &[u8], link: Option<MeshLink<'_>>, masked: bool) -> Result<HostShader, String> {
     let masked = variant_masked(link.as_ref(), masked);
     use victory_shader::emit;
-    // (The container's name as run logs give it, for the settings that name programs.)
+    // (The container's name as run logs give it, for the settings that name programs.
+    // Hashed once here: the translate closure and the shader-replace lookup below
+    // both name the program by its first 16 hex digits.)
+    let container_hash = blake3::hash(container).to_hex();
+    let program_name = container_hash[..16].to_owned();
     let translate = |c: &[u8]| {
         let _turn = worker_turn();
-        let hash = blake3::hash(c).to_hex();
         let run = || match &link {
             None => emit::translate(c),
             Some(MeshLink::Pixel { .. }) => emit::link_pixel(c),
             Some(MeshLink::Mesh(pixel)) => emit::link_mesh(c, *pixel),
         };
-        emit::with_program(&hash[..16], || {
+        emit::with_program(&program_name, || {
             let out = if masked { emit::with_pixel_mask(run) } else { run() };
             // (The programs still held to their header's LDS size, to find the face ones
             // missing from the exempt list.)
             #[cfg(feature = "diagnostics")]
             if emit::lds_clamped() > 0 {
                 tracing::info!(
-                    shader = %&hash[..16],
+                    shader = %program_name,
                     accesses = emit::lds_clamped(),
                     mesh = emit::lds_clamped_mesh(),
                     "LDS bounds kept"
@@ -415,8 +418,7 @@ fn shader_variant_as(container: &[u8], link: Option<MeshLink<'_>>, masked: bool)
     // (`VICTORY_SHADER_REPLACE`: our own code for this program, when the folder
     // has a file for it. Only the code: the interface stays the translation's,
     // and a replacement that binds more than it declares is refused there.)
-    let name = blake3::hash(container).to_hex();
-    victory_shader::shader_replace::apply(&name[..16], &mut shader);
+    victory_shader::shader_replace::apply(&container_hash[..16], &mut shader);
     // Its static samplers into the list every process makes them from.
     #[cfg(windows)]
     crate::pipeline::samplers::know(&shader.static_samplers);
@@ -439,7 +441,7 @@ impl<F: Fn(&[u8]) -> Result<HostShader, String> + Send + Sync> Converter for Tra
         1
     }
     fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
-        let shader = (self.translate)(&input[32..]).map_err(anyhow::Error::msg)?;
+        let shader = (self.translate)(input).map_err(anyhow::Error::msg)?;
         let encoded = encode(&shader);
         *self.produced.lock().unwrap_or_else(|e| e.into_inner()) = Some(shader);
         Ok(encoded)
@@ -452,12 +454,11 @@ fn cached(
     container: &[u8],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    let input = [&build[..], container].concat();
     let mut converter = Translate {
         translate,
         produced: Mutex::new(None),
     };
-    let key = CacheKey::new(&converter, &input);
+    let key = CacheKey::new_parts(&converter, &[&build[..], container]);
     let path = cache.path_for(&key);
     if let Some(shader) = std::fs::read(&path).ok().and_then(|bytes| decode(&bytes)) {
         if !victory_shader::emit::sampled_marks_on() && shader.root_uavs.contains(&victory_shader::emit::SLOT_SAMPLED) {
@@ -474,7 +475,7 @@ fn cached(
         }
     }
 
-    let published = cache.convert_and_store(&key, &converter, &input);
+    let published = cache.convert_and_store(&key, &converter, container);
     if let Some(shader) = converter.produced.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
         MISSES.fetch_add(1, Ordering::Relaxed);
         match published {

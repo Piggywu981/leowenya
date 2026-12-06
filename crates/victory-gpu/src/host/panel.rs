@@ -72,7 +72,11 @@ fn flush_pressed() -> Option<u8> {
 }
 
 fn scale_pct(height: u32) -> u32 {
-    std::env::var("VICTORY_UI_PCT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|&s| s >= 50).unwrap_or_else(|| ((height * 117) / 1080).clamp(95, 275))
+    static OVERRIDE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let explicit = OVERRIDE.get_or_init(|| {
+        std::env::var("VICTORY_UI_PCT").ok().and_then(|v| v.parse::<u32>().ok()).filter(|&s| s >= 50)
+    });
+    explicit.unwrap_or_else(|| ((height * 117) / 1080).clamp(95, 275))
 }
 
 #[inline]
