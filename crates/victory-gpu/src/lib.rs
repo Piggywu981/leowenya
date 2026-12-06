@@ -191,6 +191,7 @@ mod compilemem;
 pub mod resource;
 pub mod save_share;
 pub mod root;
+pub mod tablefill;
 #[cfg(windows)]
 mod safecopy;
 #[cfg(windows)]

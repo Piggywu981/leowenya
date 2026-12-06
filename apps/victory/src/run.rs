@@ -138,6 +138,13 @@ pub fn run(
         image.base(),
         image.info().image_base
     );
+    // The descriptor table fills, detoured so the layer is told what each
+    // table a draw binds holds (before the title runs: the detour's write
+    // over the functions' first bytes is not atomic).
+    #[cfg(windows)]
+    if let Some(build) = build {
+        crate::hooks::descriptor_tables(build, image.base());
+    }
     let resolver = HleResolver::new(if strict {
         HostPolicy::none()
     } else {

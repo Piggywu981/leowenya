@@ -2836,6 +2836,10 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
         };
         #[cfg(windows)]
         mirror_range(dst, count, step);
+        // The only writes into the title's persistent tables.
+        if kind == VIEWS_KIND {
+            crate::tablefill::written(dst, len);
+        }
     }
 }
 
