@@ -1,0 +1,4 @@
+[build]
+# A0: launcher 与主仓 target 物理隔离但路径收敛，清理时一条命令即可。
+# 主仓 target\debug 已清 38.5GB，launcher target\debug 已清 11.2GB（2026-12-06）。
+target-dir = "../../target/launcher"
