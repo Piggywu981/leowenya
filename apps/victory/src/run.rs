@@ -156,6 +156,14 @@ pub fn run(
         storage.display(),
         title.storage_bytes >> 20
     );
+    // A save the F1 menu staged for import is put in place before the
+    // title runs (nothing staged: only where saves live is told).
+    if let Some(line) = victory_hle::modules::xgamesave::apply_staged_import(
+        &cfg.data_subdir(&format!("{:08X}", title.id))?,
+        title_dir,
+    ) {
+        println!("save           {line}");
+    }
     // The console's fixed drives: the package as `G:`, temporary files `T:`.
     victory_hle::modules::files::mount_at('G', title_dir);
     let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;

@@ -411,6 +411,15 @@ fn take<T>(handle: *mut T) {
     }
 }
 
+/// At start, before the title runs: a save import the F1 menu staged
+/// (`import-pending` in the title's data folder) is put in place, and the
+/// menu is told where saves live. A line for the console when one waited.
+/// (The menu staged it but nothing ever applied it, so its "IMPORT SAVE"
+/// promise never held; this call in the startup path keeps it.)
+pub fn apply_staged_import(data_title_dir: &Path, game_dir: &Path) -> Option<String> {
+    victory_gpu::save_share::start(data_title_dir, game_dir)
+}
+
 impl Provider {
     /// The provider for the only user and `config` (the service
     /// configuration id), under `saves`. An empty id names no
