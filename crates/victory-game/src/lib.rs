@@ -24,6 +24,10 @@ pub struct KnownBuild {
     pub required_files: &'static [RequiredFile],
     /// Checked offsets for the keyboard prompt hook.
     pub key_prompts: prompts::HookOffsets,
+    /// Where the transient table fills and the persistent table objects
+    /// are, for the descriptor-table detours (`victory_gpu::tablefill`).
+    /// None when the build's tables stay undescribed.
+    pub descriptor_tables: Option<DescriptorTables>,
 }
 
 /// A file of the package that the build needs, relative to its folder
@@ -45,6 +49,46 @@ pub struct CodePatch {
     pub rva: u32,
     pub expect: &'static [u8],
     pub write: &'static [u8],
+}
+
+/// A title function to detour.
+#[derive(Debug, Clone, Copy)]
+pub struct Function {
+    /// Its offset in the image.
+    pub rva: usize,
+    /// Its first whole instructions, five bytes or more: what the detour's
+    /// jump displaces. None is a relative branch or a branch's target.
+    pub entry: &'static [u8],
+    /// Offsets in `entry` of the 32-bit displacements of RIP-relative
+    /// operands.
+    pub rip_relative: &'static [usize],
+}
+
+/// What describes the title's descriptor tables to the layer
+/// (`victory_gpu` `tablefill`).
+/// A transient table is filled whole by one of two functions and
+/// bound right after, in the same call on the same thread; the persistent
+/// tables of the global blocks are objects made once at the title's init.
+#[derive(Debug, Clone, Copy)]
+pub struct DescriptorTables {
+    /// `descriptor_table_fill(binding block, layout, table)` (graphics, and
+    /// dispatches on a graphics context) and
+    /// `cctx_descriptor_table_fill_impl` (async compute), the same
+    /// arguments; neither returns a value. Each is reached only through the
+    /// jump of its thunk, and writes every entry the layout names into the
+    /// table, which nothing writes after.
+    pub fills: [Function; 2],
+    /// Offset in the image of `g_desc_global_tables`, `count` pointers to
+    /// the table objects (null until the title's init makes them, and for
+    /// a block whose hash has no layout); of the byte
+    /// `desc_global_tables_create_q` sets when it has made them all; in an
+    /// object, the layout pointer (its low two bits the root table index)
+    /// and the table's address.
+    pub objects: usize,
+    pub count: usize,
+    pub made: usize,
+    pub layout_at: usize,
+    pub table_at: usize,
 }
 
 /// `mov eax, 6; ret`: the upscaler a Series X uses.
@@ -110,6 +154,19 @@ pub const KNOWN_BUILDS: &[KnownBuild] = &[KnownBuild {
         movie_address_builder: prompts::PointerOffset(0x62f_3388),
         string_assign: prompts::CodeOffset(0xeb_ba60),
     },
+    descriptor_tables: Some(DescriptorTables {
+        // Each begins with eight pushes and the frame's allocation; the
+        // first four pushes (r15, r14, r13, r12) are displaced.
+        fills: [
+            Function { rva: 0x4D9_EFD0, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54], rip_relative: &[] },
+            Function { rva: 0x4EE_C8E0, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54], rip_relative: &[] },
+        ],
+        objects: 0x765_0D90,
+        count: 124,
+        made: 0x765_118C,
+        layout_at: 8,
+        table_at: 0x10,
+    }),
 }];
 
 /// What is wrong with a package's required files: those not there, and
