@@ -24,6 +24,8 @@
 #[cfg(windows)]
 pub mod callhook;
 #[cfg(windows)]
+mod detour;
+#[cfg(windows)]
 mod console_insn;
 #[cfg(windows)]
 mod crash;
@@ -52,6 +54,8 @@ pub mod write_sites;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(windows)]
+pub use detour::{DetourError, call_site, call_stub, detour, near_data, patch, replace};
 #[cfg(windows)]
 pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
