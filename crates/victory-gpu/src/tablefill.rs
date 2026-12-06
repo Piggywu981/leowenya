@@ -26,10 +26,6 @@
 //! (`State::table_lists`), which drops a draw that reads a table nothing
 //! described: there is no derivation from title memory to fall back on.
 
-//! shortcut: the description readers (`noted`, `unfilled`, `entries`) are
-//! for the draw adapter, which is not ported yet; allowed dead until it is.
-#![allow(dead_code)]
-
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::OnceLock;
@@ -56,7 +52,9 @@ pub(crate) const SRV: u32 = 0;
 pub(crate) const UAV: u32 = 1;
 pub(crate) const CBV: u32 = 2;
 pub(crate) const CLASS_SHIFT: u32 = 16;
-/// The entry's index in the table.
+/// The entry's index in the table. (For the fuller staged-lists reader,
+// which this adapter is not yet.)
+#[allow(dead_code)]
 pub(crate) const INDEX: u32 = 0xFFFF;
 
 thread_local! {
@@ -258,7 +256,10 @@ fn persistent() -> Option<&'static Persistent> {
     Some(p)
 }
 
-/// The count of writes into persistent table `i` so far.
+/// The count of writes into persistent table `i` so far. (For a reader
+/// that keys standing lists by writes; this adapter re-reads by content
+/// hash instead.)
+#[allow(dead_code)]
 pub(crate) fn writes(i: u32) -> u64 {
     PERSISTENT.get().and_then(|p| p.writes.get(i as usize)).map_or(0, |w| w.load(Relaxed))
 }
@@ -282,7 +283,10 @@ pub(crate) fn written(dst: u64, len: u64) {
     }
 }
 
-/// What is counted of tables' lists, since the start.
+/// What is counted of tables' lists, since the start. (The full census
+/// of the staged-lists reader; this adapter counts fills, builds and
+/// entries only.)
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 #[repr(usize)]
 pub(crate) enum N {

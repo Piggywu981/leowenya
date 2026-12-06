@@ -6011,6 +6011,39 @@ impl State {
         }
     }
 
+    /// A fill table at `table`, if the layer was told one there: the note
+    /// of the calling thread's last fill, else a persistent table. Its
+    /// entries land in `scratch`; dynamic slots come from the primary
+    /// bound heap (a registered title heap, so the slots are given back
+    /// with the list's).
+    fn fill_site(&self, table: u64, scratch: &mut Vec<u32>) -> Option<TableSite<'static>> {
+        use crate::tablefill::{Described, N};
+        let heap_id = self.heaps[0];
+        if heap_id == 0 {
+            return None;
+        }
+        let host = crate::descriptor::heap(heap_id as This).host()?;
+        let described = match crate::tablefill::noted(table) {
+            Some(layout) => Described::Transient(layout),
+            None => crate::tablefill::unfilled(table),
+        };
+        if matches!(described, Described::None) {
+            return None;
+        }
+        scratch.clear();
+        let count = crate::tablefill::entries(described, scratch)?;
+        crate::tablefill::add(
+            if matches!(described, Described::Persistent(_)) {
+                N::BuiltPersistent
+            } else {
+                N::BuiltTransient
+            },
+            1,
+        );
+        crate::tablefill::add(N::Entries, scratch.len() as u64);
+        Some(TableSite::Fill { host, heap_id, table, count: count.max(1) })
+    }
+
     fn table_entry(
         &self,
         list: &HostList,
@@ -6138,10 +6171,17 @@ impl State {
             let slot = group.slot;
             let needs_snapshot = group.has_cbv
                 || match self.roots_ref(compute).get(usize::from(slot)) {
-                    Some(&Root::Table(table)) => self.heap_of(table).is_some_and(|heap| {
-                        heap.host()
-                            .is_some_and(|host| group.needs_snapshot(heap, host.count(), table))
-                    }),
+                    Some(&Root::Table(table)) => match self.heap_of(table) {
+                        Some(heap) => heap.host().is_some_and(|host| {
+                            group.needs_snapshot(heap, host.count(), table)
+                        }),
+                        // Outside every bound heap: a fill table the layer
+                        // was told, or nothing the draw can read. Made
+                        // afresh either way: the build below tells a fill
+                        // table by its note and leaves the rest unbound, as
+                        // before.
+                        None => true,
+                    },
                     _ => false,
                 };
             if needs_snapshot {
@@ -6162,6 +6202,8 @@ impl State {
         #[cfg(feature = "diagnostics")]
         crate::copystat::stage("tables.direct", &mut mark);
         let mut made = Few::default();
+        // A fill table's entries, reused from group to group.
+        let mut fill_entries: Vec<u32> = Vec::new();
         for group in &plan.groups {
             let slot = group.slot;
             if !selected_slot(&fresh, slot) {
@@ -6171,15 +6213,20 @@ impl State {
                 continue;
             };
             let entries = &group.entries;
-            let Some(heap) = self.heap_of(table) else {
+            // Where the table's slots are read from: the bound heap
+            // holding them, or a fill the layer was told (outside every
+            // heap: its span comes from the fill's layout).
+            let site = match self.heap_of(table) {
+                Some(heap) => heap.host().map(|host| TableSite::Heap { heap, host, table }),
+                None => self.fill_site(table, &mut fill_entries),
+            };
+            let Some(site) = site else {
                 continue;
             };
-            if heap.samplers() || (table - heap.start) % 32 != 0 {
+            let host = site.host();
+            if site.samplers() || (table - site.base()) % 32 != 0 {
                 continue;
             }
-            let Some(host) = heap.host() else {
-                continue;
-            };
             let mut selected: Few<u32, 16> = Few::default();
             for index in &group.indexed {
                 let constant = self.user_value(
@@ -6195,10 +6242,15 @@ impl State {
                 selected.sort_unstable();
                 selected.dedup();
             }
-            let n = (group.max_dword / 8).max(selected.last().copied().unwrap_or(0)) + 1;
+            let mut n = (group.max_dword / 8).max(selected.last().copied().unwrap_or(0)) + 1;
+            if let TableSite::Fill { count, .. } = &site {
+                // A shader may index past the entries its list names, but
+                // not past the table the fill wrote.
+                n = n.min(*count);
+            }
             let last = table.checked_add(u64::from(n - 1) * 32);
             if n > crate::descriptor::host::DYNAMIC
-                || last.and_then(|handle| heap.index(handle)).is_none()
+                || last.is_none_or(|handle| !site.contains(handle))
             {
                 once!(slot, n, "fresh descriptor table exceeds the available span");
                 continue;
@@ -6221,7 +6273,7 @@ impl State {
                 stores: STORES.get(),
                 depth: false,
             };
-            let heap_key = (std::ptr::from_ref(heap) as usize, key);
+            let heap_key = (site.heap_id(), key);
             if shared_tables()
                 && !self.fresh_tables.contains_key(&key)
                 && let Some(first) = SharedTables::find(heap_key, host.id())
@@ -6315,7 +6367,7 @@ impl State {
                             readable(list, kind, &view);
                         }
                     }
-                    if let Some(title) = heap.index(table).filter(|first| first + n <= host.count()) {
+                    if let Some(title) = site.title_first(n, host.count()) {
                         for k in 0..n {
                             let read = group.entry(k).is_some() || selected.binary_search(&k).is_ok();
                             if n <= 64 || group.entry(k).is_some() {
@@ -6346,7 +6398,7 @@ impl State {
             let mut constants = false;
             // The title's own slots of this table: what the draw reads of
             // them it brings up to date here, in the dynamic slots.
-            let title_first = heap.index(table).filter(|first| first + n <= host.count());
+            let title_first = site.title_first(n, host.count());
             // They are such a table's, whatever they hold. (Of a big one,
             // which may lie over slots shaders pick by index, only the ones
             // the shader names.)
@@ -6436,7 +6488,7 @@ impl State {
                             host.constant_at(index, &buffer, gpu, size);
                             continue;
                         }
-                        let slot = (std::ptr::from_ref(heap) as usize, index);
+                        let slot = (site.heap_id(), index);
                         let Some((buffer, gpu)) = list.constants_held(address as *const u8, u64::from(size), slot) else {
                             host.make_null(index);
                             continue;
@@ -7636,6 +7688,70 @@ impl ReadyReader {
 }
 
 /// A table made afresh in dynamic slots, in a list ([`State::tables`]).
+/// Where a fresh table's slots are read from.
+enum TableSite<'a> {
+    /// The bound heap holding the table.
+    Heap { heap: &'a crate::descriptor::Heap, host: &'a crate::descriptor::host::HostHeap, table: u64 },
+    /// A fill the layer was told, outside every heap: the table's address
+    /// and slot count, read from the fill's layout.
+    Fill { host: &'a crate::descriptor::host::HostHeap, heap_id: usize, table: u64, count: u32 },
+}
+
+impl TableSite<'_> {
+    fn host(&self) -> &crate::descriptor::host::HostHeap {
+        match self {
+            TableSite::Heap { host, .. } => host,
+            TableSite::Fill { host, .. } => host,
+        }
+    }
+
+    /// The title heap the table's dynamic slots belong to: its own, or
+    /// the primary bound heap for a fill (registered, so the slots are
+    /// given back with the list's).
+    fn heap_id(&self) -> usize {
+        match self {
+            TableSite::Heap { heap, .. } => std::ptr::from_ref(*heap) as usize,
+            TableSite::Fill { heap_id, .. } => *heap_id,
+        }
+    }
+
+    fn samplers(&self) -> bool {
+        match self {
+            TableSite::Heap { heap, .. } => heap.samplers(),
+            TableSite::Fill { .. } => false,
+        }
+    }
+
+    /// What the table's address is measured from for alignment.
+    fn base(&self) -> u64 {
+        match self {
+            TableSite::Heap { heap, .. } => heap.start,
+            TableSite::Fill { table, .. } => *table,
+        }
+    }
+
+    /// Whether `handle` names a slot of the table.
+    fn contains(&self, handle: u64) -> bool {
+        match self {
+            TableSite::Heap { heap, .. } => heap.index(handle).is_some(),
+            TableSite::Fill { table, count, .. } => {
+                handle.wrapping_sub(*table) < u64::from(*count) * 32
+            }
+        }
+    }
+
+    /// The table's first title slot, for what the draw marks a table's.
+    /// None for a fill (outside every heap: nothing to mark).
+    fn title_first(&self, n: u32, host_count: u32) -> Option<u32> {
+        match self {
+            TableSite::Heap { heap, table, .. } => {
+                heap.index(*table).filter(|first| first + n <= host_count)
+            }
+            TableSite::Fill { .. } => None,
+        }
+    }
+}
+
 struct FreshTable {
     first: u32,
     /// The list's epoch ([`HostList::epoch`]) at which all its entries that
