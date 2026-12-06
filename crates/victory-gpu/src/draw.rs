@@ -5666,9 +5666,20 @@ impl State {
                     _ => self.user_value(compute, u.slot, u.root, u.dword),
                 };
                 let _ = write!(text, " u{}={v:#x}", u.index);
-                let index = if u.root == RootType::Table { v / 32 } else { v };
-                if let Some(slot) = views.and_then(|h| h.describe_slot(index)) {
-                    let _ = write!(text, " [heap {index}: {slot}]");
+                if u.root == RootType::Table {
+                    // The slot the draw's own table path resolves
+                    // (`table_entry`): heap-relative, not the handle
+                    // divided by the stride (that pointed past the real
+                    // slot on any heap not starting at zero and printed
+                    // nulls for made slots).
+                    if let Some(heap) = self.heap_of(u64::from(v))
+                        && let (Some(host), Some(index)) = (heap.host(), heap.index(u64::from(v)))
+                        && let Some(slot) = host.describe_slot(index)
+                    {
+                        let _ = write!(text, " [heap {index}: {slot}]");
+                    }
+                } else if let Some(slot) = views.and_then(|h| h.describe_slot(v)) {
+                    let _ = write!(text, " [heap {v}: {slot}]");
                 }
             }
             for (&RootViewBinding { slot, .. }, is_cbv) in stage
