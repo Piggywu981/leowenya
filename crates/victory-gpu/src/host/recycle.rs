@@ -43,9 +43,6 @@ pub(crate) enum Kind {
     Shared = 0,
     /// [`super::Host::upload_buffer`].
     Upload = 1,
-    /// [`super::Host::uav_buffer`]: the card's memory.
-    #[allow(dead_code)]
-    Card = 2,
 }
 
 struct Kept {
@@ -64,9 +61,9 @@ struct Pool {
     bytes: u64,
 }
 
-static POOLS: [Mutex<Pool>; 3] = [const { Mutex::new(Pool { kept: Vec::new(), bytes: 0 }) }; 3];
+static POOLS: [Mutex<Pool>; 2] = [const { Mutex::new(Pool { kept: Vec::new(), bytes: 0 }) }; 2];
 /// Taken again, made (and kept), made and not kept, let go; per kind.
-static COUNTS: [[AtomicU64; 4]; 3] = [const { [const { AtomicU64::new(0) }; 4] }; 3];
+static COUNTS: [[AtomicU64; 4]; 2] = [const { [const { AtomicU64::new(0) }; 4] }; 2];
 
 /// The size a buffer of `size` bytes is made with, or `None`: not recycled.
 pub(crate) fn class(size: u64) -> Option<u64> {
@@ -127,7 +124,7 @@ fn say(kind: Kind) {
     let c = &COUNTS[kind as usize];
     let pool = POOLS[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
     tracing::info!(
-        kind = ["shared", "upload", "card"][kind as usize],
+        kind = ["shared", "upload"][kind as usize],
         again = c[0].load(Relaxed),
         made = c[1].load(Relaxed),
         not_kept = c[2].load(Relaxed),
