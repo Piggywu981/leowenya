@@ -54,10 +54,11 @@ const ABOUT_ROWS: usize = 2;
 /// Rows of when its change takes effect.
 const EFFECT_ROWS: usize = 2;
 
-const PAGE_COUNT: usize = 3;
+const PAGE_COUNT: usize = 4;
 const TAB_PICTURE: usize = 0;
 const TAB_CONTROLS: usize = 1;
 const TAB_UNTESTED: usize = 2;
+const TAB_SAVES: usize = 3;
 
 /// Look sensitivity multiplier presets offered in `F10 -> Controls`.
 const SENS_STEPS: &[f32] = &[
@@ -435,6 +436,10 @@ fn act_on(s: &mut State, act: u32) {
         act_on_controls(s, act);
         return;
     }
+    if page == TAB_SAVES {
+        act_on_saves(s, act);
+        return;
+    }
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&o) = list.get(at) else { return };
@@ -611,6 +616,153 @@ fn apply_control_edit(s: &mut State, row: ControlRow, idx: usize) {
             ));
         }
     }
+}
+
+/// Rows of the `Saves` tab: export the running save, import a shared one.
+#[derive(Clone, Copy, Debug)]
+enum SaveRow {
+    Export,
+    Import,
+}
+
+fn save_rows() -> Vec<SaveRow> {
+    vec![SaveRow::Export, SaveRow::Import]
+}
+
+/// The zips and folders of `Saves` an import can pick, fresh from the disk.
+pub(super) fn save_import_names() -> Vec<String> {
+    leowenya_gpu::save_share::share()
+        .map(|s| leowenya_gpu::save_share::exports(&s))
+        .unwrap_or_default()
+}
+
+/// Zip the running save into `Saves`; a line for the panel.
+pub(super) fn save_export() -> String {
+    use leowenya_gpu::save_share;
+    let (Some(data), Some(share)) = (save_share::data(), save_share::share()) else {
+        return "Save folders not known in this start".to_owned();
+    };
+    let name = format!("save {}", save_share::stamp());
+    match save_share::export(&data, &share, &name) {
+        Ok(to) => {
+            tracing::info!(to = %to.display(), "settings menu: save exported");
+            format!("Exported to Saves: {name}.zip")
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, share = %share.display(), "settings menu: save not exported");
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "Nothing to export: the game has not saved yet"
+            } else {
+                "Export failed: the game folder cannot be written"
+            }
+            .to_owned()
+        }
+    }
+}
+
+/// Stage one of `Saves` for the next start; a line for the panel.
+pub(super) fn save_import(name: &str) -> String {
+    use leowenya_gpu::save_share;
+    let (Some(data), Some(share)) = (save_share::data(), save_share::share()) else {
+        return "Save folders not known in this start".to_owned();
+    };
+    if let Err(e) = save_share::stage(&data, &share, name) {
+        tracing::warn!(error = %e, name, "settings menu: save import not staged");
+        return if e.kind() == std::io::ErrorKind::NotFound {
+            "Import failed: no save in that zip"
+        } else {
+            "Import failed: that zip is damaged or not a save"
+        }
+        .to_owned();
+    }
+    tracing::info!(name, "settings menu: save import staged; put in place at the next start");
+    format!("Staged {name}: restart the game to play it (the replaced save is backed up first)")
+}
+
+fn save_choice_count(row: SaveRow) -> usize {
+    match row {
+        SaveRow::Export => 2,
+        SaveRow::Import => 1 + save_import_names().len(),
+    }
+}
+
+fn save_edit_choice_text(row: SaveRow, idx: usize) -> String {
+    match row {
+        SaveRow::Export => {
+            if idx == 0 {
+                "cancel".to_owned()
+            } else {
+                "export now".to_owned()
+            }
+        }
+        SaveRow::Import => {
+            if idx == 0 {
+                "cancel".to_owned()
+            } else {
+                save_import_names().get(idx - 1).cloned().unwrap_or_default()
+            }
+        }
+    }
+}
+
+fn apply_save_edit(s: &mut State, row: SaveRow, idx: usize) {
+    let msg = match row {
+        SaveRow::Export => {
+            if idx == 0 {
+                return;
+            }
+            save_export()
+        }
+        SaveRow::Import => {
+            if idx == 0 {
+                return;
+            }
+            match save_import_names().get(idx - 1).cloned() {
+                Some(name) => save_import(&name),
+                None => return,
+            }
+        }
+    };
+    println!("saves          menu: {msg}");
+    s.menu.note = Some(msg);
+}
+
+fn act_on_saves(s: &mut State, act: u32) {
+    let rows = save_rows();
+    let at = s.menu.cursor[TAB_SAVES].min(rows.len().saturating_sub(1));
+    let Some(&cur) = rows.get(at) else { return };
+    s.menu.note = None;
+
+    if let Some(e) = s.menu.edit {
+        let n = save_choice_count(cur);
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some((e + n - 1) % n);
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some((e + 1) % n);
+        } else if act & CONFIRM != 0 {
+            s.menu.edit = None;
+            apply_save_edit(s, cur, e);
+        } else if act & BACK != 0 {
+            s.menu.edit = None;
+        }
+        return;
+    }
+
+    if act & UP != 0 {
+        s.menu.cursor[TAB_SAVES] = (at + rows.len() - 1) % rows.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[TAB_SAVES] = (at + 1) % rows.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (TAB_SAVES + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (TAB_SAVES + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        s.menu.edit = Some(0);
+    } else if act & BACK != 0 {
+        close(s);
+        return;
+    }
+    keep_cursor_in_view(s);
 }
 
 fn act_on_controls(s: &mut State, act: u32) {
@@ -807,6 +959,7 @@ fn title_row(page: usize) -> Row {
         leowenya_core::i18n::text("menu.page.picture"),
         leowenya_core::i18n::lookup("menu.page.controls").unwrap_or("Controls"),
         leowenya_core::i18n::text("menu.page.untested"),
+        leowenya_core::i18n::lookup("menu.page.saves").unwrap_or("Saves"),
     ];
     let tabs_width: u16 = page_names
         .iter()
@@ -1014,6 +1167,129 @@ fn show_controls(s: &State) {
     });
 }
 
+fn save_row_info(item: SaveRow) -> (&'static str, String, &'static str, &'static str) {
+    match item {
+        SaveRow::Export => (
+            "Export save",
+            "to Saves".to_owned(),
+            "action",
+            "Zip the running save into Saves beside the game, to send as it is.",
+        ),
+        SaveRow::Import => {
+            let names = save_import_names();
+            let value = if names.is_empty() {
+                "Saves is empty".to_owned()
+            } else if names.len() == 1 {
+                "1 save".to_owned()
+            } else {
+                format!("{} saves", names.len())
+            };
+            (
+                "Import save",
+                value,
+                "restart",
+                "Stage a zip from Saves; it is put in place at the next start (the replaced save is backed up first).",
+            )
+        }
+    }
+}
+
+fn show_saves(s: &State) {
+    let list = save_rows();
+    let at = s.menu.cursor[TAB_SAVES].min(list.len().saturating_sub(1));
+    let top = s.menu.top[TAB_SAVES];
+    let mut rows = Vec::new();
+    rows.push(title_row(TAB_SAVES));
+    rows.push(row(
+        Band::Plain,
+        vec![
+            span(1, "Share saves through Saves beside the game.", Tone::Dim),
+            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+        ],
+    ));
+    rows.push(rule());
+
+    for slot in 0..VISIBLE {
+        let Some(&item) = list.get(top + slot) else {
+            rows.push(row(Band::Plain, Vec::new()));
+            continue;
+        };
+        let selected = top + slot == at;
+        let (label, value, tag, _) = save_row_info(item);
+        let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let mut spans = vec![span(LABEL_AT, label, label_tone)];
+        if selected && let Some(e) = s.menu.edit {
+            spans.push(span(
+                VALUE_AT,
+                format!("< {} >", save_edit_choice_text(item, e)),
+                Tone::Value,
+            ));
+            spans.push(span(WHEN_AT, tag, Tone::Now));
+        } else {
+            spans.push(span(VALUE_AT, value, Tone::Value));
+            spans.push(span(WHEN_AT, tag, Tone::Now));
+        }
+        rows.push(row(
+            if selected {
+                Band::Selected
+            } else {
+                Band::Plain
+            },
+            spans,
+        ));
+    }
+
+    rows.push(rule());
+    let selected_about = list
+        .get(at)
+        .map(|&item| save_row_info(item).3)
+        .unwrap_or("");
+    let mut about = wrap(selected_about, (COLUMNS - 2) as usize);
+    about.resize(ABOUT_ROWS, String::new());
+    for line in about.into_iter().take(ABOUT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+
+    let effect_text =
+        "Export zips the save at once. Import stages a zip; restart the game to play it.".to_owned();
+    let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
+    effect.resize(EFFECT_ROWS, String::new());
+    for line in effect.into_iter().take(EFFECT_ROWS) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Now)]));
+    }
+
+    let max_status = (COLUMNS - 2) as usize;
+    let mut status = s.menu.note.clone().unwrap_or_else(|| {
+        leowenya_gpu::save_share::share()
+            .map(|p| format!("Saves: {}", p.display()))
+            .unwrap_or_else(|| "Save folders not known in this start".to_owned())
+    });
+    if status.len() > max_status {
+        let keep = max_status.saturating_sub(3);
+        let tail: String = status
+            .chars()
+            .rev()
+            .take(keep)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        status = format!("...{tail}");
+    }
+    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
+    rows.push(rule());
+    let hints = if s.menu.edit.is_some() {
+        "Left/Right choose   A/Enter set   B/Esc cancel"
+    } else {
+        "Up/Down move  Left/Right tab  Enter edit  Esc close  F10 hide"
+    };
+    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    overlay::show(Panel {
+        columns: COLUMNS,
+        rows,
+    });
+}
+
 /// The menu as it stands, shown from the next present: the new look, or
 /// the classic panel if it is chosen or the new look cannot be painted.
 fn show(s: &State) {
@@ -1028,6 +1304,10 @@ fn show_classic(s: &State) {
     let page = s.menu.page;
     if page == TAB_CONTROLS {
         show_controls(s);
+        return;
+    }
+    if page == TAB_SAVES {
+        show_saves(s);
         return;
     }
     let list = on_page(s, page);

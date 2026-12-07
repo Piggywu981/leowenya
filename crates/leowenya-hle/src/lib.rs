@@ -67,6 +67,7 @@ pub use leowenya_gpu::tableslots;
 pub use leowenya_gpu::rootsize;
 pub use leowenya_gpu::pager;
 pub use leowenya_gpu::pieces;
+pub use leowenya_gpu::save_share;
 pub use leowenya_gpu::streamed;
 pub use leowenya_gpu::tablefill;
 pub use leowenya_gpu::texevents;

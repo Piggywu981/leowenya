@@ -375,6 +375,13 @@ fn take<T>(handle: *mut T) {
     }
 }
 
+/// At start, before the title runs: a save import the menu staged
+/// (`import-pending` in the title's data folder) is put in place, and the
+/// menu is told where saves live. A line for the console when one waited.
+pub fn apply_staged_import(data_title_dir: &Path, game_dir: &Path) -> Option<String> {
+    leowenya_gpu::save_share::start(data_title_dir, game_dir)
+}
+
 impl Provider {
     /// The provider for the only user and `config` (the service
     /// configuration id), under `saves`. An empty id names no

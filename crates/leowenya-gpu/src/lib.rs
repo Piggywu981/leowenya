@@ -134,6 +134,7 @@ pub mod planes;
 mod stall;
 pub mod streamed;
 pub mod tablefill;
+pub mod save_share;
 mod vmcalls;
 mod watch;
 pub mod wcheap;

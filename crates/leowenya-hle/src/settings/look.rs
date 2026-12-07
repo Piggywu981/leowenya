@@ -51,6 +51,10 @@ pub(super) enum Item {
     Start(usize),
     /// Starts the game again (two presses).
     Restart,
+    /// Zips the running save into `Saves` (two presses).
+    ExportSave,
+    /// Stages one of `Saves` for the next start.
+    ImportSave,
 }
 
 struct Section {
@@ -108,6 +112,10 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale"]),
         ],
     ),
+    (
+        "look.tab.saves",
+        &[("look.section.saves", &["*export_save", "*import_save"])],
+    ),
 ];
 
 /// The untested options' tabs, by their keys.
@@ -160,6 +168,12 @@ fn tabs(s: &State) -> Vec<Tab> {
                             }
                             if k == "*restart" {
                                 return Some(Item::Restart);
+                            }
+                            if k == "*export_save" {
+                                return Some(Item::ExportSave);
+                            }
+                            if k == "*import_save" {
+                                return Some(Item::ImportSave);
                             }
                             if let Some(key) = k.strip_prefix('+') {
                                 return super::extra::start(key).map(Item::Start);
@@ -221,6 +235,7 @@ fn values_of(s: &State, item: &Item) -> Option<(usize, usize)> {
         Item::Start(i) if !super::extra::fixed(i) => Some((super::extra::STARTS[i].values.len(), super::extra::current(s, i))),
         Item::See => Some((menu::SEES.len(), menu::SEES.iter().position(|&v| v == menu::see(s)).unwrap_or(0))),
         Item::Console if !menu::console_fixed() => Some((2, usize::from(menu::series_s(s)))),
+        Item::ImportSave => Some((1 + menu::save_import_names().len(), 0)),
         _ => None,
     }
 }
@@ -258,6 +273,17 @@ fn set_to(s: &mut State, item: Item, to: usize) {
             }
         }
         Item::Restart => {}
+        Item::ExportSave => {}
+        Item::ImportSave => {
+            if to == 0 {
+                return;
+            }
+            if let Some(name) = menu::save_import_names().get(to - 1).cloned() {
+                let msg = menu::save_import(&name);
+                println!("saves          menu: {msg}");
+                s.menu.note = Some(msg);
+            }
+        }
     }
 }
 
@@ -271,6 +297,7 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     let list = rows(&tabs[tab]);
     let at = s.menu.look.row[tab].min(list.len().saturating_sub(1));
     let armed = s.menu.note.as_deref() == Some(t("look.restart.again"));
+    let export_armed = s.menu.note.as_deref() == Some(t("look.saves.export_again"));
     s.menu.note = None;
     // Reset the tab? Yes or no, nothing else.
     if s.menu.look.ask_reset {
@@ -331,6 +358,27 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                     } else if !super::extra::restart() {
                         s.menu.note = Some(t("look.restart.failed").to_owned());
                     }
+                }
+            }
+            Some(Item::ExportSave) => {
+                if act & CONFIRM != 0 {
+                    if !export_armed {
+                        s.menu.note = Some(t("look.saves.export_again").to_owned());
+                    } else {
+                        let msg = menu::save_export();
+                        println!("saves          menu: {msg}");
+                        s.menu.note = Some(msg);
+                    }
+                }
+            }
+            Some(Item::ImportSave) => {
+                if act & CONFIRM == 0 {
+                    return;
+                }
+                if menu::save_import_names().is_empty() {
+                    s.menu.note = Some(t("look.saves.import_empty").to_owned());
+                } else {
+                    s.menu.look.choosing = Some(0);
                 }
             }
             Some(Item::Style) => {
@@ -514,6 +562,34 @@ fn view(s: &State) -> View {
                     dim: false,
                     pending: false,
                 },
+                Item::ExportSave => Line::Row {
+                    label: t("look.saves.export_label").to_owned(),
+                    value: t("look.saves.export_value").to_owned(),
+                    values: vec![t("look.saves.export_value").to_owned()],
+                    control: Control::Choice,
+                    dim: false,
+                    pending: false,
+                },
+                Item::ImportSave => {
+                    let names = menu::save_import_names();
+                    let value = if names.is_empty() {
+                        t("look.saves.import_none").to_owned()
+                    } else if names.len() == 1 {
+                        t("look.saves.import_one").to_owned()
+                    } else {
+                        leowenya_core::i18n::format("look.saves.import_many", &[&names.len()])
+                    };
+                    let mut values = vec![t("look.saves.cancel").to_owned()];
+                    values.extend(names);
+                    Line::Row {
+                        label: t("look.saves.import_label").to_owned(),
+                        value,
+                        values,
+                        control: Control::Choice,
+                        dim: false,
+                        pending: false,
+                    }
+                }
                 Item::Text => Line::Row {
                     label: t("look.text.label").to_owned(),
                     value: t(text_size(s).1).to_owned(),
@@ -618,6 +694,23 @@ fn view(s: &State) -> View {
             Vec::new(),
             Vec::new(),
         ),
+        Some(Item::ExportSave) => (
+            t("look.saves.export_label").to_owned(),
+            t("look.saves.export_about").to_owned(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        Some(Item::ImportSave) => {
+            let names = menu::save_import_names();
+            let mut options = vec![(t("look.saves.cancel").to_owned(), true)];
+            options.extend(names.into_iter().map(|n| (n, false)));
+            (
+                t("look.saves.import_label").to_owned(),
+                t("look.saves.import_about").to_owned(),
+                options,
+                vec![t("look.saves.import_note").to_owned()],
+            )
+        }
         Some(Item::Text) => (
             t("look.text.label").to_owned(),
             t("look.text.about").to_owned(),
