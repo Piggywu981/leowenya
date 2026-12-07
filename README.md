@@ -28,8 +28,13 @@ User data lives outside the repo: `%LOCALAPPDATA%\leowenya\{cache,data}`
 (overridable with `LEOWENYA_CACHE_DIR` / `LEOWENYA_DATA_DIR`). Coming from
 another layer: copy its `data\7952987A\` into the leowenya data dir. The
 shader cache does NOT carry over (keys embed the translator fingerprint);
-it rebuilds itself on first launch — expect one long compile plus high
-memory use, then steady runs.
+it rebuilds itself on first launch.
+
+> **First launch is slow, later launches are fast.** A fresh cache means
+> ~70–80k pipelines translated one by one with LLVM (tens of minutes plus
+> high memory use). Once built (`0 being made` in the log), later boots go
+> straight to the menu. Only a new build that touches the shader
+> translator triggers one full rebuild again.
 
 Run (Series S example; `G:\Leonida\玩GTA6-leowenya.bat` does this in one
 click from a built tree):
