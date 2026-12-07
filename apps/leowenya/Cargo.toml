@@ -1,0 +1,45 @@
+[package]
+name = "leowenya"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+leowenya-core.workspace = true
+leowenya-pe.workspace = true
+leowenya-loader.workspace = true
+leowenya-hle.workspace = true
+leowenya-shader = { workspace = true, features = ["host"] }
+leowenya-game.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+iced-x86.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+leowenya-tracy.workspace = true
+tracing.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "leowenya-core/diagnostics",
+    "leowenya-hle/diagnostics",
+    "leowenya-loader/diagnostics",
+    "leowenya-shader/diagnostics",
+]
+# A Tracy profiler client (`leowenya-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["leowenya-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`leowenya-gpu` `aftermath.rs`, `LEOWENYA_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["leowenya-hle/aftermath"]
+
+[lints]
+workspace = true

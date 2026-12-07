@@ -1,56 +1,56 @@
 @echo off
 setlocal
-title GTA VI - Larp Series S (PlayStation DualSense/DS4)
-set "LARP_ROOT=%~dp0"
-if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
+title GTA VI - Leowenya Series S (PlayStation DualSense/DS4)
+set "LEOWENYA_ROOT=%~dp0"
+if "%LEOWENYA_ROOT:~-1%"=="\" set "LEOWENYA_ROOT=%LEOWENYA_ROOT:~0,-1%"
 
-if not exist "%LARP_ROOT%\game-dir.txt" (
+if not exist "%LEOWENYA_ROOT%\game-dir.txt" (
     echo ERROR: game-dir.txt not found!
     echo Please run 1-Select-Game-Folder.bat first to choose your GTA VI folder.
     pause
     exit /b 1
 )
 
-set /p "LARP_GAME_DIR="<"%LARP_ROOT%\game-dir.txt"
-set "LARP_GAME_DIR=%LARP_GAME_DIR:"=%"
-if "%LARP_GAME_DIR:~-1%"=="\" set "LARP_GAME_DIR=%LARP_GAME_DIR:~0,-1%"
-set "LARP_GAME_EXE=%LARP_GAME_DIR%\game_scarlett_master.exe"
+set /p "LEOWENYA_GAME_DIR="<"%LEOWENYA_ROOT%\game-dir.txt"
+set "LEOWENYA_GAME_DIR=%LEOWENYA_GAME_DIR:"=%"
+if "%LEOWENYA_GAME_DIR:~-1%"=="\" set "LEOWENYA_GAME_DIR=%LEOWENYA_GAME_DIR:~0,-1%"
+set "LEOWENYA_GAME_EXE=%LEOWENYA_GAME_DIR%\game_scarlett_master.exe"
 
-if not exist "%LARP_GAME_EXE%" (
+if not exist "%LEOWENYA_GAME_EXE%" (
     echo ERROR: game_scarlett_master.exe not found at:
-    echo   %LARP_GAME_EXE%
+    echo   %LEOWENYA_GAME_EXE%
     echo Please re-run 1-Select-Game-Folder.bat and pick the correct folder.
     pause
     exit /b 1
 )
 
-if not exist "%LARP_ROOT%\cache" mkdir "%LARP_ROOT%\cache"
-if not exist "%LARP_ROOT%\data" mkdir "%LARP_ROOT%\data"
-if not exist "%LARP_ROOT%\logs" mkdir "%LARP_ROOT%\logs"
-if not exist "%LARP_ROOT%\mods" mkdir "%LARP_ROOT%\mods"
+if not exist "%LEOWENYA_ROOT%\cache" mkdir "%LEOWENYA_ROOT%\cache"
+if not exist "%LEOWENYA_ROOT%\data" mkdir "%LEOWENYA_ROOT%\data"
+if not exist "%LEOWENYA_ROOT%\logs" mkdir "%LEOWENYA_ROOT%\logs"
+if not exist "%LEOWENYA_ROOT%\mods" mkdir "%LEOWENYA_ROOT%\mods"
 
-set "LARP_CACHE_DIR=%LARP_ROOT%\cache"
-set "LARP_DATA_DIR=%LARP_ROOT%\data"
-set "LARP_DLSS_PATH=%LARP_ROOT%\bin\dlss"
-set "LARP_FSR_PATH=%LARP_ROOT%\bin\fsr"
-set "LARP_SHADER_REPLACE=%LARP_ROOT%\bin\shader-replace"
-set "LARP_CONTROLS=pad"
-set "LARP_PROMPTS=playstation"
-set "LARP_DS_TRIGGERS=1"
-set "LARP_KEYBOARD_DRIVING=0"
-set "LARP_DISPLAY_MODE=borderless"
-set "LARP_PRELOAD_THREADS=high"
+set "LEOWENYA_CACHE_DIR=%LEOWENYA_ROOT%\cache"
+set "LEOWENYA_DATA_DIR=%LEOWENYA_ROOT%\data"
+set "LEOWENYA_DLSS_PATH=%LEOWENYA_ROOT%\bin\dlss"
+set "LEOWENYA_FSR_PATH=%LEOWENYA_ROOT%\bin\fsr"
+set "LEOWENYA_SHADER_REPLACE=%LEOWENYA_ROOT%\bin\shader-replace"
+set "LEOWENYA_CONTROLS=pad"
+set "LEOWENYA_PROMPTS=playstation"
+set "LEOWENYA_DS_TRIGGERS=1"
+set "LEOWENYA_KEYBOARD_DRIVING=0"
+set "LEOWENYA_DISPLAY_MODE=borderless"
+set "LEOWENYA_PRELOAD_THREADS=high"
 
-echo Starting GTA VI - Larp (Series S, PlayStation DualSense/DS4)...
-echo Game:     %LARP_GAME_DIR%
+echo Starting GTA VI - Leowenya (Series S, PlayStation DualSense/DS4)...
+echo Game:     %LEOWENYA_GAME_DIR%
 echo Mode:     PlayStation Gamepad (Cross/Circle/Square/Triangle + DualSense triggers)
-echo Data:     %LARP_DATA_DIR%
-echo Cache:    %LARP_CACHE_DIR%
+echo Data:     %LEOWENYA_DATA_DIR%
+echo Cache:    %LEOWENYA_CACHE_DIR%
 echo In-game:  F10 = Settings, F9 = Overlay, F7 = 1st-Person, Alt+Enter = Fullscreen
 echo.
 
-pushd "%LARP_ROOT%"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:LARP_ROOT 'logs') ('larp-seriess-ps-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:LARP_ROOT 'bin\larp.exe') run $env:LARP_GAME_EXE --console series-s --execute 2>&1 | Tee-Object -FilePath $log; exit $LASTEXITCODE"
+pushd "%LEOWENYA_ROOT%"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:LEOWENYA_ROOT 'logs') ('leowenya-seriess-ps-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:LEOWENYA_ROOT 'bin\leowenya.exe') run $env:LEOWENYA_GAME_EXE --console series-s --execute 2>&1 | Tee-Object -FilePath $log; exit $LASTEXITCODE"
 set "RC=%ERRORLEVEL%"
 popd
 if not "%RC%"=="0" pause
