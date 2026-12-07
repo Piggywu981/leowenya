@@ -1,491 +1,132 @@
-# leowenya
+# larp (Community Enhanced Fork)
 
-[![Built with DeepSeek Harness](https://img.shields.io/badge/built%20with-DeepSeek%20Harness-6366F1?logo=deepseek)](https://github.com/deepseek-ai)
-![Agent](https://img.shields.io/badge/maintained%20by-DeepFeiyu%20%F0%9F%90%8B-0EA5E9)
-![Model](https://img.shields.io/badge/model-hy4flash-8B5CF6)
-![Mode](https://img.shields.io/badge/dsh-unrestricted-22C55E)
+A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
+compatibility layer that runs an Xbox Series title natively on Windows from
+files the user supplies.
 
-`leowenya` is an experimental compatibility layer that runs the Xbox Series
-build of a certain game natively on Windows with NVIDIA graphics cards, from
-game files you supply yourself. It is a tuned tree of
-[ztrx](https://github.com/Zettrox/ztrx) and
-[VIctory](https://github.com/Marvisak/VIctory)/victory-fork, with a launcher
-and a set of switches A/B-tested on one machine: an RTX 5070 Laptop 8 GB
-(Blackwell).
-
-This repository holds no game files, code or assets. Running it needs your own
-copy of the game. It is not affiliated with, or endorsed by, the game's
+**This repository contains no game files, code or assets.** You need your own
+copy of the game. It is not affiliated with or endorsed by the game's
 developer or publisher.
 
-## Where it stands on our machine (2026-11-26)
+> **Community & Backup Channel (Fluxer):** Join **[https://fluxer.gg/AIsq2bg7](https://fluxer.gg/AIsq2bg7)** for release announcements, AMD/Linux testing, troubleshooting, and backup updates.
+>
+> **Codeberg Mirror (backup if GitHub is unavailable):** **[https://codeberg.org/gamingwithhomie/larp](https://codeberg.org/gamingwithhomie/larp)** — same code, branches, tags, and release ZIPs (`larp-v1.0.11-windows-nvidia.zip`, `larp-v1.0.11-linux-proton.zip`, `larp-v1.0.11-windows-amd.zip`).
 
-The upstream tree was first validated on an RTX 3050 8 GB; every tune and
-A/B comparison in this fork was done on an RTX 5070 Laptop 8 GB.
+---
 
-| Stage | What we see |
+## Documentation Hub
+
+| Guide | What It Covers |
 |---|---|
-| Boot, first-run screens, intro, credits | work |
-| Prologue | walkable from the cell through the boat chase: cell, cafeteria, robbery, police chase (wanted level, minimap), boat, binoculars |
-| Stability | over 1.5 hours in one session without a crash |
-| Frame rate | menus 30 fps; 1-3 fps in the world (the first run is slower while shaders translate, then they are cached) |
-| Picture | the ambient floor lifts rooms out of pitch black, but lighting is approximate and bright scenes still overexpose (ray tracing does not run yet); some blocky artifacts; boats sit low in the water |
+| **[Releases — Which One Do I Download?](docs/releases.md)** | Stable vs AMD channels, FULL vs UPDATE zips, updating without recompiling shaders, verifying SHA-256 |
+| **[Setup, Quick Start & Save Migration](docs/setup-and-quickstart.md)** | Required `Larp\` folder structure, `nv-profile`, VRAM presets (`series-s` vs `series-x`), laptop iGPU fix, save transfers, AmericasLauncher |
+| **[Troubleshooting, Exit Codes & Crash Offsets](docs/troubleshooting-and-crashes.md)** | Instant fixes for `-2005270523`, `-1073741819` (AMD), `-1073740791` (`WaterTarget`), `-2147483645` (`+0x3e42541`, `+0x247af2d`, etc.) |
+| **[Controls, Mouse & Keyboard, DualSense & Mods](docs/controls-and-input.md)** | Raw Input mouse capture, default PC GTA keys, custom [`controls.example.ini`](docs/controls.example.ini), native DualSense USB/BT, `mods\` loader |
+| **[Community FAQ (Q&A)](docs/faq.md)** | Why RAM/FPS is better (UMA), Ray Tracing & resolution defaults, 5–10 min 8 GB crash fix, Profile Inspector `victory.exe` mistake, building from source |
+| **[CLI & Environment Variables Reference](docs/environment-variables.md)** | Every `larp.exe` command and `LARP_*` environment switch |
 
-Put plainly: **the picture has caught up, the frame rate has not.** Our work
-runs on two tracks at once — getting the image right, and getting frames.
+---
 
-## Recent work
+## Original Stock Source vs. Enhanced Fork
 
-### Wave64 → wave32 lowering for NVIDIA (coolfox `8cc31ab` + ccs03 `980a273` + `f4b48ad`)
+Both the **untouched original `larp` release (`1c2a608`)** and our **Community Enhanced Fork** are preserved in this repository:
 
-The console's 64-lane shaders used to be handed to our 32-lane RTX as 64-lane
-PSOs, which D3D12 refuses with `0x80070057`; their draws were dropped. Three
-ports fix that. `8cc31ab` makes the emitter lower certain wave64 shapes to
-32 lanes correctly (ordered-LDS uniformity, restored constant VGPR lanes,
-a driver active-lane loop, per-lane masks named distinctly), and adds a
-safety gate that refuses to emit a 64-lane PSO on a 32-lane host.
-`980a273` lets specific programs take the wave-wide form or the host wave's
-own first lane, chosen by container hash (six wave-wide hashes and six
-builder first-lane hashes by default, overridable with
-`VICTORY_WAVE_WIDE_ONLY` / `VICTORY_FIRSTLANE_OWN_ONLY`); those two variables
-are folded into the shader-cache key so a changed list cannot reuse old
-translations. The builder's "stays off" warning now names the programs that
-are still missing. `f4b48ad` makes a descriptor read at a join consider the
-EXEC guard of the accessing instruction, so the immediate sampler of a
-guarded path resolves from the live arm (fixes the transmission-prefilter
-program `2da4beb3`).
+| Version | Branch / Release | Direct Source ZIP |
+|---|---|---|
+| **Enhanced Fork (Recommended)** | [`main`](https://github.com/gamingwithhomie/larp/tree/main) / [**Latest Release**](https://github.com/gamingwithhomie/larp/releases/latest) | [Download Enhanced Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/heads/main.zip) |
+| **Original Stock `larp` (`1c2a608`)** | [`stock-original`](https://github.com/gamingwithhomie/larp/tree/stock-original) branch / `v1c2a608-stock-original` git tag (archive — not on the Releases page) | [Download Stock Source (.zip)](https://github.com/gamingwithhomie/larp/archive/refs/tags/v1c2a608-stock-original.zip) |
 
-**Verified on our RTX 5070 Laptop 8 GB (diag build, same world scene, 20
-stable frames), with `tools/wave64-observe.ps1`:** programs refused with
-`0x80070057` went **7 → 0**; programs that do not translate went **1 → 4**
-(the three that still need a lowering — `2da4beb3`, `02384a60`, `6b82bc7d`
-— are now refused by our own gate rather than sent as bad PSOs, plus the
-lane-mask program `f133e35e`); draws dropped per frame in the stable world
-went **1872 → 384 median**. After `f4b48ad` the programs that do not translate
-went **4 → 3** (`2da4beb3` now translates and gets a host pipeline, so its
-transmission draws come back — a picture fix rather than a frame-rate one);
-stable-world dropped draws stayed at ~388 median and frame time at ~2204 ms
-(both within noise). The remaining three (`02384a60`, `6b82bc7d`, `f133e35e`)
-have no published lowering yet. Frame time never improved across these steps
-(2027 → 2119 → 2204 ms, all within noise): the ray-tracing builder is still
-off until its remaining programs run correctly, so the returned draws do not
-yet change the frame rate. Enabling `VICTORY_BVH_BUILDER=1` is a separate
-BVH-correctness line.
+---
 
-The two remaining compute hashes `02384a60` and `6b82bc7d` still say "no
-wave32 lowering" here. We tried coolfox's two `scene_kernel` container-digest
-exceptions (which default those kernels onto the wave-wide form) and measured
-on the card: no change (still three programs that do not translate, no TDR),
-so those digests are not these two programs and the exceptions were reverted.
-They need a different lowering, not a whitelist entry.
+## 5-Step Quick Start
 
-### Textures picked by index upload on a thread of their own (victory-fork `d4a528b`)
+> **Easiest (v1.1.0+):** Download the **FULL** zip from [**Releases**](https://github.com/gamingwithhomie/larp/releases/latest) (`larp-v1.1.0-windows-nvidia-FULL.zip`) — it is the complete ready-to-run `Larp\` folder (`configure.cmd`, `series-s.cmd`, `series-x.cmd`, `bin\larp.exe`, `bin\dlss\`, `bin\fsr\`, `bin\D3D12\`, `bin\shader-replace\`). No separate base/CNF package needed. Extract it, run `configure.cmd` once (point it at your own game folder), then `series-x.cmd` / `series-s.cmd`. The smaller **UPDATE** zip is only for people who already have a working `Larp\` folder (it replaces `bin\larp.exe`).
 
-The pass that brings textures sampled by index up to date used to run on the
-title's recording thread, inside its slice of each frame. It now runs on our
-own thread (`victory-gpu/src/heap_worker.rs`, `VICTORY_HEAP_WORKER=1`, off by
-default; needs `VICTORY_LATE_WAIT`, which `run.ps1` already sets to `3`). The
-worker records its uploads into lists of ours that run ahead of the title's
-lists at submission, and a host slot is given its view only then
-(`HostHeap::publish`), so a shader never sees a texture before its contents
-are queued. A slot the title rewrote meanwhile is left to its own turn. Work
-that a decoration bake needs still runs on the recording thread, for which the
-worker makes way (`VICTORY_BAKE_TEXTURES_MS`). Upstream measured the boat
-mission at 6.2-6.7 world frames/s without it and 8.65-9.53 with it on an RTX
-4070 12 GB. Ported with the local heap-pass and texture-no-wait changes kept
-intact; `cargo check --profile diag -p victory --features diagnostics` is clean.
-**Measured here (2026-11-26, RTX 5070 Laptop 8 GB, diag build, same world
-scene at ~5,000 draws, same cache and tune, 20 stable frames each): the switch
-did not help.** Worker off: median 2027.5 ms/frame; on: 2141.5 ms/frame (within
-noise, slightly slower). The worker's own line shows 1-8 ms of work and 0-4
-slots published a frame: once the first-world texture stream has drained, the
-texture pass is not our bottleneck (the card is only 13-15% busy and preparing
-takes a few ms), so there is little to parallelise. Upstream's +40% was on an
-RTX 4070 at the boat mission where that pass is the wall. The switch therefore
-stays off by default here; it is kept because it is correct and may pay off in
-texture-bound scenes. `-HeapWorker` remains available for A/B; the frame line
-reports the worker's work and publishes per frame under diagnostics.
+1. **Extract the FULL release zip** (or, if updating, extract the UPDATE zip over your existing `Larp\` folder).
+2. **Run `configure.cmd`** and select your unpacked game folder (containing `game_scarlett_master.exe` and `.rpf` files).
+3. **NVIDIA GPUs — Set Shader Heap once** (open **Windows PowerShell as Administrator** and paste one line):
+   ```powershell
+   & "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048
+   ```
+   *(Use `--mb 1024` for 8 GB VRAM cards; no NVIDIA Profile Inspector needed!)*
+4. **Laptops / CPUs with Integrated Graphics:** Go to **Windows Settings > System > Display > Graphics**, add `Larp\bin\larp.exe`, and set it to **High Performance** (your dedicated GPU).
+5. **Launch via `series-s.cmd`** (recommended for 8–12 GB VRAM) or **`series-x.cmd`** (16 GB+ VRAM). **Wait for the shader compilation counter at the top of the window to reach 100%** — keyboard, mouse, and controller input are intentionally held until compilation finishes!
 
-### List calls written down by helper threads (`VICTORY_THIN`) — tried, dropped
+---
 
-The title makes 45,000-60,000 command-list calls a frame and translating each
-inside the call costs ~3.5 us. coolfox (`3a99ee6`) writes the calls' arguments
-into a word stream and has 8 helper threads translate it into lists of ours;
-it measured 75 -> 68 ms on their machine. Ported a reduced form here (word
-stream + 8 helpers, back-list translation, waited for at submit, no submission
-line). **Measured here (2026-11-27, RTX 5070 Laptop 8 GB, release, both arms
-the default launcher switches and guide): recording ms per list call fell ~8%
-(with THIN 0.1295 vs without 0.1407; coolfox's 9% reproduced), it did not
-crash, but the end-to-end frame time did not improve** (~0.43 fps on vs ~0.38-0.67
-off, both swinging 0.3-2.0 in the streaming world), and the submitting thread's
-lock wait was slightly worse (1112 ms on vs 952 ms off). Frame breakdown from
-the acceptance run explains it: ~2203 ms/frame is ~1477 ms on the GPU (67-77%)
-and only ~507 ms CPU preparing, so a CPU-side recording win is a small term and
-the extra submit-side wait cancels it. The full upstream gain also depends on
-its asynchronous submission line (`queue::behind`, a further ~2800 lines this
-tree does not have). The experiment was reverted; `VICTORY_THIN` is not wired
-up here. The world frame is **GPU-bound** — the structural cost of running a
-wave64 title's ray tracing on 32-lane waves — not CPU list recording; no switch
-on the CPU side fixes it.
+## Fast Self-Diagnosis (Most Common Issues)
 
-### Two shader-translation fixes toward translating every used shader (avatarmanz)
+*(Full details and register/offset tables in **[docs/troubleshooting-and-crashes.md](docs/troubleshooting-and-crashes.md)**.)*
 
-avatarmanz reached 25,790 of 25,985 shaders translating (the 195 left are
-unused geometry shaders); the world drops thousands of draws a frame for want
-of a host pipeline when a shader does not translate. Two self-contained fixes
-from that work are now ported:
-- level queries take no array slice (`lower.rs`, avatarmanz `41d3184`,
-  upstream VIctory `13091f6e`): the console code may pass anything there,
-  e.g. an unwritten register; DXIL wants it undefined.
-- one interpolation mode per signature row (`container.rs` `same_mode_per_row`
-  + `shader.rs`, avatarmanz `0dc5d1b`, upstream `13091f6e`): undecided float
-  elements take the row's agreed mode, as the console signature packed them.
-New test `a_row_keeps_one_interpolation_mode` passes; full suite and release
-build clean. A full `translate --list` run over `shaders.rpf` measured
-**26,084 of 26,084 programs translating to IR** (25,889 with resources
-tracked), with DXIL emitted for 14,199/14,247 vertex-pixel, 2,675/2,682
-compute and 8,762/8,765 mesh programs. The 195 failures to track resources
-are the unused geometry shaders; the ~58 that translate but emit no DXIL are
-the `descriptor chosen by control flow` / `read only as data` cases. So world
-draws dropped for want of a host pipeline are a pipeline-creation/refusal
-matter, not missing shader translation.
+| Symptom / Error | Cause & Fix |
+|---|---|
+| **`exit -2005270523`** (`0x887A0005` after loading screen) | **GPU Device Removed.** On NVIDIA, run `& "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048` (or `1024`) from **Admin PowerShell**. On 8–12 GB cards, use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
+| **`exit -1073741819`** (`0xC0000005` on **AMD RX 9060 XT / 9070 / 9070 XT**) | **AMD `amdxc64` shader compiler crash.** Replace `Larp\bin\larp.exe` with [**v2+**](https://github.com/gamingwithhomie/larp/releases/latest) AND **delete the entire `Larp\cache` folder** before launching so broken cached DXIL is rebuilt. |
+| **`exit -1073740791`** (`WaterTarget: no host copy`) | **Wrong GPU or out of VRAM.** Force `Larp\bin\larp.exe` to **High Performance** in Windows Graphics Settings (fixes laptops/iGPUs), launch `series-s.cmd`, and set `stream_budget = 2000` in `options.ini`. |
+| **`exit -2147483645`** (`+0x3e42541` in `crashes.log` after title screen) | **Missing texture DB file.** Verify `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes) exists — incomplete game dumps sometimes omit the `graphics\` subfolder. |
+| **`exit -2147483645`** (`+0x247af2d` at `System Init`, Frame 0) | **Custom output resolution assert.** **Fixed in [v4+](https://github.com/gamingwithhomie/larp/releases/latest)** (`2560x1440`, `1920x1080`, `1664x936`, `1280x720` now launch cleanly via legacy UI layout + 2 MiB-aligned UI pool sizing). On older builds, delete `resolution = ...` from `settings.ini`. |
+| **`Error: no replacement shaders: none of these folders exists`** | You ran `larp.exe` outside the full Larp package. Place `larp.exe` inside **`Larp\bin\`** next to `shader-replace\`, `dlss\`, and `fsr\`, and launch via `series-s.cmd` / `series-x.cmd`. |
+| **Keyboard / Mouse / Controller doesn't respond at startup** | Wait for the pipeline compilation bar at the top of the screen to finish! For DualSense/controllers, also **close Steam and DS4Windows** so they don't hijack the controller. |
+| **Where is `controls.ini`? / How to transfer Darner saves?** | `controls.ini` is optional — copy [`docs/controls.example.ini`](docs/controls.example.ini) to `Larp\controls.ini` to customize keys. For saves, copy **both** `saves\` and `storage\` into `Larp\data\7952987A\` ([guide](docs/setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp)). |
+| **Missing voice audio on phone calls** | **Fixed in [v5+](https://github.com/gamingwithhomie/larp/releases/latest)** — ported `DECODE_CONVERT_OPUS` + `CONVERT_PCM` sample-rate conversion (`xapu.dll`) and XMA2 overlap carry/resume (`acphal.dll`). Update `Larp\bin\larp.exe` to the latest release. |
 
-### Reflections are held to the ambient light (belobug `c3bd561`)
+---
 
-The last write of the title's reflections in a frame (`CS_UpdateHistory`)
-is now held to a part of the surrounding ambient light, so a mirror surface
-with no rays (still water) gets the sky's light instead of going black.
-The `ambient::hold` pass and its `REFLECTED`/`REFLECTIONS` hooks came in with
-the sky-following port but were not wired; this connects them: a
-`ends_reflections` flag on shaders (`pipeline.rs`) and a branch in
-`State::ambient` (`draw.rs`) that holds the reflection UAV. Part of the light
-around, default 0.5 (`VICTORY_AMBIENT_REFLECT`, `0` off). Full suite and
-release build pass. A live run confirmed the picture: the 3D world (a prison
-yard at sunset) renders with correct sky-following light, rim-lit hair,
-glass reflections, readable shadows and no blowout. The `CS_UpdateHistory`
-reflection program did not fire in the scenes captured, so the reflection
-branch itself was not observed live (it is exercised in unit builds).
+## Reporting Bugs (`larp zip-logs`)
 
-### Dynamic descriptor slots: find a free run across the search's start (victory-fork `4d0c634`)
-
-The search for `n` free dynamic slots went from its starting place to the end
-and then from the start up to that place, so a free run lying *across* the
-starting place was seen as two halves and never whole. A table was refused
-with room for it, and the "too long" shortcut then refused every table that
-size until the next release — the same symptom as the missing-pipeline draws
-in the world. The second part now continues past the starting place by `n-1`
-slots. New regression test `a_free_run_across_the_place_the_search_starts_from_is_found`
-holds the old search; full suite and release build pass. Upstream c1c32819.
-
-### Batch the heap pass's buffer refreshes, share a read lock (ccs03 `cd6e283`)
-
-The view-heap buffer pass was the largest CPU bucket in the world
-(357-1231 ms a frame): it refreshes some 4,600 host-copy spans, and each
-`defer_refresh` took the list's lock on its own. Now the spans are collected
-and inserted under one lock (`Shadow::refresh_many` /
-`HostList::defer_refreshes`). The `BUFFERS` table, asked by every recording
-thread for every descriptor, is an `RwLock` with a read fast path: an ask for
-a buffer that already has its copy takes only the read lock, and the write
-lock is used just to register, release or make a copy first use. Ported from
-ccs03. The shadow test suite (28 tests) and the full suite pass; release
-build clean. Its effect on the heap-pass bucket still needs an A/B.
-
-### Slow pipelines stop hogging the compile workers (from avatarmanz `a30829c`)
-
-On a fresh pipeline cache, a few title pipelines take tens of seconds each to
-make. All workers were once busy inside those, while the world's first
-minutes dropped thousands of draws a frame for want of pipelines. Now the
-time each pipeline took is recorded beside the early-pipeline list
-(`slow-pipelines.txt`), and a pipeline known to take over a second is queued
-separately: at most a quarter of the workers make such slow, unrequested
-pipelines, leaving the rest free for the ones a draw actually waits for.
-`VICTORY_PIPELINE_SLOW=0` restores creation order. Ported into
-`pipeline/library.rs` (record/read slow times) and `pipeline/make.rs`
-(separate queue, `slow_limit`, worker accounting). New test
-`pipelines_known_to_take_long_leave_workers_for_the_others` passes; full
-suite and release build clean. Its effect on our cold-cache frames is not
-yet A/B'd.
-
-### The title's idle threads no longer wait for free processors (from avatarmanz `0d065d3`)
-
-Six of the title's threads run at "idle", the streaming pager among them. On
-a PC those threads contend with other programs and our own workers, and a
-thread at "idle" ran about once in four seconds, stalling what waited for it
-(loading was seen 1.1 s late on average, 4.8 s worst). Our HLE `kernel32`
-now implements `SetThreadPriority` and lifts the title's two lowest priority
-classes ("idle" and "lowest") to "below normal"; higher priorities pass
-through unchanged. `VICTORY_TITLE_PRIORITIES=0` leaves them as the title set
-them. Ported from avatarmanz, the current fastest public fork (13-22 fps on
-an RX 7900 XTX by merging several VIctory forks). New HLE test
-`no_title_thread_waits_for_idle_processors` passes; full suite and release
-build clean. Its effect on our frame rate is not yet A/B'd.
-
-### Card-copy compare hashes a piece with 64 threads (ported from victory-fork `5557224`)
-
-The compare of card-resident copies gave each 64 KiB piece one thread that
-walked it 16 bytes at a time — 4,096 sequential loads — so a pass cost the
-time of one piece however few pieces it had, and there are 300-450 hash
-passes and ~100 compare passes a frame. Now thread `t` hashes the steps
-`t, t + 64, ...` and lane 0 folds the 64 lane hashes in lane order. On by
-default (`VICTORY_CARD_HASH_WIDE=0` restores the old form); stored and
-compared hashes use the same form within a process. victory-fork measured
-its own card passes falling from 22-29 ms to 5-9 ms a frame on an RTX 3060.
-Ported into `host.rs` (`CARD_COMPARE_WIDE`, `card_hash_wide`,
-`card_compare_source`, `card_compare_groups` and three call sites). New WARP
-test `warp_card_compare_finds_every_byte_with_skew` checks every one-byte
-change at skewed offsets in both forms; full suite and release build pass.
-
-### Where the world frame actually goes (measured, not yet fixed)
-
-With a correctly built diag binary and no scripted keys, the 3D world is
-reached and its steady frames were measured from the log's fps/ms line:
-**0.2-0.7 fps (1.5-4.5 s/frame)** — far worse than the earlier cutscene-only
-estimate of 2-4 fps. The frame is now **GPU bound**: `on the GPU` is
-1009-2787 ms with the card ~79% busy, while `preparing` is ~120-520 ms and
-`copying back` ~30-705 ms. Between 400 and 4,800 draws a frame are dropped
-for want of a host pipeline. This means the window/gather work (which cuts
-the per-record clamp) helps only at full draw counts, and `INPLACE` (which
-cuts a host-side read) is not the bottleneck here. The next target is the
-GPU time itself; a per-pipeline GPU timing pass is the next diagnostic.
-
-A later A/B with `VICTORY_TEXTURE_NO_WAIT=1` and in-flight fetch off raised
-the world's steady frames to **1.0-3.7 fps (0.27-1.0 s/frame)** — about
-3-5x — and cut `textures` from 28-206 ms to 27-73 ms and `copying back` from
-317-393 ms to 12-177 ms. `on the GPU` fell to 1-169 ms, exposing `heap
-buffers` (the view-heap buffer pass, including texture uploads) at 357-1231 ms
-as the new largest bucket. `VICTORY_TEXTURE_NO_WAIT=1` is now on by default
-(`-NoTextureNoWait` for comparison); in-flight fetch stays as before. A
-per-pipeline GPU timing run showed our own pass timings (~10 ms/frame) do not
-name the title's draws, so the `heap buffers` bucket still needs another
-instrument. The leading public fork (avatarmanz, 16 fps) is on AMD RDNA3
-with native wave64; our NVIDIA 32-lane card emulates the refused programs,
-which is a structural gap no switch closes.
-
-A diagnostics-only split of the `heap buffers` bucket (from the parallel
-wave64-instrumentation worktree) measured where that time goes: in world
-frames it is the **"readying picked host copies" loop** (walking the view heap:
-mirror, spans, eligible list) at 214-916 ms and **texture upload** at
-161-752 ms, while `refresh_many` itself is only 0.6-22 ms and 8k-34k buffer
-slots are looked at. So the two leads are exactly what avatarmanz's
-`VICTORY_SYNC_IN_PLACE` (AVX2 in-place compare of changed heap records) and
-its upload worker address — not the copy itself.
-
-### Indirect light now follows the sky (ported from belobug `4f62c2a`)
-
-The fixed ambient level was the cause of the overexposed picture: the same
-0.6 at noon and at night. It now follows the sky. The title draws a small
-128x128 R16G16B16A16_FLOAT sky-paraboloid image (`ps_sky_paraboloid_reflection`)
-twice a frame; we keep that host copy (`ambient::sky_drawn`, called from the
-draw path when a bound shader draws the sky) and the ambient pass reads its
-mean. The level is `gain * mean^power + least`, with a bluish least so night
-does not go fully black — belobug's measured hand-set levels were 0.07 at
-night, 0.3 at dusk and 1.4 at noon against sky means of 0.001 to 0.65. On by
-default; `VICTORY_AMBIENT_SKY=off` restores the constant, and
-`gain,least,power` tunes it (also live from the ambient file). Ported from
-belobug's `705a2d0`/`e48eb83`/`c3bd561`/`4f62c2a`: `ambient.rs` plus a
-`draws_sky` flag in `pipeline.rs`, the `sky_drawn` call in `draw.rs`, and
-`HostList::transition_copy` in `host.rs`. `ambient_pass_builds` and the full
-suite pass; release build clean. Verified in a live run on this machine: the
-log shows `the sky image the ambient light would follow` and `ambient light
-follows the sky`, and a 3D-world frame of the prologue now has proper dark
-interiors and correctly lit skin/clothes instead of the washed-out picture
-the fixed 0.6 gave.
-
-### Scattered indirect records gathered once per list (ported from victory-fork `465b94f`)
-
-`VICTORY_INDIRECT_GATHER=1` (with windows on) gives a draw whose record misses
-its window a slot in the list's scratch buffer, which the list's prelude fills
-with all such records in one clamp pass — instead of a compute pass of ours in
-front of each such draw. A dispatch, a direct draw, or shaders that may write
-arguments close gathering for that list. The title keeps its mesh records
-scattered up to 33,056 bytes apart in one ~100 MB argument buffer, so a
-window's fixed step cannot serve them; victory-fork measured 10.3 fps in the
-first rooms on an RTX 3090 Ti. Ported into `indirect.rs` (`GatherSet`,
-`gather`, `record_gathers`), `host.rs` (the list's `gather` state, `gather_slot`,
-`gather_close`, prelude and reset/close paths) and `draw.rs` (the switch and
-the gather-on-window-miss path). `run.ps1 -Window -Gather` enables it.
-
-New tests: `gathered_records_must_fit_the_clamp`, and a WARP test proving
-gathered records come out exactly as if clamped one by one (both pass). A live
-A/B on this machine (diag build, warm cache, cutscene scene, ~1,000-4,000
-draws a frame) showed **no measurable difference**: frames 256 to 1024 took
-about 18.2 s both with and without gather (~28 fps by frame-number
-advance). The scene's draw count is far below the 9,000 of victory-fork's
-measurement, so the clamp is not the bottleneck here; gather stays off by
-default and may matter once the world renders at full draw counts.
-
-### Series S profile: the upscaler and interface plane (ported from ccs03)
-
-A large port of ccs03's Series S work, so `--console series-s` can in
-principle render at 1280x720 internally (about 30% cheaper per frame than
-Series X) and fill the display with the title's own upscaler:
-
-- **Title-code patches** (`victory-game`, `victory-loader`, `run.rs`; ccs03 `82270e9`): a known build's code can be patched before mapping, with every expected byte run checked first and a patched copy given its own cache name. One build is registered — `Xbox Series master` (the hash our exe has) — with two patches that make the upscaler choice return 6 (the title's own upscaler) instead of FSR 4, whose output never reached the screen. `VICTORY_TITLE_PATCHES=0` disables them; `VICTORY_TITLE_PATCH=<rva>:<old>:<new>` adds more. Verified: both patches apply on our exe and the build is now identified.
-- **`over.rs`** (new, ccs03 `de1634d`/`fa7e312`/`184ce09`/`c831d8d`): a present's second plane — the title's interface at 3840x2160 in Series S mode — is drawn over the game image as one alpha-blended triangle, so menus and loading screens are not black. `host::present` takes the second plane and `queue::present` finds it (0x48-byte plane descriptions). `over.rs` also holds the FidelityFX upscale stretch.
-- **`ffx.rs`** (new HLE module, ccs03 `f41553f`): the title's `ffxDispatch` import is bound to ours, which turns an upscale dispatch into a plain stretch of the colour input via `list::upscale_stretch`; other dispatches pass to the title's own DLL. `run.rs` wires the binding.
-
-All new unit tests pass: 5 in `over` (stretch stays inside its target, format mapping, overlay pixels) and 2 in `ffx` (description layout, unanswered dispatch errors). **Not yet a working picture:** on our machine a `--console series-s` run still shows black frames and never reaches the world in a short run; the upscale dispatch was not observed to fire. The port compiles, is test-covered and does not affect the default `series-x` path; getting a lit Series S world needs more debugging.
-
-### Guarded views: walk only the dirty gaps (ported from ccs03 `538749f`)
-
-`victory-gpu/src/watch.rs` now keeps the set of clean 64 KiB guard blocks as
-disjoint half-open runs (`CleanBlocks`) instead of one entry per block. A
-refresh used to collect and scan about 150,000 clean entries a frame just to
-find the few dirty ones; a fully clean range is now one lookup, and a mixed
-range visits only the gaps between clean runs. From ccs03 `538749f` (itself
-victory-fork PR 824). Verified here: the new
-`clean_runs_match_per_block_tracking` compares the runs against per-block
-tracking exhaustively over every insert, remove and query, and all 16
-guard/mapping tests pass.
-
-### Driver watch (ported unchanged from victory-fork)
-
-`crates/victory-gpu/src/drvwatch.rs` subscribes to display-driver errors in
-the system event log (from victory-fork `a253706`). In victory-fork's runs,
-every device loss with draw windows on was announced by such an entry 2.7 to
-6.3 seconds ahead; now each is logged as it happens and counted, and the
-**first one turns draw windows off for the rest of the run**, so a driver
-fault costs a slower frame rather than the card. On by default;
-`VICTORY_DRIVER_WATCH=0` opts out. `draw.rs`'s `windows()` checks
-`!drvwatch::tripped()`. Verified on this machine: the EventLog subscription
-is accepted and the trip/count unit test passes.
-
-### Pixel quad reads reach helper lanes at triangle edges
-
-In a pixel program, a quad-local read of another lane now goes through DXIL
-quad operations, including the helper lanes left by a triangle edge or a
-discard. Host wave reads return 0 from helpers, so a hand-made derivative
-took the smallest mip and drew lines along every triangle edge on car paint,
-glass and skin. Ported from upstream `4015a18` and Belobug `03629f3`:
-`helpers_read_for` in `lower.rs`, applied at both quad-local lane-read sites.
-The companion `v_readfirstlane` fix (`0601955` / `f520772`) is in too — a
-helper lane reads its own value, so a waterfall loop no longer spins to its
-limit with a wrong descriptor. New test `pixel_quad_reads_reach_helpers`.
-This is a picture fix, not a frame-rate one.
-
-### Indirect-draw windows, made safe
-
-The clamp shader drops garbage draw records asking for 2^23 vertices or
-instances an instance or more; no mesh of this title is that large. CCS03
-traced the device losses of `VICTORY_INDIRECT_WINDOW` to exactly such
-records: a window charges a clamped record once however often it is drawn,
-so a list of 90 records of 2^24 vertices all ran (1.5 billion vertices in one
-list). The `MOST_DRAW` guard empties them in every path. `run.ps1 -Window`
-exposes the switch and forces in-flight fetch off (the two together also
-lost the device). Still off by default; see the test notes below.
-
-### Texture mip-skip for small cards (commit `ae865f5`)
-
-On cards under 10 GB, host copies of large 2D textures leave out the two
-finest mips (on by default, `VICTORY_TEXTURE_MIP_SKIP=2`): each level dropped
-quarters that texture's card memory, so on 8 GB more textures stay resident
-instead of showing black albedo. The staging reader follows a kept prefix and
-views shift their level indices; copies in and out of such textures are
-refused. From Comet `e82716d`. A/B on our 8 GB card: texture prep fell from
-90-1700 ms to 6-20 ms. `-NoMipSkip` disables it; the trade is a little fine
-detail for residency.
-
-### Indirect light and the tuned launcher
-
-Ray-traced indirect light does not run, so the title's probe resolve writes
-garbage or nothing. `victory-gpu/src/ambient.rs` (commit `a2ee402`, ported
-from Belobug via CCS03 PR24) follows that pass with a small compute shader
-that writes a fixed value (level `0.6`, tint `1.0/0.98/0.94`), which the
-title's own lighting then applies to surfaces. `VICTORY_AMBIENT=<level>` sets
-it (`0` for none); `off` keeps the title's output. It lifts rooms out of
-black, but the light is uniform from every direction and follows neither
-exposure nor geometry; it goes away once ray tracing runs. `run.ps1` loads
-these settings plus the switches A/B-tested on our card (commit `bfd1e92`).
-
-## How the picture caught up
-
-The first room now renders correctly on our machine — walls, textures,
-people, lamps — at 190-450 ms a frame (2-5 fps): the image work caught up,
-the frame rate did not. What got it there, on top of the list below:
-
-- Descriptor records the title copies into its heap as plain bytes are mirrored before every submission (Flyander PR #305, after upstream `86a5ed6`). About 40,000 such records a frame that no call had announced; their host slots were empty or stale.
-- A buffer view that does not start on an element of its host copy gets its own bytes instead of being refused (after `86a5ed6`): 3-6 a frame.
-- Room is kept on the card for the render targets and buffer copies a world makes in its first frame: 98 buffer copies (945 MB) where earlier runs made one, and the processor no longer compares 550-710 MB a frame looking for shader writes (25 MB now).
-- Levels on demand ran on the card for the first time (`VICTORY_LEVELS_ON_DEMAND=1`, still off by default; with AscilCH PR #747's fixes): 3.1 GB not allocated for levels the title does not hold, no device loss.
-- Guarded blocks under storage writes are open by default; 14 more shader programs translate; a program uses first-half interpolation pairs only if it was refused for one (on for every program, 8,551 working pixel programs changed).
-- First processor-side frame cuts: the descriptor sync uses a cheap fingerprint and leaves draw-table slots to their draws (the heap pass fell from 70-220 ms a frame to about 3), and memory the guards already hold is not asked of the write watch (Jonirulah PR #670).
-
-## Bottlenecks and what we tried
-
-- A frame is still 250-380 ms; the card is the limit, mostly the per-record clamp before each of some 6,700 indirect draws a frame.
-- `VICTORY_INDIRECT_WINDOW=1` (PR #220) cut the card's time here from about 100-150 to 35-80 ms a frame, but lost the device twice (once with a card page fault after 160 s). With the `MOST_DRAW` guard and driver watch now in, `run.ps1 -Window` is an A/B switch, still off by default.
-- `VICTORY_CARD_FETCH_INFLIGHT=1` (Jonirulah PR #648, on by default): the copy-back thread's wait fell from 181 ms a frame to 0, but the card got busier, so no gain is claimed; `run.ps1 -NoFetchInflight` turns it off. It must not run together with windows.
-- `VICTORY_LATE_WAIT` / `VICTORY_RELAY`: submissions go ahead of the wait for the card, results land as the card finishes; in a first five-minute run the card's idle time behind the submitting thread fell from about 136 to 30 ms a frame.
-- `VICTORY_INPLACE` (first stage only): opening title memory as a graphics heap so buffers are used in place; a probe confirmed the approach on our GPU.
-- Translated shaders get clean-up passes over the finished module (dead code, constant folding, reuse of values, branch facts); the pack's host instruction count falls by about 43%, worth about 20 ms of GPU time a frame here (`VICTORY_SHADER_OPT=0`).
-- Tried, not kept: PR #220's windows together with in-flight fetch lost the device; an indirect compute pass asks for about 77,500 thread groups in x where one dispatch runs 65,535 (the rest is cut off).
-
-## Memory sync and card memory
-
-- **A write through one view of a physical page is seen by the copies taken through its other views** (`VICTORY_VIEW_GUARD=0` turns it off). The title shows one page at several addresses and a copy was guarded at one of them only. Measured here: 0.8-1.0 million such writes in five minutes, each of which used to leave a copy stale. Since it went in, the first room had its walls in the later frames of four runs out of four (two of five before); its very first shot still comes up without walls in some runs.
-- Kernel reads into title memory are read beside and copied in, so a block guarded again in between no longer fails the read.
-- Storage-layer writes into physical pages are counted where the title maps those pages (10,000-50,000 guarded blocks of copies lay under them in every run) and can open the guards there: `VICTORY_PAGE_WRITES=guards` (off by default; `1`, `slots`, `all` do more).
-- Failed page-destination reads are retried (`VICTORY_DSTORAGE_RETRIES=0` restores the old behaviour).
-- The test card is full from the world's first frame (85-99% of its budget for a whole run; about 26,000 texture copies let go and 3,400 remade in five minutes; 2.8 GB of render targets all in use).
-- Levels on demand (`VICTORY_LEVELS_ON_DEMAND=1`, off by default): a texture takes card memory only for the levels the title holds (2.2-3.0 GB of copies were levels it does not hold). Run on the software adapter so far, not yet on a real card.
-- Refused texture slots are held back a few seconds so a pass reaches the slots behind them (`VICTORY_FULL_CARD_PASS=0`); room can be kept for card copies of title buffers (`VICTORY_CARD_ROOM_FOR_BUFFERS=1`, off).
-
-## Tools and diagnostics
-
-- `victory translate <shader file> --warm all --jobs N` translates every shader ahead of a run, on the CPU only (about 4.5-6.5 minutes here); the cache is keyed on translator source, so a build that does not touch the translator starts warm.
-- `run.ps1 -Profile diag` enables frame capture and scripted keys; `-Window` is the window A/B (and turns in-flight fetch off); `-Window -Gather` adds gathered records; `-NoAmbient`, `-NoTune`, `-NoMipSkip`, `-NoFetchInflight`, `-Guide` each isolate one comparison.
-- Counters, off or diagnostics-only: `VICTORY_MERGE_RACE=1` (title bytes a copy-back was about to overwrite with older values: none in 138,000 copy-backs), `VICTORY_WALLS_TRACE`, `VICTORY_CARD_ACCOUNTING`, and a census of copies the texture sweep never lets go.
-- `VICTORY_DRIVER_WATCH=0` disables the driver watch; `VICTORY_AMBIENT_FILE` (diagnostics builds) hot-tunes ambient's level, colour and shading from a file twice a second.
-
-## Verification notes
-
-- Full `cargo test --workspace`: only four **pre-existing** ray-intersection tests fail (ray tracing is still in development, unrelated to these changes); everything else passes. The window guard, quad/helper fix, driver watch and guard-runs change each have dedicated unit tests, all passing.
-- `cargo build --release -p victory` is clean; the asset-policy check `policy::tests::repository_passes_policy` passes.
-- Live run (2026-11-25, diag build, empty shader cache on first run): with `VICTORY_INDIRECT_WINDOW=1` and in-flight fetch off, the title booted, played its cutscenes and reached the 3D world; 2,000+ frames captured, no device loss, no `crashes.log` entry. The picture is lit and textured (the captures were removed from the repo per the asset policy). The world is still overexposed at the fixed ambient level — a later picture task. A warm-cache frame-rate A/B of windows on/off is still owed.
-
-## Known problems
-
-- Indirect light is a constant, not real bounce light: rooms are no longer pitch black, but shading stays flat and exposure is not followed.
-- The interior of the first gameplay room is sometimes not drawn after the cutscene hands over.
-- With the in-game phone out the world is unlit (black) and the phone is an empty outline; other forks see this too.
-- About 24 GB of memory is in use during play.
-- A few style lints are disabled for this fork in the workspace `Cargo.toml` until newer code is tidied.
-- Many changes are specific to this title and GPU; some are marked `shortcut:` where they approximate console behaviour.
-
-## Running it
-
-Build once, then use `run.ps1`. It keeps the shader cache and saves under
-`%LOCALAPPDATA%\ztrx\cache` and `%LOCALAPPDATA%\ztrx\data` — the folder keeps
-its old `ztrx` name so existing saves and caches still load. **Do not delete
-the data folder to fix a shader problem.** If the game exe is not at the path
-in the script, point `-Game` at your own copy.
+If you hit an issue not covered above, generate a sanitized log archive (your **Windows username is automatically stripped**):
 
 ```powershell
-cargo build --release -p victory
-powershell -ExecutionPolicy Bypass -File run.ps1
-powershell -ExecutionPolicy Bypass -File run.ps1 -Guide -Profile diag  # scripted first-run wizard
-powershell -ExecutionPolicy Bypass -File run.ps1 -Window             # A/B: window clamps
+& "C:\path\to\Larp\bin\larp.exe" zip-logs
 ```
 
-The default is `--console series-x`. `--console series-s` selects the smaller
-internal render profile; its upscaler/interface-plane support is ported but
-not yet producing a lit world here, so treat it as experimental. The known
-build's upscaler patches apply automatically (`VICTORY_TITLE_PATCHES=0` turns
-them off), and `VICTORY_TITLE_PATCH=<rva>:<old hex>:<new hex>,...` adds custom
-ones for other builds.
+Attach the generated `Larp\logs\larp-logs-*.zip` along with your GPU, driver version, CPU, RAM, and launcher (`series-s` / `series-x`) in **[GitHub Issues](https://github.com/gamingwithhomie/larp/issues)** or our **[Fluxer Community Channel](https://fluxer.gg/AIsq2bg7)**.
 
-Requirements: Windows 10/11 x64, an AVX2 CPU, a D3D12 GPU with SM 6.6 and
-mesh shaders (NVIDIA RTX 20 series or newer), the Rust version pinned in
-`rust-toolchain.toml`, and several GiB of Windows commit at startup (if
-`crashes.log` reports error 1455, close other applications or grow the paging
-file).
+---
 
-## Sources and licence
+## What's Added in This Fork
 
-The platform underneath comes from [VIctory](https://github.com/Marvisak/VIctory)
-(Marvisak and contributors), and this tree absorbs fixes from
-[victory-fork](https://github.com/fxceless/victory-fork), ztrx, ccs03,
-Belobug and Comet; their commits and authors remain in the history.
+Features ported from **Darner** (`GPL-3.0-or-later`) and community patches into `larp.exe`:
 
-Tuning, porting and verification in this fork are carried out by **DeepFeiyu 🐋**,
-an agent running on the **hy4flash** model in DeepSeek Harness (dsh,
-unrestricted mode). GPL-3.0-or-later (see `LICENSE`).
+- **Phone Call & Voice Audio Fix (`xapu.dll` + `acphal.dll` + XMA2)** — full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate/pitch conversion, unaligned output safety, `ApuHeapGetState`, and XMA2 overlap-buffer carry/resume so in-game phone calls play cleanly.
+- **Custom Output Resolution Fix (`1440p` / `1080p` / `936p` / `720p`)** — prevents the `System Init` Frame 0 (`+0x247AF2D`) assert when setting custom output resolutions in `settings.ini` or `F10`.
+
+- **v1.1.2** — input batch (#146 pad/KB+M ownership + short taps, #134 opt-in keyboard driving, #136 key-cap prompts in auto, #144 output-size HUD compositing), FG pacing judder fix (#186); AMD/Linux branches add PR #183 wide-heap (2M) lighting/water/facial replacement shaders (``bin\shader-replace\heap-2097152``) — use the UPDATE zip so the new shaders land too.
+- **v1.1.1 Hotfix** — wave64 stall-guard retry fixes the 3 refused lighting pipelines (`CS_CalcRasterClassificationListCounts`) broken since v1.0.10 on 32-lane hosts (NVIDIA + Linux/Proton), faster pipeline prewarm (only previously-used variants), Wine/Proton fixes (worker stack, sparse, guard), Streamline FG backend (opt-in `LARP_FG_BACKEND=streamline`), DittoSR upscaler/frame generator, device-removal diagnostics (`LARP_D3D12_DRED=1`, `LARP_BYTE_VIEWS=0`, `LARP_SHADER_REPLACE=0`). **Note:** shader-translator changes mean one full shader recompile on first launch after updating — after that the cache is reused.
+- **9-Language UI Localisation (`--lang` / `LARP_LANGUAGE` / `F10` Language Menu)** — English, Deutsch, Français, Español, Polski, Português (Brasil), Türkçe, 简体中文, and 繁體中文 with automatic OS language detection and Unicode/CJK overlay rendering (PR #13, #53, #48).
+- **Standalone CPU DSP Reverb (`chad.dll`)** — real partitioned frequency-domain FFT convolution for room/tunnel/environment acoustic reverb instead of dry silence (PR #1).
+- **Opt-in Stutter-Free Pipeline Wait Budget (`LARP_PIPELINE_WAIT_MS=8`)** — caps per-frame graphics pipeline compilation wait so new shaders while driving don't hitch the render thread (PR #3).
+- **Full Mouse & Keyboard Support (`LARP_CONTROLS=auto|mnk|pad`)** — Raw Input (`WM_INPUT`) mouse look, LMB/RMB triggers, MMB/XButton1/XButton2, scroll-wheel cycling, sensitivity/invert options, and custom `controls.ini`.
+- **Native DualSense / DualSense Edge / DualShock 4 HID** (USB & Bluetooth) with rumble, lightbar (`LARP_DS_LIGHTBAR=RRGGBB|off`), and the PS5 build's **adaptive triggers**, light bar colours, R2 vehicle notch, rumble curve and **haptics** (USB), on by default with a PlayStation pad (`LARP_DS_TRIGGERS=0` / `LARP_DS_HAPTICS=0` to turn off).
+- **PlayStation & PC Keyboard Button Prompts** (`LARP_PROMPTS=auto|playstation|keys|xbox`).
+- **Auto NVIDIA Shader Heap Fix (`larp nv-profile`)** — sets `0x001ABC0F` (`1024` or `2048` MiB) via NVAPI without NVIDIA Profile Inspector.
+- **AMD `amdxc64` Crash Fixes** — includes both the DXIL `size_view_handle` non-uniform buffer query fix and automatic skip of `cad3ecfdcdcf2a7d` on AMD GPUs (`LARP_LEAVE_OUT` also supported).
+- **MFGUnlocker Support (`LARP_MFG_UNLOCKER=1`)** — unlocks DLSS Frame Gen / Multi-Frame Gen on RTX 30-series GPUs.
+- **Built-in `mods\` DLL/ASI Loader + Z-ROX Controller Hold (`LARP_TRAINER=1`)**.
+- **Display Mode, Refresh Rate & Dark Title Bar** (`LARP_DISPLAY_MODE=borderless|fullscreen|windowed`, `LARP_DISPLAY_REFRESH=<Hz>`, `LARP_DARK_TITLE=auto|1|0`).
+- **Live Exposure / Brightness Slider (`LARP_EXPOSURE` + `F10` Menu)** (`-2.0` to `+2.0` EV live).
+- **Native HDR10 Output (`LARP_HDR=1`)** (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`).
+- **Startup Hardware & Driver Advisor** + **One-Click Log Packager (`larp zip-logs`)** + **DirectStorage & Preload Thread Tuning** (`LARP_DSTORAGE_WORKERS`, `LARP_DSTORAGE_STAGING_MB`, `LARP_PRELOAD_THREADS`).
+
+---
+
+## Building from Source
+
+Requirements: Windows 10/11 x64, Rust (`1.98+` or latest `stable`), Visual Studio 2022 C++ Build Tools, and Windows 10/11 SDK (`dxc.exe`).
+
+```powershell
+$env:RUSTUP_TOOLCHAIN = 'stable'
+cargo build --release -p larp
+# Then copy target\release\larp.exe into your Larp\bin\ folder!
+```
+
+---
+
+## Credits & License
+
+- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and contributors (`GPL-3.0-or-later`).
+- **[Darner](https://github.com/tyr0nsur/Darner)** and contributors (`GPL-3.0-or-later`) for DualSense HID, button prompts, `nv-profile`, HDR10, exposure, AMD `amdxc64` fixes, and Z-ROX controller hold.
+- **[XCL](https://github.com/ivall/xcl)** by ivall and contributors (`GPL-2.0-only`) as behavioral reference.
+
+Licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
+
