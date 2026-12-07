@@ -1,3 +1,48 @@
+# leowenya
+
+leowenya is a tuned larp-family build: an Xbox Series compatibility layer
+that runs a title natively on Windows from files the user supplies.
+
+- Base: DelusionFix `larp-src` (`d788ce2`, 2026-12-07;
+  <https://github.com/DelusionalWizard/DelusionFix>). Lineage: larp family
+  ← [VIctory](https://github.com/Marvisak/VIctory). Swap notes:
+  `docs/superpowers/specs/2026-12-07-larp-base-design.md`.
+- leowenya's own addition: a Saves tab in the menu (import/export title
+  saves as zip files) plus the `LEOWENYA_SAVE_*` switches.
+- Env prefix is `LEOWENYA_`. Old `LARP_*` variables are silently ignored.
+
+**This repository contains no game files, code or assets.** You need your own
+copy of the game. It is not affiliated with or endorsed by the game's
+developer or publisher.
+
+## leowenya quick start
+
+Build (Windows 10/11 x64, Rust `1.98+`, VS 2022 C++ Build Tools,
+Windows SDK with `dxc.exe`):
+
+```powershell
+cargo build --release -p leowenya
+```
+
+User data lives outside the repo: `%LOCALAPPDATA%\leowenya\{cache,data}`
+(overridable with `LEOWENYA_CACHE_DIR` / `LEOWENYA_DATA_DIR`). Coming from
+another layer: copy its `data\7952987A\` into the leowenya data dir. The
+shader cache does NOT carry over (keys embed the translator fingerprint);
+it rebuilds itself on first launch — expect one long compile plus high
+memory use, then steady runs.
+
+Run (Series S example; `G:\Leonida\玩GTA6-leowenya.bat` does this in one
+click from a built tree):
+
+```powershell
+$env:LEOWENYA_DLSS_PATH = '<Streamline bin dir>'; $env:LEOWENYA_FSR_PATH = '<fsr-sdk dir>'
+.\target\release\leowenya.exe run '<game>\game_scarlett_master.exe' --execute --console series-s
+```
+
+---
+*Base docs below describe the larp-family switches; read `LEOWENYA_*` for
+`LARP_*` and `leowenya.exe` for `larp.exe`.*
+
 # larp (Community Enhanced Fork)
 
 A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
@@ -116,8 +161,8 @@ Requirements: Windows 10/11 x64, Rust (`1.98+` or latest `stable`), Visual Studi
 
 ```powershell
 $env:RUSTUP_TOOLCHAIN = 'stable'
-cargo build --release -p larp
-# Then copy target\release\larp.exe into your Larp\bin\ folder!
+cargo build --release -p leowenya
+# Then copy target\release\leowenya.exe next to shader-replace\, D3D12\ and the SDKs!
 ```
 
 ---
