@@ -53,6 +53,7 @@ mod copyslab;
 pub mod dlss;
 pub mod dlssfg;
 mod drivercache;
+mod memwatch;
 mod gbuffer;
 mod rrdecode;
 pub mod slfg;

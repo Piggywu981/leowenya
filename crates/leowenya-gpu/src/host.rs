@@ -13328,6 +13328,7 @@ impl Meter {
             crate::copyslab::report();
             crate::heaps::ahead_report();
             crate::drivercache::second();
+            crate::memwatch::start();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
             }
