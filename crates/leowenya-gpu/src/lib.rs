@@ -54,6 +54,7 @@ pub mod dlss;
 pub mod dlssfg;
 mod drivercache;
 mod memwatch;
+mod residency;
 mod gbuffer;
 mod rrdecode;
 pub mod slfg;

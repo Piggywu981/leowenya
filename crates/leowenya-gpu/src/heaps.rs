@@ -214,6 +214,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     };
     crate::made::at("heap of placed buffers", HEAP);
     crate::hostmem::heap_of_pieces(kind.place(), HEAP);
+    if kind == Kind::Card {
+        crate::residency::set_heap(device, &heap, crate::residency::Priority::Critical);
+    }
     crate::host::name(&heap, || "a heap of placed buffers".into());
     let mut free = BTreeMap::new();
     if HEAP > len {
@@ -922,7 +925,8 @@ fn ahead_make(kind: Kind) -> bool {
     ahead_add(kind, A_AHEAD + 1, began.elapsed().as_nanos() as u64);
     crate::made::at("heap of placed buffers", HEAP);
     crate::hostmem::heap_of_pieces(kind.place(), HEAP);
-    if kind != Kind::Card {
+    if kind == Kind::Card {
+        crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
     }
     crate::host::name(&heap, || "a heap of placed buffers (made ahead)".into());
     let mut free = BTreeMap::new();
