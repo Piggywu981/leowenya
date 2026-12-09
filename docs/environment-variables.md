@@ -131,3 +131,6 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_REFLEX_SLEEP` | `0`/`off`/`false`/`no` | `1` (on) | Set `0` to skip Reflex pre-tick CPU sleep while keeping Streamline PCL frame markers active for DLSS Frame Generation. |
 | `LARP_HOST_RAM_FLOOR_MB` | `<MB>` | `2048` | System RAM floor (MiB) below which the host background sweep trims idle shadows, staging uploads, and descriptor pools aggressively. |
 | `LARP_KEPT_MAX_MB` | `<MB>` | `512` (`<10 GiB`) / `1024` (`10+ GiB`) | Hard cap on kept mip-texture store bytes (`Store::kept_bytes`) so unreferenced textures cannot hoard gigabytes under the DXGI budget ceiling. |
+| `LEOWENYA_STREAM_AUTO` | `1` | off | With no stream budget asked for, ask a third of the card's memory on cards under 10 GiB, at least 1536 MB (larpcity/larp #1122, #2136). |
+| `LEOWENYA_TEX_BLOCK_MB` | `8..256`, `auto` | `64` (`32` in the 8 GB card mode) | Size of the streamed textures' pool heaps. `auto` picks 32 MB when the card's budget is 8 GiB or less. Smaller heaps go back to the card sooner (larpcity/larp #2073). |
+| `LEOWENYA_ALIAS_RESIDENCY` | `high` | off | Give the alias pool's heaps high residency priority, so the driver evicts them last (larpcity/larp #2073). |

@@ -64,10 +64,44 @@ unsafe extern "C" {
 /// The size of a heap of the pools': textures of up to this are cut from
 /// such heaps (the allocator's own default size for its heaps).
 pub(crate) const BLOCK: u64 = 64 << 20;
+/// The heaps' size in the 8 GB card mode, or with `LEOWENYA_TEX_BLOCK_MB=auto`
+/// on a card whose budget is 8 GiB or less.
 const BLOCK_LOW_VRAM: u64 = 32 << 20;
 
+/// `LEOWENYA_TEX_BLOCK_MB` (larpcity/larp #2073, after #1017 by Doffi4, via
+/// larp-dilih): the size of the pools' heaps in MB (8 to 256), or `auto`:
+/// [`BLOCK_LOW_VRAM`] where the card's budget is 8 GiB or less, else
+/// [`BLOCK`]. Smaller heaps empty, and go back to the card, sooner on a card
+/// that streams near its limit. Out-of-range values: [`BLOCK`].
+fn block_for(asked: Option<&str>, budget: Option<u64>) -> u64 {
+    match asked.map(str::trim) {
+        Some(a) if a.eq_ignore_ascii_case("auto") => {
+            if budget.is_some_and(|b| b != 0 && b <= 8 << 30) { BLOCK_LOW_VRAM } else { BLOCK }
+        }
+        Some(a) => match a.parse::<u64>() {
+            Ok(mb) if (8..=256).contains(&mb) => mb << 20,
+            _ => BLOCK,
+        },
+        None => BLOCK,
+    }
+}
+
+static ACTIVE_BLOCK: OnceLock<u64> = OnceLock::new();
+
+/// The size of a heap of the pools' for this run: `LEOWENYA_TEX_BLOCK_MB` when
+/// set ([`block_for`]), else [`BLOCK_LOW_VRAM`] in the 8 GB card mode and
+/// [`BLOCK`] otherwise. Chosen once, when the allocator is made.
 pub(crate) fn block_size() -> u64 {
-    if crate::cardmem::low_vram() { BLOCK_LOW_VRAM } else { BLOCK }
+    *ACTIVE_BLOCK.get_or_init(|| match std::env::var("LEOWENYA_TEX_BLOCK_MB") {
+        Ok(asked) => block_for(Some(&asked), crate::cardmem::figures().map(|f| f.budget)),
+        Err(_) if crate::cardmem::low_vram() => BLOCK_LOW_VRAM,
+        Err(_) => BLOCK,
+    })
+}
+
+/// [`block_size`] once it was chosen, else [`BLOCK`] (for the memory line).
+pub(crate) fn block_now() -> u64 {
+    ACTIVE_BLOCK.get().copied().unwrap_or(BLOCK)
 }
 
 /// The allocator and its pools (the shim's `Heaps`), kept for the run.
@@ -194,4 +228,25 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
         leowenya_d3d12ma_bytes(allocator.0, &mut all, &mut taken);
     }
     Some([count, pooled, all])
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::{BLOCK, BLOCK_LOW_VRAM, block_for};
+
+    #[test]
+    fn the_heap_size_is_the_default_unless_asked() {
+        assert_eq!(block_for(None, Some(6 << 30)), BLOCK);
+        assert_eq!(block_for(Some("auto"), Some(8 << 30)), BLOCK_LOW_VRAM);
+        assert_eq!(block_for(Some(" AUTO "), Some(6 << 30)), BLOCK_LOW_VRAM);
+        assert_eq!(block_for(Some("auto"), Some((8 << 30) + 1)), BLOCK);
+        assert_eq!(block_for(Some("auto"), Some(0)), BLOCK);
+        assert_eq!(block_for(Some("auto"), None), BLOCK);
+        assert_eq!(block_for(Some("16"), Some(16 << 30)), 16 << 20);
+        assert_eq!(block_for(Some("8"), None), 8 << 20);
+        assert_eq!(block_for(Some("256"), None), 256 << 20);
+        for bad in ["4", "257", "0", "", "lots", "-32"] {
+            assert_eq!(block_for(Some(bad), Some(6 << 30)), BLOCK, "{bad:?}");
+        }
+    }
 }
