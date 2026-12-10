@@ -6809,16 +6809,7 @@ impl Host {
                 });
             }
             if let Some((ref queued, ref buffer)) = heap {
-                for q in queued {
-                    copies.push(CopyRef {
-                        class: CopyClass::Heap,
-                        to: buffer,
-                        from: &q.buffer,
-                        offset: q.offset,
-                        at: q.at,
-                        len: q.len,
-                    });
-                }
+                copies.extend(queued.iter().map(|q| q.copy_to(buffer)));
             }
             self.copy_send_refs(number, &copies);
             drop(copies);
@@ -7038,6 +7029,7 @@ impl Host {
         self.copy_send_refs(number, &refs);
     }
 
+    /// Submits borrowed uploads kept by the caller.
     pub(crate) fn copy_send_refs(&self, number: u64, copies: &[CopyRef<'_>]) {
         let _zone = leowenya_tracy::zone!("copy_send");
         if copies.is_empty() {
