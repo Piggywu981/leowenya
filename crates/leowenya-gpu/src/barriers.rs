@@ -611,6 +611,7 @@ fn layout_name(layout: u32) -> String {
 pub(crate) struct Read {
     /// Entries kept, as global barriers, in the title's order.
     pub(crate) kept: Vec<Global>,
+    seen_globals: crate::host::FastSet<Global>,
     /// Entries dropped: SyncBefore NONE; SyncAfter NONE (SyncBefore not).
     pub(crate) dropped: [u32; 2],
     /// Whether a kept entry orders execute-indirect after it
@@ -789,6 +790,14 @@ impl Read {
         }
         #[cfg(feature = "diagnostics")]
         stats::add(stats::ANY_ACCESS, u64::from(self.any_access));
+    }
+
+    /// Preserve the first occurrence of each effective global barrier.
+    fn dedup_globals(&mut self) {
+        if self.kept.len() > 1 {
+            self.kept.retain(|g| self.seen_globals.insert(*g));
+            crate::host::Reuse::reuse(&mut self.seen_globals);
+        }
     }
 
     /// One texture entry of a group, as a barrier on the texture's host
@@ -1159,6 +1168,7 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         self::read(count, groups, read);
         read.widen();
         read.host_access();
+        read.dedup_globals();
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {
             let recorded = if read.kept.is_empty() && read.textures.is_empty() {
@@ -1743,6 +1753,18 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedup_keeps_distinct_global_barriers_in_order() {
+        let one = Global { sync: [SYNC_COPY, SYNC_COPY], access: [ACCESS_COPY_DEST, ACCESS_COPY_SOURCE] };
+        let other_access = Global { access: [ACCESS_COPY_DEST, ACCESS_COPY_DEST], ..one };
+        let other_sync = Global { sync: [SYNC_ALL, SYNC_COPY], ..one };
+        let mut read = Read { kept: vec![one, other_access, one, other_sync, other_access], ..Read::default() };
+        read.dedup_globals();
+        assert_eq!(read.kept, [one, other_access, other_sync]);
+        read.dedup_globals();
+        assert_eq!(read.kept, [one, other_access, other_sync]);
+    }
 
     #[test]
     fn scoped_copy_barriers_env_defaults_off_and_honors_enable_values() {
