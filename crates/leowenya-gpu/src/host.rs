@@ -310,6 +310,23 @@ fn compact_heap_copies<'a>(copies: &[CopyRef<'a>], heap_start: usize) -> Option<
         return None;
     }
     let chunks = heap_copies::plan(heap.len(), |i| (heap[i].at, heap[i].len))?;
+    // A chunk outside its source copy would submit a copy the batch never
+    // asked for; fall back to the uncompacted copies (saying so once) rather
+    // than let one reach the queue.
+    if chunks.iter().any(|chunk| {
+        chunk.len == 0
+            || heap.get(chunk.copy).is_none_or(|copy| {
+                chunk.skip.checked_add(chunk.len).is_none_or(|end| end > copy.len)
+            })
+    }) {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "heap copy compaction: the plan left its copies; submitting them uncompacted"
+            );
+        }
+        return None;
+    }
     let mut compacted = Vec::with_capacity(other.len() + chunks.len());
     compacted.extend_from_slice(other);
     compacted.extend(chunks.into_iter().map(|chunk| {
