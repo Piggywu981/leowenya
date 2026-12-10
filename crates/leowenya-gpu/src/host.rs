@@ -27,6 +27,8 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 use crate::pipeline::{WindowsIdentity, set_windows_identity};
 
+mod heap_copies;
+
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
 pub(crate) fn pc_state(state: u32) -> u32 {
@@ -205,6 +207,10 @@ static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
+static COPY_PLAN_NS: AtomicU64 = AtomicU64::new(0);
+static COPY_SEND_NS: AtomicU64 = AtomicU64::new(0);
+static COPY_REQUESTS: AtomicU64 = AtomicU64::new(0);
+
 /// What a copy on the copy queue carries (for the counts only).
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -238,6 +244,7 @@ pub(crate) struct CopyUp {
 /// touch joined.
 /// Borrowed equivalent of [`CopyUp`] so callers can submit without cloning
 /// `ID3D12Resource` COM pointers per copy.
+#[derive(Clone, Copy)]
 pub(crate) struct CopyRef<'a> {
     pub(crate) class: CopyClass,
     pub(crate) to: &'a ID3D12Resource,
@@ -290,6 +297,31 @@ fn copy_runs(copies: &[CopyRef<'_>]) -> Vec<Vec<usize>> {
         let c = &copies[i];
         (c.to.as_raw() as usize, c.at, c.len)
     })
+}
+
+/// The fed heap uses one destination, disjoint from the other copies in this
+/// batch. No list can see an intermediate write within the batch.
+fn compact_heap_copies<'a>(copies: &[CopyRef<'a>], heap_start: usize) -> Option<Vec<CopyRef<'a>>> {
+    let (other, heap) = copies.split_at(heap_start);
+    let target = heap.first()?.to.as_raw();
+    if other.iter().any(|copy| copy.to.as_raw() == target)
+        || heap.iter().any(|copy| copy.to.as_raw() != target || copy.offset.checked_add(copy.len).is_none())
+    {
+        return None;
+    }
+    let chunks = heap_copies::plan(heap.len(), |i| (heap[i].at, heap[i].len))?;
+    let mut compacted = Vec::with_capacity(other.len() + chunks.len());
+    compacted.extend_from_slice(other);
+    compacted.extend(chunks.into_iter().map(|chunk| {
+        let copy = heap[chunk.copy];
+        CopyRef {
+            at: copy.at + chunk.skip,
+            offset: copy.offset + chunk.skip,
+            len: chunk.len,
+            ..copy
+        }
+    }));
+    Some(compacted)
 }
 
 #[derive(Default)]
@@ -580,8 +612,20 @@ pub(crate) fn copy_line(frames: f64) {
         return;
     }
     let n = |v: u64| v as f64 / frames;
-    let mb = |v: u64| v as f64 / 1e6 / frames;
-    let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
+    let millions = |v: u64| v as f64 / 1e6 / frames;
+    let class = |k: CopyClass| (n(c[2 * k as usize]), millions(c[2 * k as usize + 1]));
+    if crate::perf_flags::copy_timings() {
+        let planned = millions(COPY_PLAN_NS.swap(0, Ordering::Relaxed));
+        let sent = millions(COPY_SEND_NS.swap(0, Ordering::Relaxed));
+        let requested = n(COPY_REQUESTS.swap(0, Ordering::Relaxed));
+        let recorded = n(c[..COPY_LIST_COUNT].iter().step_by(2).sum());
+        tracing::info!(
+            "copy queue CPU per frame: {planned:.3} ms planning, {sent:.3} ms total planning and submission; \
+             {requested:.1} copies requested, {recorded:.1} recorded, {:.1} lists, {:.3} MB uploaded",
+            n(c[COPY_LIST_COUNT]),
+            millions(c[1..COPY_LIST_COUNT].iter().step_by(2).sum()),
+        );
+    }
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
     tracing::debug!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
@@ -6811,10 +6855,11 @@ impl Host {
                     len: send.len,
                 });
             }
+            let heap_start = copies.len();
             if let Some((ref queued, ref buffer)) = heap {
                 copies.extend(queued.iter().map(|q| q.copy_to(buffer)));
             }
-            self.copy_send_refs(number, &copies);
+            self.copy_send_refs(number, &copies, heap_start);
             drop(copies);
             if !pieces.is_empty() {
                 crate::pieces::sent(&pieces);
@@ -7029,17 +7074,45 @@ impl Host {
                 len: c.len,
             })
             .collect();
-        self.copy_send_refs(number, &refs);
+        self.copy_send_refs(number, &refs, refs.len());
     }
 
     /// Submits borrowed uploads kept by the caller.
-    pub(crate) fn copy_send_refs(&self, number: u64, copies: &[CopyRef<'_>]) {
+    pub(crate) fn copy_send_refs(&self, number: u64, copies: &[CopyRef<'_>], heap_start: usize) {
         let _zone = leowenya_tracy::zone!("copy_send");
-        if copies.is_empty() {
+        let requested = copies.len();
+        if requested == 0 {
             return;
         }
+        let start = crate::perf_flags::copy_timings().then(std::time::Instant::now);
         let opt = crate::perf_flags::opt_copy_batch();
-        let mut runs = copy_runs(copies);
+        let compacted = if requested - heap_start > 1 && crate::perf_flags::heap_copy_compact() {
+            compact_heap_copies(copies, heap_start)
+        } else {
+            None
+        };
+        let (copies, runs) = if let Some(compacted) = &compacted {
+            // The disjoint heap chunks can all go in the first run, even if
+            // other uploads in this batch still overlap each other.
+            let mut runs = copy_runs(&compacted[..heap_start]);
+            if runs.is_empty() {
+                runs.push(Vec::new());
+            }
+            runs[0].extend(heap_start..compacted.len());
+            (compacted.as_slice(), runs)
+        } else {
+            (copies, copy_runs(copies))
+        };
+        let planned = start.map(|start| start.elapsed());
+        self.send_copy_runs(number, copies, runs, opt);
+        if let Some((start, planned)) = start.zip(planned) {
+            COPY_PLAN_NS.fetch_add(planned.as_nanos() as u64, Ordering::Relaxed);
+            COPY_SEND_NS.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            COPY_REQUESTS.fetch_add(requested as u64, Ordering::Relaxed);
+        }
+    }
+
+    fn send_copy_runs(&self, number: u64, copies: &[CopyRef<'_>], mut runs: Vec<Vec<usize>>, opt: bool) {
         if runs.is_empty() {
             return;
         }

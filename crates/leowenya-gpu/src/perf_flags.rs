@@ -1,6 +1,6 @@
 //! Environment-variable feature flags for GPU CPU-overhead optimizations.
-//! Every optimization defaults to ON; set `<FLAG>=0` or `<FLAG>=off` to
-//! disable it for A/B testing without rebuilding.
+//! Established optimizations default to on; set `<FLAG>=0` or `<FLAG>=off`
+//! to disable them for A/B testing without rebuilding.
 
 use std::sync::OnceLock;
 
@@ -29,6 +29,20 @@ pub(crate) fn fast_heap_tables() -> bool {
 pub(crate) fn opt_copy_batch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     env_bool(&ON, "LEOWENYA_OPT_COPY_BATCH", "copy-upload batching & coalescing")
+}
+
+pub(crate) fn heap_copy_compact() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("LEOWENYA_HEAP_COPY_COMPACT").is_some_and(|v| v == "1");
+        tracing::info!(on, "perf: graphics heap copy compaction (LEOWENYA_HEAP_COPY_COMPACT)");
+        on
+    })
+}
+
+pub(crate) fn copy_timings() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LEOWENYA_COPY_TIMINGS").is_some_and(|v| v == "1"))
 }
 
 #[inline]

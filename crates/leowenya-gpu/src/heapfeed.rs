@@ -1692,12 +1692,10 @@ pub(crate) fn take_for_send(number: u64) -> Option<(Vec<Queued>, ID3D12Resource)
 /// pieces taken by `number`. The submission's queue goes behind them where
 /// its lists are sent (`Host::behind_copies`).
 ///
-/// Adapted from DelusionFix 6a59981: _port's `copy_send_refs` has no
-/// `heap_start` parameter, so the borrowed copies go through it directly.
 pub(crate) fn send(host: &crate::host::Host, number: u64) {
     let Some((queued, buffer)) = take_for_send(number) else { return };
     let copies: Vec<_> = queued.iter().map(|q| q.copy_to(&buffer)).collect();
-    host.copy_send_refs(number, &copies);
+    host.copy_send_refs(number, &copies, copies.len());
     drop(copies);
     // A buffer of its own is kept until this submission has finished (its
     // queue ran behind the copy); an arena's piece by its arena.
