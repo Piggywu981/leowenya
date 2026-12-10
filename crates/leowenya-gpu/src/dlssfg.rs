@@ -922,16 +922,30 @@ fn take_due(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant) -> Option<(S
     None
 }
 
-/// At 4×, shifting all three pending deadlines can consume the entire gap
-/// before the next render. Fit them between the first generated frame and the
-/// original title-frame deadline instead.
+/// Schedule within the next title interval. If catch-up just showed the
+/// previous real frame, reserve a slot before the first generated one and
+/// shorten the steps so this real frame still has time to be presented.
+fn schedule_pictures(waiting: &mut VecDeque<(Instant, Shown)>, now: Instant, interval: Duration, each: u32, recovering: bool) {
+    let extra_slot = u32::from(recovering);
+    let step = interval / (each + 1 + extra_slot);
+    for index in (1 - extra_slot)..each {
+        waiting.push_back((now + step * (index + extra_slot), Shown::Generated(index as usize)));
+    }
+    waiting.push_back((now + step * (each + extra_slot), Shown::Kept));
+}
+
+/// Keep the real frame's deadline while recovering or pacing three
+/// generated pictures. Fit the pending pictures into the remaining time
+/// rather than extending the batch into the next title interval.
 fn anchor_deadlines(waiting: &mut VecDeque<(Instant, Shown)>, start: Instant, shift: Duration) {
-    if waiting.len() == 3 {
-        let first = start + shift;
-        let last = waiting.back().unwrap().0;
+    let recovering = matches!(waiting.front(), Some((_, Shown::Generated(0))));
+    if recovering || waiting.len() == 3 {
+        let last = waiting.back().expect("pending pictures").0;
+        let first = (start + shift).min(last);
         let span = last - first;
+        let count = waiting.len() as u32;
         for (i, (at, _)) in waiting.iter_mut().enumerate() {
-            *at = first + span * (i as u32 + 1) / 3;
+            *at = first + span * (i as u32 + 1) / count;
         }
     } else {
         for (at, _) in waiting {
@@ -2011,26 +2025,14 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
-    // The first generated frame now; the others and the title's own at
-    // even steps of its frame time.
-    let step = p.interval / (each + 1);
-    if late {
-        // `catch_up` just showed the previous frame's kept picture now, so
-        // pace `Generated(0)` one step ahead instead of presenting back-to-back.
-        p.anchor = pace_from_made().then_some((p.sent, now));
-        for k in 0..each {
-            p.waiting.push_back((now + step * (k + 1), Shown::Generated(k as usize)));
-        }
-        p.waiting.push_back((now + step * (each + 1), Shown::Kept));
-    } else {
+    // Show the first generated frame immediately unless catch-up just
+    // presented the previous real frame. Queue the rest in either case.
+    if !late {
         p.show(host, Shown::Generated(0));
-        // The steps start when the card has made that picture (`pacer`).
-        p.anchor = pace_from_made().then_some((p.sent, now));
-        for k in 1..each {
-            p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
-        }
-        p.waiting.push_back((now + step * each, Shown::Kept));
     }
+    p.anchor = pace_from_made().then_some((p.sent, now));
+    let interval = p.interval;
+    schedule_pictures(&mut p.waiting, now, interval, each, late);
     drop(presenting);
     WAITING.notify_one();
     true
@@ -2064,14 +2066,12 @@ fn clamp_step(step: Duration) -> Duration {
 
 /// Maximum fence-wait / schedule-shift budget for `pacer()`'s anchor.
 ///
-/// `present()` queues `Shown::Kept` at `interval * each / (each + 1)` after the
-/// title's present, and `pacer()` adds the anchor shift to every waiting entry.
-/// Capping the shift at `interval / (each + 1)` minus a small margin keeps
-/// `Kept` strictly ahead of the next title present at 2x, 3x, and 4x.
-fn anchor_wait_cap(interval: Duration, each: u32) -> Duration {
-    let slot = interval / (each.max(1) + 1);
-    let margin = Duration::from_millis(1).min(slot / 4);
-    slot.saturating_sub(margin)
+/// Bound the wait using the actual deadline of the queued real frame;
+/// recovery uses shorter steps than a normal batch.
+fn anchor_wait_cap(interval: Duration, last: Duration) -> Duration {
+    let slack = interval.saturating_sub(last);
+    let margin = Duration::from_millis(1).min(slack / 4);
+    slack.saturating_sub(margin)
 }
 
 /// The thread that shows the pictures that wait, each at its time.
@@ -2083,18 +2083,16 @@ fn pacer() {
         // The first generated picture not yet made: once the card has made
         // it, the pictures that wait move by the time that took, so that
         // each follows the one before by a whole step. Looked at every half
-        // millisecond; waited for and shifted by at most `anchor_wait_cap`
-        // (`interval / (each + 1) - margin`), so the title's own picture
-        // (`Kept`, queued at `interval * each / (each + 1)`) always stays
-        // strictly ahead of its next present across 2x, 3x, and 4x.
+        // millisecond; the wait and shift are bounded by the real frame's
+        // scheduled slack so a late batch doesn't overrun the next interval.
         if let Some(p) = presenting.as_mut()
             && let Some((value, since)) = p.anchor
         {
             // SAFETY: our fence.
             let made = unsafe { p.fence.GetCompletedValue() } >= value;
             let took = since.elapsed();
-            let each = (p.waiting.len() as u32).max(generated_each()).max(1);
-            let most = anchor_wait_cap(p.interval, each);
+            let last = p.waiting.back().map_or(p.interval, |(at, _)| at.saturating_duration_since(since));
+            let most = anchor_wait_cap(p.interval, last);
             if made || took >= most {
                 p.anchor = None;
                 anchor_deadlines(&mut p.waiting, since, took.min(most));
@@ -2327,7 +2325,7 @@ impl ForStreamline {
 
 #[cfg(test)]
 mod pacing_tests {
-    use super::{Duration, anchor_wait_cap, clamp_step};
+    use super::{Duration, Instant, Shown, VecDeque, anchor_deadlines, anchor_wait_cap, clamp_step, schedule_pictures, take_due};
 
     #[test]
     fn clamp_step_bounds_low_fps_and_spikes() {
@@ -2349,8 +2347,9 @@ mod pacing_tests {
         ] {
             for each in 1..=3 {
                 let step = interval / (each + 1);
-                let cap = anchor_wait_cap(interval, each);
-                let kept_at = step * each + cap;
+                let last = step * each;
+                let cap = anchor_wait_cap(interval, last);
+                let kept_at = last + cap;
                 assert!(
                     kept_at < interval,
                     "each={each} interval={interval:?}: kept_at={kept_at:?} must stay < interval"
@@ -2359,9 +2358,32 @@ mod pacing_tests {
             }
         }
         // Verify concrete 2x caps at 15 FPS and 30 FPS (slot - 1 ms margin).
-        assert_eq!(anchor_wait_cap(Duration::from_millis(66), 1), Duration::from_millis(32));
-        assert_eq!(anchor_wait_cap(Duration::from_millis(34), 1), Duration::from_millis(16));
+        assert_eq!(anchor_wait_cap(Duration::from_millis(66), Duration::from_millis(33)), Duration::from_millis(32));
+        assert_eq!(anchor_wait_cap(Duration::from_millis(34), Duration::from_millis(17)), Duration::from_millis(16));
         // At 4x (each=3), cap stays below 1/4 interval so 4x never overflows the next present.
-        assert_eq!(anchor_wait_cap(Duration::from_millis(64), 3), Duration::from_millis(15));
+        assert_eq!(anchor_wait_cap(Duration::from_millis(64), Duration::from_millis(48)), Duration::from_millis(15));
+    }
+
+    #[test]
+    fn catch_up_reserves_time_before_the_next_title_frame() {
+        let now = Instant::now();
+        let interval = Duration::from_micros(33_333);
+        for each in 1..=3 {
+            let mut waiting = VecDeque::new();
+            schedule_pictures(&mut waiting, now, interval, each, true);
+            assert_eq!(waiting.len(), each as usize + 1);
+            assert!(waiting.front().unwrap().0 > now);
+            let last = waiting.back().unwrap().0;
+            let shift = anchor_wait_cap(interval, last - now);
+            anchor_deadlines(&mut waiting, now, shift);
+            assert_eq!(waiting.back().unwrap().0, last);
+            assert!(last < now + interval);
+            for index in 0..each {
+                let due = waiting.front().unwrap().0;
+                assert!(take_due(&mut waiting, due) == Some((Shown::Generated(index as usize), 0)));
+            }
+            assert!(take_due(&mut waiting, last) == Some((Shown::Kept, 0)));
+            assert!(waiting.is_empty());
+        }
     }
 }

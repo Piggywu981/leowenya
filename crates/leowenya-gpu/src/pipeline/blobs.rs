@@ -520,21 +520,16 @@ pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 
 /// The pipeline named `name`, of `kind`: by `create` with its cached blob
 /// if there is one, else (or if the host refuses it) by `create(None)`,
-/// its blob then queued for the writer. Returned at once in every case.
+/// its blob then queued for the writer. `cache` must be false when the
+/// pipeline's static sampler slots are not stable across runs.
+/// Returned at once in every case.
 pub(crate) fn pipeline(
     name: &str,
     kind: &str,
+    cache: bool,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
-    pipeline_in(store(), name, kind, create, cached_blob)
-}
-
-/// Creates a compute pipeline without reading or writing a blob, with the usual timing and crash labels.
-pub(super) fn uncached_compute(
-    name: &str,
-    create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
-) -> windows::core::Result<ID3D12PipelineState> {
-    pipeline_in(None, name, "compute", create, cached_blob)
+    pipeline_in(cache.then(store).flatten(), name, kind, create, cached_blob)
 }
 
 fn pipeline_in<T>(

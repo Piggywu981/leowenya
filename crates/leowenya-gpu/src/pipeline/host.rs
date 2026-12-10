@@ -662,6 +662,7 @@ fn compute_pipeline(
     desc: &D3D12_COMPUTE_PIPELINE_STATE_DESC,
     name: &str,
     has_static_samplers: bool,
+    cache: bool,
 ) -> windows::core::Result<ID3D12PipelineState> {
     static BYPASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let bypass = has_static_samplers && *BYPASS.get_or_init(|| {
@@ -677,11 +678,7 @@ fn compute_pipeline(
     let create = |cached: Option<&[u8]>| unsafe {
         device.CreateComputePipelineState(&*with_cached(desc, cached, |d, c| d.CachedPSO = c))
     };
-    if bypass {
-        super::blobs::uncached_compute(name, create)
-    } else {
-        super::blobs::pipeline(name, "compute", create)
-    }
+    super::blobs::pipeline(name, "compute", cache && !bypass, create)
 }
 
 /// After the host refused the pipeline of compute program `cs` (`first`): the pipeline
@@ -694,6 +691,7 @@ fn retry_conservative(
     cs: &Shader,
     root: &ID3D12RootSignature,
     root_blob: &[u8],
+    cache: bool,
     first: &windows::core::Error,
 ) -> Option<ID3D12PipelineState> {
     let host = host()?;
@@ -731,7 +729,7 @@ fn retry_conservative(
     let blob = super::blobs::name("compute", root_blob, &[&again.dxil], "conservative");
     let made = match refusal_asked(&cs.hash) {
         Some(true) => Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG)),
-        _ => compute_pipeline(&host.device, &desc, &blob, !again.static_samplers.is_empty()),
+        _ => compute_pipeline(&host.device, &desc, &blob, !again.static_samplers.is_empty(), cache),
     };
     match made {
         Ok(pso) => {
@@ -998,7 +996,7 @@ impl HostPipeline {
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
-            let made = compute_pipeline(&host.device, &desc, &name, !samplers.is_empty());
+            let made = compute_pipeline(&host.device, &desc, &name, !samplers.is_empty(), true);
             // `LEOWENYA_REFUSE_PIPELINES`: the refusal of a driver that will not take it, for tests.
             let made = match refusal_asked(&shaders[0].hash) {
                 Some(_) => Err(windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG)),
@@ -1010,7 +1008,7 @@ impl HostPipeline {
                     super::make::note_graphics_error(&e);
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                     host.log_messages();
-                    retry_conservative(&shaders[0], &root, &root_blob, &e)?
+                    retry_conservative(&shaders[0], &root, &root_blob, true, &e)?
                 }
             };
             tracing::trace!(?shaders, "host pipeline: made");
@@ -1194,6 +1192,7 @@ impl HostPipeline {
                 super::blobs::pipeline(
                     name,
                     "graphics",
+                    true,
                     // SAFETY: the description points at live data; the cached
                     // blob outlives the call.
                     |cached| unsafe {
@@ -1344,6 +1343,7 @@ fn stream_pipeline<S>(
     super::blobs::pipeline(
         name,
         kind,
+        true,
         |cached| match cached {
             // SAFETY: the stream holds whole subobjects pointing at live data.
             None => unsafe { device.CreatePipelineState(&desc) },
