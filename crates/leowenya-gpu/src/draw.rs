@@ -2684,9 +2684,14 @@ impl State {
     ) -> u32 {
         use leowenya_shader::emit::{
             USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
+            USER_ZERO,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
+            return 0;
+        }
+        // Added to the row of every other user-data read (`USER_ZERO`).
+        if kind == USER_ZERO {
             return 0;
         }
         // The pixels of the quad the draw enables ([`State::quad_pipeline`]).
@@ -7113,7 +7118,7 @@ fn readable(
         Some(kept) => kept.placed.as_ref(),
         None => {
             fresh_placed = crate::descriptor::host::placed_texture(view);
-            fresh_placed.as_ref()
+            fresh_placed.as_ref().map(|(view, _pin)| view)
         }
     };
     let view = placed.unwrap_or(view);

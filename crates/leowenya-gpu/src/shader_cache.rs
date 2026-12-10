@@ -82,6 +82,9 @@ fn build() -> &'static [u8; 32] {
             u8::from(leowenya_shader::emit::join_edges()),
             u8::from(leowenya_shader::emit::mad64_carry_dwords()),
         ]);
+        // And whether the host is NVIDIA's, whose graphics stages read user
+        // data at rows the driver cannot know (`leowenya_shader::emit::USER_ZERO`).
+        hash.update(&[u8::from(leowenya_shader::emit::host_nvidia())]);
         // `LEOWENYA_HOST_FLOAT`: the shader cache hashes it, so a warm entry made
         // under another mode must not be reused.
         hash.update(&leowenya_shader::emit::host_float_bits().to_le_bytes());
