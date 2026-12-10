@@ -1022,6 +1022,11 @@ pub fn wait_until_all_made() {
     make::wait_until_all_made();
 }
 
+/// Enables late graphics warmup once the title's render-phase hook is installed.
+pub fn enable_late_drawn() {
+    make::drawn::enable();
+}
+
 /// Before the host device is made (`blobs::prepare_host`).
 pub(crate) fn prepare_host() {
     blobs::prepare_host();

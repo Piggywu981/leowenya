@@ -41,7 +41,7 @@ pub fn use_shader_cache(dir: std::path::PathBuf) {
     leowenya_gpu::shader_cache::use_shader_cache(dir);
 }
 
-pub use leowenya_gpu::pipeline::{save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+pub use leowenya_gpu::pipeline::{enable_late_drawn, save_pipeline_cache, stacks_at_stall, wait_until_all_made};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.
 pub use leowenya_gpu::shader_replace;

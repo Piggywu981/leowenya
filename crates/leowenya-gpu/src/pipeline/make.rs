@@ -1163,20 +1163,31 @@ pub(crate) fn trim_unused() {
     }
 }
 
-/// Hands `p` to the workers unless it is queued or made, or one of its
-/// shaders is skipped (`LEOWENYA_SKIP_PIPELINES`).
-fn queue(p: &Arc<Pending>) {
+/// Schedules `p` for warmup now or after the render phases are built.
+fn queue(p: &Arc<Pending>) -> bool {
     // One made and released already has its blob: its first draw makes it.
-    if p.warmed.load(Ordering::Relaxed) {
-        return;
+    if p.warmed.load(Ordering::Relaxed) || p.shaders.is_empty() || super::skipped_shader(&p.shaders).is_some() {
+        return false;
     }
-    // Only the used ones ([`warm`]): the rest are made at their first draw.
-    if !p.computes() && p.base.is_none() && !is_used(p) {
-        return;
+    if !p.computes() {
+        if let Some(include_bakes) = drawn::include_bakes() {
+            let base = p.base.as_deref().unwrap_or(p);
+            if !include_bakes && base.lasting() {
+                return false;
+            }
+            if previous_draws().contains(base.key()) {
+                if drawn::defer(p) {
+                    return true;
+                }
+            } else if p.base.is_none() && warm() == Warm::Used {
+                return false;
+            }
+        } else if p.base.is_none() && !is_used(p) {
+            return false;
+        }
     }
-    if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
-        start(p, QUEUED);
-    }
+    start(p, QUEUED);
+    true
 }
 
 /// At the title's creation of a pipeline: the one with its key, queued for
@@ -1228,14 +1239,11 @@ fn listed() {
                 continue;
             };
             let p = shared(Pending::new(shaders, listed.graphics()));
-            queue(&p);
-            if !p.computes() && used_keys().is_some() && !p.used.load(Ordering::Relaxed) {
-                // Not used by any run: made at its first draw.
+            if !queue(&p) {
                 continue;
             }
             queued += 1;
-            if p.graphics.is_some() && with_variant.contains(p.key()) {
-                queue(&shared(Pending::quad_of(&p)));
+            if p.graphics.is_some() && with_variant.contains(p.key()) && queue(&shared(Pending::quad_of(&p))) {
                 variants += 1;
             }
         }
@@ -1288,8 +1296,12 @@ fn warm() -> Warm {
 
 /// The keys of the used list under [`Warm::Used`]; `None` otherwise.
 fn used_keys() -> Option<&'static HashSet<String>> {
-    static USED: OnceLock<Option<HashSet<String>>> = OnceLock::new();
-    USED.get_or_init(|| (warm() == Warm::Used).then(|| super::created::keys(super::created::USED))).as_ref()
+    (warm() == Warm::Used).then(previous_draws)
+}
+
+fn previous_draws() -> &'static HashSet<String> {
+    static USED: OnceLock<HashSet<String>> = OnceLock::new();
+    USED.get_or_init(|| super::created::keys(super::created::USED))
 }
 
 /// Whether `p` is to be queued under the used list ([`used_keys`]), and
@@ -1333,6 +1345,55 @@ static AT_PHASES: AtomicBool = AtomicBool::new(false);
 /// ([`wait_until_all_made`]): the world's load.
 static LOADING_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
+pub(super) mod drawn {
+    use super::*;
+
+    static INCLUDE_BAKES: OnceLock<bool> = OnceLock::new();
+    // `None` after the render phases have been built.
+    static DEFERRED: Mutex<Option<Vec<Arc<Pending>>>> = Mutex::new(None);
+
+    pub(crate) fn enable() {
+        if warm() == Warm::Off || std::env::var_os("LEOWENYA_PRELOAD").is_some_and(|v| v != "0") {
+            return;
+        }
+        let mode = std::env::var("LEOWENYA_KEEP_DRAWN").unwrap_or_else(|_| "no-bake".into());
+        let include_bakes = match mode.trim() {
+            "0" | "off" => return,
+            "1" | "all" => true,
+            _ => false,
+        };
+        INCLUDE_BAKES.get_or_init(|| {
+            *DEFERRED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+            tracing::info!(include_bakes, "pipelines: keeping previously drawn graphics pipelines after render phase creation");
+            include_bakes
+        });
+    }
+
+    pub(super) fn include_bakes() -> Option<bool> {
+        INCLUDE_BAKES.get().copied()
+    }
+
+    pub(super) fn defer(p: &Arc<Pending>) -> bool {
+        let mut holding = DEFERRED.lock().unwrap_or_else(|e| e.into_inner());
+        let already = p.used.swap(true, Ordering::Relaxed);
+        let Some(pending) = holding.as_mut() else { return false };
+        if !already {
+            pending.push(p.clone());
+        }
+        true
+    }
+
+    pub(super) fn late() {
+        let pending = DEFERRED.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(pending) = pending {
+            tracing::info!(count = pending.len(), "pipelines: scheduling the deferred graphics warmup");
+            for p in pending {
+                start(&p, QUEUED);
+            }
+        }
+    }
+}
+
 /// Returns when no pipeline is queued or being made: called on the
 /// title's thread where the title itself waits for all its pipeline jobs,
 /// at the end of the routine that builds its render phases
@@ -1347,9 +1408,10 @@ static LOADING_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 /// until the batch is made, the count at the top ([`progress`]).
 pub fn wait_until_all_made() {
     let began = Instant::now();
-    let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
     AT_PHASES.store(true, Ordering::Relaxed);
+    drawn::late();
+    let waiting = WAITING.load(Ordering::Relaxed);
     while WAITING.load(Ordering::Relaxed) > 0 {
         std::thread::sleep(Duration::from_millis(50));
     }
