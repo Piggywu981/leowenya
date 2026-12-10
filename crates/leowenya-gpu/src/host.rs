@@ -13630,11 +13630,19 @@ impl Host {
             }
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-                if !whole {
-                    crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
-                }
-                for plane in &over {
-                    crate::planes::record(self, list, &back, [width, height], format, &plane.0.texture, plane.1, true);
+                let composed = !whole && match &over[..] {
+                    [(ui, viewed, _, _)] => crate::planes::record_composite(
+                        self, list, &back, [width, height], format, (texture, format), (&ui.texture, *viewed),
+                    ),
+                    _ => false,
+                };
+                if !composed {
+                    if !whole {
+                        crate::planes::record(self, list, &back, [width, height], format, texture, format, false);
+                    }
+                    for (plane, viewed, _, _) in &over {
+                        crate::planes::record(self, list, &back, [width, height], format, &plane.texture, *viewed, true);
+                    }
                 }
             }
             let capture = crate::capture::wanted(frame)
