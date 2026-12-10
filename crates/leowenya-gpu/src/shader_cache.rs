@@ -82,6 +82,9 @@ fn build() -> &'static [u8; 32] {
             u8::from(leowenya_shader::emit::join_edges()),
             u8::from(leowenya_shader::emit::mad64_carry_dwords()),
         ]);
+        // `LEOWENYA_HOST_FLOAT`: the shader cache hashes it, so a warm entry made
+        // under another mode must not be reused.
+        hash.update(&leowenya_shader::emit::host_float_bits().to_le_bytes());
         // And whether its waves are all of one size, where the conservative translation
         // leaves the wave-size pin out (`host_shader_conservative`).
         hash.update(&[u8::from(leowenya_shader::emit::pin_droppable(32)), u8::from(leowenya_shader::emit::pin_droppable(64))]);
