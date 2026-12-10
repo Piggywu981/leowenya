@@ -5211,16 +5211,8 @@ fn plan_card_order(runs: &[&HostList]) {
     let mut plan: FastMap<usize, Planned> = PLANNED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     // The buffers the card copies read and write: one list does them all,
     // and a buffer is not both (each stays in one state there).
-    let mut reads: Vec<usize> = Vec::new();
-    let mut writes: Vec<usize> = Vec::new();
-    fn take(reads: &mut Vec<usize>, writes: &mut Vec<usize>, from: &[usize], to: usize) -> bool {
-        if from.iter().any(|f| writes.contains(f) || *f == to) || reads.contains(&to) {
-            return false;
-        }
-        reads.extend(from.iter().copied());
-        writes.push(to);
-        true
-    }
+    let mut reads: FastSet<usize> = FastSet::default();
+    let mut writes: FastSet<usize> = FastSet::default();
     for (n, t) in items.iter().enumerate() {
         match t.kind {
             1 if fill_late() => {
@@ -5311,13 +5303,13 @@ fn plan_card_order(runs: &[&HostList]) {
                     }
                     // One list does the card copies: the source is read
                     // there, each destination written, none both.
-                    let tos: Vec<usize> = std::iter::once(key(&dest)).chain(extra.iter().map(|e| key(&e.0))).collect();
-                    if tos.iter().any(|&to| to == key(&source) || reads.contains(&to)) || writes.contains(&key(&source)) {
+                    let from = key(&source);
+                    let destinations = || std::iter::once(key(&dest)).chain(extra.iter().map(|e| key(&e.0)));
+                    if writes.contains(&from) || destinations().any(|to| to == from || reads.contains(&to)) {
                         return Err("its copies meet another card copy of the list");
                     }
-                    for &to in &tos {
-                        take(&mut reads, &mut writes, &[key(&source)], to);
-                    }
+                    reads.insert(from);
+                    writes.extend(destinations());
                     Ok(Planned::Copy(source, dest, src, len, extra))
                 })();
                 #[cfg(feature = "diagnostics")]
@@ -5346,7 +5338,6 @@ fn plan_card_order(runs: &[&HostList]) {
                     // closed to its refreshes until this flight lands, so the
                     // CPU writes nothing there that the card copy wrote.
                     let mut pieces = Vec::new();
-                    let mut sources = Vec::new();
                     for &(o, a, b) in by_copy.iter().filter(|&&(o, a, b)| o != mine && a < to && from < b) {
                         let (a, b) = (a.max(from), b.min(to));
                         if o == 0 {
@@ -5362,12 +5353,14 @@ fn plan_card_order(runs: &[&HostList]) {
                         if shaders_write(mine, usize::MAX, a, b) {
                             return Err("its own shaders write those bytes in this submission");
                         }
-                        sources.push(o);
                         pieces.push((source, a, b));
                     }
-                    if !take(&mut reads, &mut writes, &sources, mine) {
+                    let sources = || pieces.iter().map(|piece| key(&piece.0));
+                    if reads.contains(&mine) || sources().any(|from| from == mine || writes.contains(&from)) {
                         return Err("its copies meet another card copy of the list");
                     }
+                    reads.extend(sources());
+                    writes.insert(mine);
                     Ok(Planned::Refresh(pieces))
                 })();
                 #[cfg(feature = "diagnostics")]
@@ -7821,36 +7814,29 @@ impl Host {
         use std::sync::Arc;
         // The ranges this submission's shaders may write, per copy.
         let mut declared: Vec<(Arc<crate::shadow::Shadow>, Vec<(usize, usize)>)> = Vec::new();
+        let mut by_copy: FastMap<usize, usize> = FastMap::default();
+        let mut declare = |shadow: &Arc<crate::shadow::Shadow>, range: (usize, usize)| {
+            if !shadow.carded() {
+                return;
+            }
+            let slot = *by_copy.entry(Arc::as_ptr(shadow) as usize).or_insert_with(|| {
+                declared.push((shadow.clone(), Vec::new()));
+                declared.len() - 1
+            });
+            let ranges = &mut declared[slot].1;
+            if !ranges.contains(&range) {
+                ranges.push(range);
+            }
+        };
         for list in runs {
             for step in &list.deferred().copies {
-                if let Step::GpuWrite(shadow, address, len) = step
-                    && shadow.carded()
-                {
-                    let range = (*address, *address + *len);
-                    match declared.iter_mut().find(|(s, _)| Arc::ptr_eq(s, shadow)) {
-                        Some((_, ranges)) => {
-                            if !ranges.contains(&range) {
-                                ranges.push(range);
-                            }
-                        }
-                        None => declared.push((shadow.clone(), vec![range])),
-                    }
+                if let Step::GpuWrite(shadow, address, len) = step {
+                    declare(shadow, (*address, *address + *len));
                 }
             }
             // What the list's card copies write ([`copy_late`]).
             for (shadow, address, len) in list.card_declared.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-                if !shadow.carded() {
-                    continue;
-                }
-                let range = (*address, *address + *len);
-                match declared.iter_mut().find(|(s, _)| Arc::ptr_eq(s, shadow)) {
-                    Some((_, ranges)) => {
-                        if !ranges.contains(&range) {
-                            ranges.push(range);
-                        }
-                    }
-                    None => declared.push((shadow.clone(), vec![range])),
-                }
+                declare(shadow, (*address, *address + *len));
             }
         }
         // The compute flights in the air the sends below go behind
@@ -7859,15 +7845,17 @@ impl Host {
         // the queue is held, which the line's lock must not be taken under.
         let air = self
             .flights(crate::queues::COMPUTE, 0, |flights, waited| {
-                let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
-                let latest = live.last()?.0;
+                let latest = flights.iter().rfind(|f| f.0 > waited)?.0;
                 let mut named: Option<FastSet<usize>> = Some(FastSet::default());
-                for (_, t) in &live {
+                for (_, t) in flights.iter().filter(|f| f.0 > waited) {
                     match (t, named.as_mut()) {
                         (Some(t), Some(n)) => n.extend(
                             t.held.iter().chain(t.reads.keys()).chain(t.writes.keys()).chain(t.steps.keys()).chain(t.card.iter()).copied(),
                         ),
-                        _ => named = None,
+                        _ => {
+                            named = None;
+                            break;
+                        }
                     }
                 }
                 Some((latest, named))
@@ -8576,7 +8564,7 @@ impl Host {
                     return false;
                 }
                 // Pieces (copy, number) the compare flagged, with their ticket.
-                let mut tickets: std::collections::HashMap<(usize, u32), u32> = std::collections::HashMap::new();
+                let mut tickets: FastMap<(usize, u32), u32> = FastMap::default();
                 let mut flags: Vec<(usize, u32, bool)> = Vec::new();
                 for r in &plan.ranges {
                     let copy = Arc::as_ptr(&r.shadow) as usize;
@@ -9675,17 +9663,19 @@ impl Host {
         let mut ends: Vec<usize> = Vec::new();
         let mut groups_of: Vec<usize> = Vec::with_capacity(runs.len());
         let any_waits = PLANNED.with(|p| p.borrow().values().any(|v| matches!(v, Planned::Wait(..))));
+        let mut waits: Vec<(usize, usize)> = Vec::new();
         for (i, list) in runs.iter().enumerate() {
             crate::submitzones::to(crate::submitzones::Place::Steps);
             // Fills of this list to be done on the CPU once the flights
             // that write their bytes have landed ([`fill_late`]): waited
             // for here, with no list's steps under way.
             if any_waits {
-                let waits: Vec<(usize, usize)> = PLANNED.with(|p| {
-                    p.borrow().values().filter_map(|v| match v {
+                waits.clear();
+                PLANNED.with(|p| {
+                    waits.extend(p.borrow().values().filter_map(|v| match v {
                         &Planned::Wait(l, a, b) if l == i => Some((a, b)),
                         _ => None,
-                    }).collect()
+                    }))
                 });
                 if !waits.is_empty() {
                     let met = |line: &Line| waits.iter().any(|&(a, b)| touches(&line.written, a, b));
@@ -9881,29 +9871,19 @@ impl Host {
             };
             let back = declared_writes(runs);
             let closed = closed_ranges(runs);
-            let backs: Vec<(usize, usize)> = runs
-                .iter()
-                .flat_map(|l| {
-                    l.deferred()
-                        .backs
-                        .iter()
-                        .filter(|&&(_, _, [row, rows, _])| row > 0 && rows > 0)
-                        .map(|&(_, at, [row, rows, pitch])| {
-                            let span = rows.saturating_sub(1).saturating_mul(pitch).saturating_add(row);
-                            (at, at.saturating_add(span))
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect();
             // Each write counts from the signal behind its list's group.
-            let writes = runs
-                .iter()
-                .zip(&groups_of)
-                .flat_map(|(l, &group)| {
-                    let mark = marks.get(group).copied().unwrap_or(fence);
-                    l.deferred().writes.iter().map(|&(at, what, bytes)| (at, what, bytes, mark)).collect::<Vec<_>>()
-                })
-                .collect();
+            let (mut backs, mut writes) = (Vec::new(), Vec::new());
+            for (l, &group) in runs.iter().zip(&groups_of) {
+                let deferred = l.deferred();
+                backs.extend(deferred.backs.iter().filter_map(|&(_, at, [row, rows, pitch])| {
+                    (row > 0 && rows > 0).then(|| {
+                        let span = rows.saturating_sub(1).saturating_mul(pitch).saturating_add(row);
+                        (at, at.saturating_add(span))
+                    })
+                }));
+                let mark = marks.get(group).copied().unwrap_or(fence);
+                writes.extend(deferred.writes.iter().map(|&(at, what, bytes)| (at, what, bytes, mark)));
+            }
             SUBMISSION_US[0].fetch_add((prepared - started).saturating_sub(settled).as_micros() as u64, Ordering::Relaxed);
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
