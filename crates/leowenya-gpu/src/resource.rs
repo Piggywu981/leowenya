@@ -1302,13 +1302,13 @@ fn evented_from_creation(this: This, kind: Creation) {
     }
     let address = r.data() as u64;
     let size = footprint(&r.desc).map_or(0, |f| f.size);
-    let placed: Vec<usize> = PLACED_TEXTURES
+    let placed: Vec<_> = PLACED_TEXTURES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .range((address, [0; 14])..=(address, [u32::MAX; 14]))
-        .map(|(_, &p)| p)
+        .map(|(_, p)| (p.resource, p.pin.clone()))
         .collect();
-    for p in placed {
+    for (p, _pin) in placed {
         let p = p as This;
         if !within(p, size) {
             continue;
@@ -2831,6 +2831,8 @@ pub(crate) struct AtAddress {
     pub(crate) desc: ResourceDesc,
     /// Its host copy if one is made (asking is not a use).
     pub(crate) host: Option<std::sync::Arc<HostTexture>>,
+    /// Keeps a placed-view resource live during an event.
+    pub(crate) _placed_pin: Option<std::sync::Arc<()>>,
 }
 
 /// The textures the title fills ([`fills`]) whose memory starts at
@@ -2842,16 +2844,17 @@ pub(crate) fn textures_at(address: u64) -> Vec<AtAddress> {
     let at = |this: This, placed: bool| {
         let r = resource(this);
         let host = r.host.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(h, _)| h.clone());
-        AtAddress { resource: this, placed, desc: r.desc, host }
+        AtAddress { resource: this, placed, desc: r.desc, host, _placed_pin: None }
     };
-    // Kept for the run ([`PLACED_TEXTURES`]).
-    let placed: Vec<usize> = PLACED_TEXTURES
+    let placed: Vec<_> = PLACED_TEXTURES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .range((address, [0; 14])..=(address, [u32::MAX; 14]))
-        .map(|(_, &r)| r)
+        .map(|(_, r)| (r.resource, r.pin.clone()))
         .collect();
-    let mut found: Vec<AtAddress> = placed.into_iter().map(|r| at(r as This, true)).collect();
+    let mut found: Vec<AtAddress> = placed.into_iter().map(|(r, pin)| {
+        AtAddress { _placed_pin: Some(pin), ..at(r as This, true) }
+    }).collect();
     // Under the table's lock: a texture leaves it before it is freed.
     let addressed = ADDRESSED.lock().unwrap_or_else(|e| e.into_inner());
     found.extend(addressed.get(&address).into_iter().flatten().map(|&r| at(r as This, false)));
@@ -2936,13 +2939,13 @@ pub(crate) fn describe_at(address: u64, viewed: Option<This>) -> String {
             let _ = write!(out, "; object {}", one(o as This));
         }
     }
-    let placed: Vec<usize> = PLACED_TEXTURES
+    let placed: Vec<_> = PLACED_TEXTURES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .range((address, [0; 14])..=(address, [u32::MAX; 14]))
-        .map(|(_, &p)| p)
+        .map(|(_, p)| (p.resource, p.pin.clone()))
         .collect();
-    for p in placed.into_iter().filter(|&p| Some(p as This) != viewed) {
+    for (p, _pin) in placed.into_iter().filter(|&(p, _)| Some(p as This) != viewed) {
         let _ = write!(out, "; for placed views {}", one(p as This));
     }
     out
@@ -3022,10 +3025,63 @@ pub(crate) fn placed_host_texture(desc: &[u32; 14]) -> Option<windows::Win32::Gr
 /// resource object (device 0x230, the title's streamed and
 /// interface textures), by address and description: a resource at that
 /// address, made the first time a draw reads one.
-/// The resource is kept for the run (views and lists name its address),
-/// and so is its host texture once made.
-static PLACED_TEXTURES: std::sync::Mutex<std::collections::BTreeMap<(u64, [u32; 14]), usize>> =
+/// Readers of the synthetic resource hold its pin. Mirrored descriptors,
+/// uploads and lists separately own their host textures.
+static PLACED_TEXTURES: std::sync::Mutex<std::collections::BTreeMap<(u64, [u32; 14]), PlacedTexture>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+struct PlacedTexture {
+    resource: usize,
+    pin: std::sync::Arc<()>,
+    used_ms: u64,
+}
+
+/// Drops idle read-only placed textures only when the source title texture
+/// can rebuild the copy and neither recording nor GPU work still owns it.
+pub(crate) fn trim_placed() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = crate::host::now_ms();
+    let mut released = Vec::new();
+    {
+        let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|&(address, _), entry| {
+            if now.saturating_sub(entry.used_ms) < 60_000 || std::sync::Arc::strong_count(&entry.pin) != 1 {
+                return true;
+            }
+            let this = entry.resource as This;
+            let r = resource(this);
+            if !fills(&r.desc) || !r.host.evented.load(Relaxed)
+                || r.host.host_written.load(Relaxed) || r.host.locked.load(Relaxed)
+                || alias_of(this).is_some()
+            {
+                return true;
+            }
+            let source = ADDRESSED
+                .lock().unwrap_or_else(|e| e.into_inner())
+                .get(&address).into_iter().flatten()
+                .any(|&other| evented(other as This)
+                    && !host_wrote(other as This)
+                    && footprint(&resource(other as This).desc).is_some_and(|f| within(this, f.size)));
+            if !source {
+                return true;
+            }
+            let made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((host, twin)) = made.as_ref()
+                && (twin.is_some() || std::sync::Arc::strong_count(host) != 1 || crate::host::references(&host.texture) != 1)
+            {
+                return true;
+            }
+            released.push(entry.resource);
+            false
+        });
+    }
+    if !released.is_empty() {
+        tracing::info!(textures = released.len(), "memory trim: idle placed textures released");
+        for this in released {
+            resource_release(this as This);
+        }
+    }
+}
 
 /// The placed textures asked for with filler words set, as asked
 /// (address and description): for [`PLACED_TWINS`].
@@ -3109,16 +3165,16 @@ pub(crate) fn first_mip(view: &[u32]) -> u32 {
 
 /// The resource for a texture placed at `address` with the resource
 /// description `desc` (as words), made on first use.
-pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
+pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<(This, std::sync::Arc<()>)> {
     let raw = *desc;
     let key = placed_desc_key(desc);
     let desc = &key;
     let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
     // How many resources the filler alone would have added (a count for
     // the log: `placed_filler_twins`).
-    if raw != key {
+    if cfg!(feature = "diagnostics") && raw != key {
         let mut seen = PLACED_RAW.lock().unwrap_or_else(|e| e.into_inner());
-        if seen.insert((address, raw)) {
+        if seen.len() < 65_536 && seen.insert((address, raw)) {
             let others = seen.range((address, [0; 14])..=(address, [u32::MAX; 14])).filter(|(_, r)| {
                 let mut blank = *r;
                 blank[1] = 0;
@@ -3130,8 +3186,9 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
             }
         }
     }
-    if let Some(&r) = map.get(&(address, *desc)) {
-        return Some(r as This);
+    if let Some(r) = map.get_mut(&(address, *desc)) {
+        r.used_ms = crate::host::now_ms();
+        return Some((r.resource as This, r.pin.clone()));
     }
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
@@ -3151,7 +3208,12 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
     if made != S_OK {
         return None;
     }
-    map.insert((address, *desc), out as usize);
+    let pin = std::sync::Arc::new(());
+    map.insert((address, *desc), PlacedTexture {
+        resource: out as usize,
+        pin: pin.clone(),
+        used_ms: crate::host::now_ms(),
+    });
     crate::texture::placed_in_host_written(address, desc);
     resource(out)
         .host
@@ -3172,7 +3234,7 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
             crate::texevents::object_created(out, Creation::PlacedView);
         }
     }
-    Some(out)
+    Some((out, pin))
 }
 
 pub(crate) extern "system" fn create_placed(

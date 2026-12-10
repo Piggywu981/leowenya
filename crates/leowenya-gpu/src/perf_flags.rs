@@ -4,6 +4,11 @@
 
 use std::sync::OnceLock;
 
+pub(crate) fn memory_experiment() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LEOWENYA_MEMORY_EXPERIMENT").is_ok_and(|value| value.trim() == "1"))
+}
+
 #[inline]
 pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     *cell.get_or_init(|| {

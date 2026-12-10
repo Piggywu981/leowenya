@@ -68,6 +68,7 @@ pub(crate) struct Shader {
     pub(crate) cull: bool,
     /// One of the title's final composite programs (`crate::postfx`).
     pub(crate) composite: bool,
+    counted: bool,
 }
 
 impl std::fmt::Debug for Shader {
@@ -79,9 +80,39 @@ impl std::fmt::Debug for Shader {
 /// Every container seen, by full content hash.
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
+/// Forget shaders the cache owns alone. No live pipeline or worker can have
+/// a borrowed translation without owning its Shader.
+pub(crate) fn trim_unused() {
+    make::trim_unused();
+    let mut released = Vec::new();
+    if let Some(shaders) = SHADERS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let unused: Vec<_> = shaders.iter().filter(|(_, shader)| Arc::strong_count(shader) == 1)
+            .map(|(key, _)| *key).collect();
+        released.extend(unused.into_iter().filter_map(|key| shaders.remove(&key)));
+    }
+    if !released.is_empty() {
+        tracing::debug!(shaders = released.len(), "memory trim: cache-only shaders released");
+    }
+}
+
 /// For the memory lines: containers kept and their bytes, translations
-/// kept and the bytes of their host code. None of them is ever let go.
+/// kept and the bytes of their host code.
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+impl Drop for Shader {
+    fn drop(&mut self) {
+        if !self.counted {
+            return;
+        }
+        use std::sync::atomic::Ordering::Relaxed;
+        KEPT[0].fetch_sub(1, Relaxed);
+        KEPT[1].fetch_sub(self.container.len() as u64, Relaxed);
+        if let Some(Some(translated)) = self.translated.get() {
+            KEPT[2].fetch_sub(1, Relaxed);
+            KEPT[3].fetch_sub(translated.host.dxil.len() as u64, Relaxed);
+        }
+    }
+}
 
 /// What the shader table keeps in memory: containers and their bytes,
 /// translations and their bytes.
@@ -114,6 +145,7 @@ fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<S
             Arc::new(Shader {
                 stage,
                 composite: crate::postfx::is_composite(stage, &hash),
+                counted: true,
                 hash,
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
@@ -389,6 +421,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         quad: OnceLock::new(),
         cull: first.cull,
         composite: first.composite,
+        counted: false,
     }))
 }
 

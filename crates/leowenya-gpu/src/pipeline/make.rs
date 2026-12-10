@@ -124,6 +124,8 @@ pub(crate) struct Pending {
     made: OnceLock<Option<HostPipeline>>,
     /// What identifies it across runs (shader containers and state).
     key: String,
+    /// Last time the cache saw a use outside its own strong reference.
+    cache_used_ms: AtomicU64,
     /// The frame a draw or dispatch first asked for it in ([`first_ask`]).
     asked: AtomicU64,
     /// It was made with nothing asking for it and released
@@ -167,6 +169,7 @@ impl Pending {
             queue_state: AtomicU8::new(NOT_QUEUED),
             made: OnceLock::new(),
             key,
+            cache_used_ms: AtomicU64::new(0),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             used: AtomicBool::new(false),
@@ -189,6 +192,7 @@ impl Pending {
             queue_state: AtomicU8::new(NOT_QUEUED),
             made: OnceLock::new(),
             key: quad_key(&base.key),
+            cache_used_ms: AtomicU64::new(0),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             used: AtomicBool::new(false),
@@ -1124,7 +1128,39 @@ static SHARED: Mutex<Option<HashMap<String, Arc<Pending>>>> = Mutex::new(None);
 /// The one pipeline with `p`'s key.
 pub(crate) fn shared(p: Pending) -> Arc<Pending> {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    shared.get_or_insert_with(HashMap::new).entry(p.key.clone()).or_insert_with(|| Arc::new(p)).clone()
+    let p = shared.get_or_insert_with(HashMap::new).entry(p.key.clone()).or_insert_with(|| Arc::new(p));
+    if crate::perf_flags::memory_experiment() {
+        p.cache_used_ms.store(crate::host::now_ms(), Ordering::Relaxed);
+    }
+    p.clone()
+}
+
+/// Remove only cache-owned pipelines. A title pipeline, queue entry or
+/// recorded list with a live reference continues to own the pending state.
+pub(crate) fn trim_unused() {
+    let now = crate::host::now_ms();
+    let mut released = Vec::new();
+    if let Some(shared) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        // First collect keys rather than destroying driver objects under the map lock.
+        let unused: Vec<_> = shared.iter().filter_map(|(key, p)| {
+            if Arc::strong_count(p) > 1 {
+                p.cache_used_ms.store(now, Ordering::Relaxed);
+                return None;
+            }
+            (now.saturating_sub(p.cache_used_ms.load(Ordering::Relaxed)) >= 120_000)
+                .then(|| key.clone())
+        }).collect();
+        released.extend(unused.into_iter().filter_map(|key| shared.remove(&key)));
+    }
+    if !released.is_empty() {
+        for p in &released {
+            if matches!(p.made.get(), Some(Some(_))) {
+                let kept = if p.computes() { &KEPT_COMPUTE } else { &KEPT_FOR_DRAWS };
+                kept.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        tracing::debug!(pipelines = released.len(), "memory trim: cache-only pipelines released");
+    }
 }
 
 /// Hands `p` to the workers unless it is queued or made, or one of its
@@ -2064,7 +2100,7 @@ fn lost(slot: usize) {
     let Some(p) = job else {
         return;
     };
-    GUARD_CAUGHT.fetch_add(1, Ordering::Relaxed);
+    let parked = GUARD_CAUGHT.fetch_add(1, Ordering::Relaxed) + 1;
     tracing::error!(
         key = p.key,
         shaders = ?p.shaders,
@@ -2094,6 +2130,11 @@ fn lost(slot: usize) {
     BUSY.fetch_sub(1, Ordering::Relaxed);
     WORKERS.fetch_sub(1, Ordering::Relaxed);
     finished();
+    // The exception handler cannot unwind the driver's stack. Do not
+    // accumulate replacement workers and abandoned stacks indefinitely.
+    if parked >= 4 {
+        crate::host::fail(format_args!("pipeline compiler guard parked {parked} workers; shader quarantines were saved, restart the game"));
+    }
     if !spawn_worker() {
         tracing::warn!("no worker to take the place of the one the compiler crashed under");
     }

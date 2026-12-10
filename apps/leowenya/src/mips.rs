@@ -1961,9 +1961,17 @@ static LAYOUT_VTABLE: LayoutVtable = LayoutVtable {
     plain_size: layout_plain_size,
 };
 
-/// The layer's layout objects live for the process: one asked to be
-/// destroyed is left as it is.
-extern "system" fn layout_destroy(layout: *mut PlainLayout, _delete: u32) -> *mut PlainLayout {
+static OWNED_LAYOUTS: LazyLock<Mutex<HashSet<usize>>> = LazyLock::new(Default::default);
+static VIEW_LAYOUTS: LazyLock<Mutex<HashMap<[u32; 9], Box<PlainLayout>>>> = LazyLock::new(Default::default);
+
+/// A deleting destructor owns the layout allocated for a readback. Layouts
+/// published through the title's shared sampler views are immutable and interned.
+extern "system" fn layout_destroy(layout: *mut PlainLayout, delete: u32) -> *mut PlainLayout {
+    if delete & 1 != 0 && OWNED_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(layout as usize)) {
+        // SAFETY: only layouts allocated by `plain_layout` are registered and
+        // removing the address gives this invocation sole ownership.
+        drop(unsafe { Box::from_raw(layout) });
+    }
     layout
 }
 
@@ -2025,11 +2033,11 @@ extern "system" fn layout_plain_size(layout: *const PlainLayout) -> u32 {
 ///
 /// # Safety
 /// `block` is readable for 24 bytes, the description the title's.
-pub unsafe fn plain_layout(block: usize) -> usize {
+unsafe fn make_plain_layout(block: usize) -> PlainLayout {
     let t = at();
     let c = &t.m.calls;
     // SAFETY: by the caller; the title's functions of these arguments.
-    let layout = unsafe {
+    unsafe {
         let format = get::<u8>(block + 7);
         let level = get::<u32>(block + 16);
         let slice_index = get::<u32>(block + 20);
@@ -2058,14 +2066,52 @@ pub unsafe fn plain_layout(block: usize) -> usize {
             slice_size: u64::from(slice),
             element: if shift != 0 { (2 * bits) & 0x1FFF_FFFE } else { bits >> 3 },
         }
-    };
-    Box::leak(Box::new(layout)) as *mut PlainLayout as usize
+    }
 }
 
-/// The plain images given to the views, kept for the process's life (as
-/// the title keeps the address it put in a view; a fill after the title's
-/// teardown cleared a view adds one).
-static VIEW_IMAGES: Mutex<Vec<Box<[u8]>>> = Mutex::new(Vec::new());
+/// # Safety
+/// `block` is readable for 24 bytes, the description the title passes.
+pub unsafe fn plain_layout(block: usize) -> usize {
+    let layout = Box::new(unsafe { make_plain_layout(block) });
+    let address = Box::into_raw(layout) as usize;
+    OWNED_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner()).insert(address);
+    address
+}
+
+fn view_layout(layout: PlainLayout) -> usize {
+    let key = [
+        layout.row, layout.slice, layout.rows, layout.depth, layout.level,
+        layout.subresource, layout.slice_index, layout.bytes_per_element, layout.element,
+    ];
+    let mut layouts = VIEW_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
+    let known = layouts.entry(key).or_insert_with(|| Box::new(layout));
+    std::ptr::from_ref::<PlainLayout>(known) as usize
+}
+
+/// The title keeps raw sampler pointers. Keep distinct images for the run,
+/// but reuse byte-identical refills after teardown instead of retaining duplicates.
+type ViewImages = HashMap<blake3::Hash, Vec<Box<[u8]>>>;
+static VIEW_IMAGES: LazyLock<Mutex<ViewImages>> = LazyLock::new(Default::default);
+
+fn intern_view_image(images: &mut ViewImages, plain: Box<[u8]>) -> u64 {
+    let entries = images.entry(blake3::hash(&plain)).or_default();
+    if let Some(bytes) = entries.iter().find(|bytes| bytes.as_ref() == plain.as_ref()) {
+        return bytes.as_ptr() as u64;
+    }
+    let address = plain.as_ptr() as u64;
+    entries.push(plain);
+    address
+}
+
+#[cfg(test)]
+#[test]
+fn identical_sampler_refills_reuse_the_same_storage() {
+    let mut images = ViewImages::new();
+    let first = intern_view_image(&mut images, Box::from([1, 2, 3, 4]));
+    assert_eq!(intern_view_image(&mut images, Box::from([1, 2, 3, 4])), first);
+    assert_ne!(intern_view_image(&mut images, Box::from([1, 2, 3, 5])), first);
+    assert_eq!(images.values().map(Vec::len).sum::<usize>(), 2);
+}
 
 /// The fill of view `index` (`leowenya_game::mips::Mips::fills`), the
 /// title's lines: once (the view's address 0 until then), the texture
@@ -2157,7 +2203,7 @@ unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function
         block.0[14] = (get::<u16>(texture + 0x10) & 3) as u8;
         block.u32(16, level);
         block.u32(24, u32::from(get::<u16>(texture + 0xE)));
-        let layout = plain_layout(block.at());
+        let layout = view_layout(make_plain_layout(block.at()));
         let l = &*(layout as *const PlainLayout);
         let (title_row, title_rows) =
             if title_layout != 0 { (get::<u32>(title_layout + 32), get::<u32>(title_layout + 40)) } else { (l.row, l.rows) };
@@ -2175,8 +2221,7 @@ unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function
         };
         let mut plain = vec![0u8; l.size as usize].into_boxed_slice();
         lay_out(&image, l.measures(), plain.as_mut_ptr(), plain.len(), "a CPU sampler view");
-        let texels = plain.as_ptr() as u64;
-        VIEW_IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push(plain);
+        let texels = intern_view_image(&mut VIEW_IMAGES.lock().unwrap_or_else(|e| e.into_inner()), plain);
         (layout, texels)
     }
 }

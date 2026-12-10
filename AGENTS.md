@@ -24,7 +24,7 @@ DelusionFix `larp-src` (`d788ce2`, 2026-12-07); origin note in README.
   call `leowenya_core::policy::ensure_outside_repo` on the destination first.
 - **PSO blob scoping** (`crates/leowenya-gpu/src/pipeline/blobs.rs`): never
   weaken per-adapter / per-driver scoping.
-  `legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory`
+  `legacy_windows_blobs_are_ignored_and_incomplete_identity_does_not_cache`
   must pass.
 - **Shader cache impact:** touching `crates/leowenya-shader/`, `shaders/`, or
   `crates/leowenya-gpu/src/shader_cache.rs` invalidates user shader caches —
@@ -36,7 +36,7 @@ Local equivalents of `.github/workflows/ci.yml`:
 
 1. `cargo xtask policy`
 2. `cargo test --workspace`
-3. `cargo test -p leowenya-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory`
+3. `cargo test -p leowenya-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_does_not_cache`
 4. `cargo check --workspace --features diagnostics`
 5. `cargo build --release -p leowenya`
 

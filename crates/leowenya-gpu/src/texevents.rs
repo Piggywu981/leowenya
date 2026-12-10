@@ -3165,6 +3165,7 @@ pub(crate) fn object_unmapped(resource: crate::object::This) {
             placed: false,
             desc,
             host: crate::resource::host_copy_made(resource),
+            _placed_pin: None,
         }]
     };
     if feed(address, found, Fill::Unmap, &UNMAP_COUNTS, 0) == 0 {
@@ -3272,7 +3273,7 @@ fn lock_written(resource: crate::object::This, mode: u8, flagged: bool, wrote: b
         add(LOCK_NO_HOST, 1);
         return;
     };
-    let t = crate::resource::AtAddress { resource, placed: false, desc, host: Some(host) };
+    let t = crate::resource::AtAddress { resource, placed: false, desc, host: Some(host), _placed_pin: None };
     feed(address, vec![t], Fill::Unmap, &LOCK_COUNTS, 0);
 }
 
@@ -3301,6 +3302,7 @@ pub(crate) fn object_made(resource: crate::object::This, host: &Arc<crate::resou
         placed: kind == crate::resource::Creation::PlacedView,
         desc,
         host: Some(host.clone()),
+        _placed_pin: None,
     };
     feed(memory as u64, vec![t], Fill::Made, &MADE_COUNTS, from);
 }
@@ -3346,7 +3348,7 @@ const LOCK_COUNTS: Counts = Counts { textures: LOCK_TEXTURES, bytes: LOCK_BYTES,
 fn feed(address: u64, found: Vec<crate::resource::AtAddress>, fill: Fill, counts: &Counts, from: u32) -> usize {
     let mut unmade = Vec::new();
     let uploaded = feed_made(address, found, fill, counts, from, &mut unmade);
-    for resource in unmade {
+    for (resource, _pin) in unmade {
         if crate::resource::host_copy_stated(resource) {
             #[cfg(feature = "diagnostics")]
             crate::descriptor::MAKINGS[crate::descriptor::COPY_AT_STATEMENT].fetch_add(1, Relaxed);
@@ -3363,14 +3365,14 @@ fn feed_made(
     fill: Fill,
     counts: &Counts,
     from: u32,
-    unmade: &mut Vec<crate::object::This>,
+    unmade: &mut Vec<(crate::object::This, Option<Arc<()>>)>,
 ) -> usize {
     let mut jobs = Vec::with_capacity(found.len());
     for t in found {
         let kind = usize::from(!t.placed);
         let Some(host) = t.host else {
             add(counts.left + kind, 1);
-            unmade.push(t.resource);
+            unmade.push((t.resource, t._placed_pin));
             continue;
         };
         if !counts.host_wrote && crate::texture::host_wrote(t.resource as usize)

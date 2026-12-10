@@ -6,7 +6,7 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Devices::Display::{
@@ -734,6 +734,16 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
+    if crate::perf_flags::memory_experiment() {
+        static TRIMMED: AtomicU64 = AtomicU64::new(0);
+        let last = TRIMMED.load(Ordering::Relaxed);
+        if now >= 120_000 && now.saturating_sub(last) >= 30_000
+            && TRIMMED.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        {
+            crate::pipeline::trim_unused();
+            crate::resource::trim_placed();
+        }
+    }
     crate::shadow::let_go_idle();
     crate::descriptor::keptsweep::sweep();
     let finished = finished();

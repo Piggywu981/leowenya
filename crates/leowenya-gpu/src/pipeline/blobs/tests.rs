@@ -173,7 +173,7 @@ fn pix_change_preserves_both_blob_sets() {
 }
 
 #[test]
-fn legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory() {
+fn legacy_windows_blobs_are_ignored_and_incomplete_identity_does_not_cache() {
     let scratch = Scratch::new();
     let driver = Driver::default();
     let legacy_blobs = [
@@ -188,9 +188,10 @@ fn legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory()
     assert!(memory.entries.is_none());
     assert!(!driver.request(&memory, BLOB_A, true));
     driver.assert_calls(&[Call::Compiled]);
-    assert!(driver.request(&memory, BLOB_A, true));
+    assert!(!driver.request(&memory, BLOB_A, true));
     assert!(!driver.request(&memory, BLOB_A, false));
-    driver.assert_calls(&[Call::Accepted(BLOB_A)]);
+    driver.assert_calls(&[Call::Compiled, Call::Compiled]);
+    assert!(memory.pending.lock().unwrap().is_empty());
     drop(memory);
 
     let next_process = Store::new(&scratch.0, Scope::NativeWindows(None));
@@ -214,6 +215,16 @@ fn legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory()
             [header(blob).as_slice(), blob].concat()
         );
     }
+}
+
+#[test]
+fn writer_budget_rejects_excess_and_reopens_after_a_release() {
+    let queued = std::sync::atomic::AtomicU64::new(0);
+    use super::reserve_bytes;
+    assert!(reserve_bytes(&queued, 7, 10));
+    assert!(!reserve_bytes(&queued, 4, 10));
+    queued.fetch_sub(7, std::sync::atomic::Ordering::Relaxed);
+    assert!(reserve_bytes(&queued, 10, 10));
 }
 
 #[test]

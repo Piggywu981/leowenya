@@ -1937,7 +1937,7 @@ struct Mine {
     heap_told: u64,
 }
 
-static MINES: Mutex<Vec<Arc<Mutex<Mine>>>> = Mutex::new(Vec::new());
+static MINES: Mutex<Vec<Weak<Mutex<Mine>>>> = Mutex::new(Vec::new());
 
 thread_local! {
     static MINE: Arc<Mutex<Mine>> = {
@@ -1950,7 +1950,7 @@ thread_local! {
             heap: Vec::new(),
             heap_told: u64::MAX,
         }));
-        MINES.lock().unwrap_or_else(|e| e.into_inner()).push(mine.clone());
+        MINES.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&mine));
         mine
     };
 }
@@ -2139,6 +2139,17 @@ fn range(view: &View) -> Option<(u64, u64)> {
     }
 }
 
+impl Drop for Mine {
+    fn drop(&mut self) {
+        if !self.slots.is_empty()
+            && let Some(heap) = heap()
+        {
+            heap.free.lock().unwrap_or_else(|e| e.into_inner()).append(&mut self.slots);
+        }
+        // FrameSet::drop retires the slots that were actually used.
+    }
+}
+
 /// A transient placed buffer belongs to the same graphics-heap ranges as the
 /// carried views. Textures, streamed pieces and mip handles keep ordinary names.
 pub(super) fn per_frame_buffer(view: &View) -> bool {
@@ -2226,7 +2237,19 @@ pub(crate) fn sweep() {
         drop(unindexed);
     }
     // Threads that make views of per-frame memory no more: their sets end.
-    let mines: Vec<Arc<Mutex<Mine>>> = MINES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mines = {
+        let mut registered = MINES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live = Vec::new();
+        registered.retain(|weak| {
+            if let Some(mine) = weak.upgrade() {
+                live.push(mine);
+                true
+            } else {
+                false
+            }
+        });
+        live
+    };
     for mine in mines {
         let Ok(mut mine) = mine.try_lock() else { continue };
         if frame >= mine.framed_in + 4 * SWEEP_FRAMES {
