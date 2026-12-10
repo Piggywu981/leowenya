@@ -222,7 +222,17 @@ fn load_and_init() -> Result<(), String> {
     let _ = SL.set(loaded);
     let sl = SL.get().ok_or("Streamline was loaded twice")?;
     let dir_wide = wide(&dir);
-    let paths = [dir_wide.as_ptr()];
+    // Streamline initialises NGX before `crate::dlss::prepare` does, and
+    // NGX keeps the first init's feature folders. Without DLSS's own folder
+    // here, super resolution later fails with FeatureNotFound and the title
+    // falls back to FSR (#31). Skodar passes both folders the same way.
+    let dlss_wide = std::env::var_os("LEOWENYA_DLSS_PATH")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| *p != dir)
+        .map(|p| wide(&p));
+    let paths: Vec<*const u16> =
+        std::iter::once(dir_wide.as_ptr()).chain(dlss_wide.as_ref().map(|w| w.as_ptr())).collect();
     let log_dir = std::env::var_os("LEOWENYA_STREAMLINE_LOG").filter(|v| !v.is_empty() && v != "0").map(PathBuf::from);
     let log_wide = log_dir.as_deref().map(wide);
     let features = [abi::FEATURE_DLSS_G, abi::FEATURE_REFLEX, abi::FEATURE_PCL];
@@ -231,7 +241,7 @@ fn load_and_init() -> Result<(), String> {
         show_console: false,
         log_level: if log_dir.is_some() { abi::LOG_VERBOSE } else { abi::LOG_DEFAULT },
         paths_to_plugins: paths.as_ptr(),
-        num_paths_to_plugins: 1,
+        num_paths_to_plugins: paths.len() as u32,
         path_to_logs_and_data: log_wide.as_ref().map_or(std::ptr::null(), |w| w.as_ptr()),
         allocate_callback: std::ptr::null(),
         release_callback: std::ptr::null(),
