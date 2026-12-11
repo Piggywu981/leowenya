@@ -413,6 +413,28 @@ pub fn list(root: Option<&Path>) -> Vec<Status> {
         .collect()
 }
 
+/// GitHub downloads go through a proxy prefix by default: direct
+/// github.com is slow or unreachable from many networks, and every file is
+/// SHA-256 pinned below, so a hostile or broken mirror fails verification
+/// instead of installing bad bytes. Set `LEOWENYA_GITHUB_MIRROR=off` for a
+/// direct connection, or to another prefix (e.g. `https://ghfast.top/`).
+fn mirrored(url: &str) -> String {
+    if !url.starts_with("https://github.com/") {
+        return url.to_owned();
+    }
+    let prefix = std::env::var("LEOWENYA_GITHUB_MIRROR")
+        .unwrap_or_else(|_| "https://gh-proxy.com/".to_owned());
+    if prefix.eq_ignore_ascii_case("off") || prefix.eq_ignore_ascii_case("direct") {
+        return url.to_owned();
+    }
+    let prefix = if prefix.ends_with('/') {
+        prefix
+    } else {
+        format!("{prefix}/")
+    };
+    format!("{prefix}{url}")
+}
+
 fn download(
     app: &AppHandle,
     client: &Client,
@@ -422,7 +444,7 @@ fn download(
     name: &str,
 ) -> Result<NamedTempFile> {
     let mut response = client
-        .get(url)
+        .get(mirrored(url))
         .send()
         .with_context(|| format!("Downloading {name}"))?
         .error_for_status()
