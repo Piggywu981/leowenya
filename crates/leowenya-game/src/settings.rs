@@ -184,6 +184,24 @@ pub struct Setting {
     pub env: Option<&'static str>,
 }
 
+impl Setting {
+    /// Whether the option is given at the launch alone, by its environment
+    /// variable: the output size, which the launcher passes through
+    /// `LEOWENYA_RESOLUTION` instead of writing into `settings.ini`.
+    pub const fn at_launch(&self) -> bool {
+        matches!(self.target, Target::OutputSize { .. })
+    }
+}
+
+/// An option given at the launch alone has a variable to be given by.
+const _: () = {
+    let mut i = 0;
+    while i < SETTINGS.len() {
+        assert!(!SETTINGS[i].at_launch() || SETTINGS[i].env.is_some());
+        i += 1;
+    }
+};
+
 const fn c(text: &'static str, value: f64) -> Choice {
     Choice { text, value }
 }
