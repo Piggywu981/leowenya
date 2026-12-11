@@ -200,12 +200,17 @@ impl Config {
                 PathBuf::new()
             }
         });
+        // Portable installs (config beside the exe, so `base` is the exe
+        // directory) keep data beside the exe. Otherwise resolve to the
+        // same directories a direct leowenya launch uses, so launcher and
+        // direct runs share saves and shader caches. An explicit
+        // LEOWENYA_DATA_DIR always wins.
+        let portable = beside.is_some_and(|dir| dir == base);
         let data_dir = from_env("LEOWENYA_DATA_DIR").unwrap_or_else(|| {
-            let packaged = game_dir.join("data");
-            if packaged.is_absolute() && packaged.is_dir() {
-                packaged
-            } else {
+            if portable {
                 base.join("data")
+            } else {
+                default_leowenya_dir("data", base)
             }
         });
         Self {
@@ -214,7 +219,13 @@ impl Config {
                 app_exe,
                 data_dir,
                 bindings,
-                cache_dir: from_env("LEOWENYA_CACHE_DIR").unwrap_or_else(|| base.join("cache")),
+                cache_dir: from_env("LEOWENYA_CACHE_DIR").unwrap_or_else(|| {
+                    if portable {
+                        base.join("cache")
+                    } else {
+                        default_leowenya_dir("cache", base)
+                    }
+                }),
                 shader_replace: from_env("LEOWENYA_SHADER_REPLACE").unwrap_or_default(),
             },
             ..Self::default()
@@ -231,6 +242,25 @@ impl Config {
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
+                // Configs saved by older builds pointed data/cache at the
+                // launcher's base directory (or the game's packaged `data`
+                // folder); re-point those auto-resolved values at the
+                // shared leowenya directories. Portable installs (base
+                // beside the exe) and hand-picked paths are left alone.
+                let portable = beside.as_deref().is_some_and(|dir| dir == base);
+                if !portable {
+                    let packaged = config.paths.game_dir.join("data");
+                    if config.paths.data_dir == base.join("data")
+                        || config.paths.data_dir == packaged
+                    {
+                        config.paths.data_dir = default_leowenya_dir("data", base);
+                        dirty = true;
+                    }
+                    if config.paths.cache_dir == base.join("cache") {
+                        config.paths.cache_dir = default_leowenya_dir("cache", base);
+                        dirty = true;
+                    }
+                }
                 let clamped = config.launch.subrender_workers.clamp(5, 8);
                 if clamped != config.launch.subrender_workers {
                     config.launch.subrender_workers = clamped;
@@ -387,6 +417,30 @@ pub fn data_dir(path: &Path) -> Result<PathBuf> {
     let dir = writable_dir(path)?;
     writable_dir(&dir.join("7952987A"))?;
     Ok(dir)
+}
+
+/// `%LOCALAPPDATA%/leowenya/<name>`, mirroring `leowenya_core::config` (with
+/// its XDG/HOME fallbacks) so a launcher run and a direct run share saves
+/// and shader caches. `fallback` (the launcher's base) when no user
+/// directory resolves.
+fn default_leowenya_dir(name: &str, fallback: &Path) -> PathBuf {
+    let base = env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("XDG_CACHE_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache"))
+        });
+    match base {
+        Some(base) => base.join("leowenya").join(name),
+        None => fallback.join(name),
+    }
 }
 
 pub fn is_launcher_exe(path: &Path) -> bool {
