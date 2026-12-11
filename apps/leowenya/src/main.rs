@@ -141,7 +141,9 @@ enum Command {
     /// username stripped out for safe bug reports.
     ZipLogs,
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
-    /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes.
+    /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes. Without
+    /// `--mb`/`--remove` it ensures the heap is raised (2048 MiB when still
+    /// at the default) and exits 2 when an administrator prompt is needed.
     #[cfg(windows)]
     #[command(alias = "nvprofile")]
     NvProfile {
@@ -167,6 +169,19 @@ enum Unimplemented {
 enum Console {
     SeriesX,
     SeriesS,
+}
+
+/// A driver write refused for lack of privilege exits 2 after printing the
+/// reason, so a launcher can offer to re-run elevated.
+fn nv_write(result: anyhow::Result<()>) -> anyhow::Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if nvprofile::needs_elevation(&error) => {
+            eprintln!("{error:#}");
+            std::process::exit(2);
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn main() -> Result<()> {
@@ -245,12 +260,18 @@ fn main() -> Result<()> {
                 .ok()
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
             let names = nvprofile::exe_names(own.as_deref(), &exes);
+            // A write the driver refuses for lack of privilege exits 2 (after
+            // printing the reason) so a launcher can offer to re-run elevated;
+            // the bare form ensures the heap is raised and reports likewise.
             if remove {
-                nvprofile::remove()
+                nv_write(nvprofile::remove())
             } else if let Some(mb) = mb {
-                nvprofile::install(mb, &names)
+                nv_write(nvprofile::install(mb, &names))
             } else {
-                nvprofile::status(&names)
+                match nvprofile::ensure(&names) {
+                    0 => Ok(()),
+                    code => std::process::exit(code),
+                }
             }
         }
     }

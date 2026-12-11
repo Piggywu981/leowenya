@@ -327,6 +327,46 @@ fn describe(value: Option<u32>) -> String {
     }
 }
 
+/// Whether an error from a write attempt is the driver's privilege refusal
+/// ([`write_failed`] spells it out): the change needs an administrator
+/// prompt, which callers such as a launcher can then offer.
+pub fn needs_elevation(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.to_string().contains("administrator prompt"))
+}
+
+/// The bare `nvprofile` protocol a launcher drives before Play: report the
+/// heap, raise it to 2048 MiB when it is still at the driver's default, and
+/// answer with an exit code instead of only text — 0 when the heap is
+/// raised, 2 when raising it needs an administrator prompt, 1 on any other
+/// failure (including no NVIDIA driver).
+pub fn ensure(exes: &[String]) -> i32 {
+    let Some(own) = exes.first() else {
+        eprintln!("nvprofile: no executable name to check");
+        return 1;
+    };
+    match query_heap_mb(own) {
+        Some(Some(_)) => match status(exes) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{error:#}");
+                1
+            }
+        },
+        Some(None) => match install(2048, exes) {
+            Ok(()) => 0,
+            Err(error) => {
+                let code = if needs_elevation(&error) { 2 } else { 1 };
+                eprintln!("{error:#}");
+                code
+            }
+        },
+        None => {
+            eprintln!("nvprofile: no NVIDIA driver on this PC, nothing to do");
+            1
+        }
+    }
+}
+
 pub fn status(exes: &[String]) -> Result<()> {
     let drs = Drs::open()?;
     for exe in exes {
