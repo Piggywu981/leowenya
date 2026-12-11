@@ -23,6 +23,8 @@ const MAX_ENCODED_RUN: usize = 512;
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
     "py", "bat", "ini", "h", "cpp", "views", "interface",
+    // The Tauri launcher's frontend sources (launcher/src, launcher/index.html).
+    "ts", "css", "html",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -44,6 +46,18 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     (
         "apps/leowenya/src/hud_virtual.rs",
         "66 code addresses (patch locations found by RIP-relative reference) trip the mechanical hex-run count; addresses only, no title bytes",
+    ),
+    (
+        "launcher/src/fonts/archivo-latin.woff2",
+        "OFL-licensed webfont the launcher UI renders with (license text in launcher/src/fonts/OFL.txt); a font file carries no project data",
+    ),
+    (
+        "launcher/src/fonts/archivo-italic-latin.woff2",
+        "OFL-licensed webfont the launcher UI renders with (license text in launcher/src/fonts/OFL.txt)",
+    ),
+    (
+        "launcher/src-tauri/icons/icon.ico",
+        "the launcher's window/taskbar icon; no image data beyond the icon itself",
     ),
 ];
 
