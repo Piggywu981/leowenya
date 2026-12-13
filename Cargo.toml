@@ -21,6 +21,9 @@ leowenya-formats = { path = "crates/leowenya-formats" }
 leowenya-pipeline = { path = "crates/leowenya-pipeline" }
 leowenya-game = { path = "crates/leowenya-game" }
 leowenya-tracy = { path = "crates/leowenya-tracy" }
+leowenya-ultrawide = { path = "crates/leowenya-ultrawide" }
+leowenya-deflate = { path = "crates/leowenya-deflate" }
+leowenya-opus = { path = "crates/leowenya-opus" }
 
 # External crates
 anyhow = "1.0.104"
@@ -39,9 +42,11 @@ iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "d
 # SIMD-accelerated pure-Rust zlib/deflate (Zlib license, runtime AVX2/SSE4.2 dispatch).
 zlib-rs = { version = "0.6.8", default-features = false, features = ["std"] }
 walkdir = "2.5.1"
-tempfile = "3.27.0"
 # Opus decoding for the console's audio decoder (BSD-3-Clause, pure Rust).
 opus-pure = "0.2.4"
+# The `Leowenya` binary's global allocator (MIT; Microsoft's mimalloc, built
+# from C++ source with the host compiler, no malloc override).
+mimalloc = { version = "0.1.52", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -66,18 +71,17 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
-# Across crates: every title call enters `leowenya-hle` and crosses into
-# `leowenya-gpu`, and without this nothing is inlined over that line.
-lto = "thin"
+# Whole-program Fat LTO across crates (`leowenya-hle` <-> `leowenya-gpu` hot path).
+lto = "fat"
 
 # The development build: release code generation plus the `diagnostics`
-# feature (`cargo build --profile diag -p leowenya --features diagnostics`),
+# feature (`cargo build --profile diag -p Leowenya --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
 
 # The profiling build: release code generation plus the `tracy` feature
-# (`cargo build --profile tracy -p leowenya --features tracy`), in its own
+# (`cargo build --profile tracy -p Leowenya --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"

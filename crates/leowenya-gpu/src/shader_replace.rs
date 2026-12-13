@@ -4,9 +4,9 @@
 //! The folder ([`folder`]) is `LEOWENYA_SHADER_REPLACE=<folder>` when that is
 //! set, else the first that exists of `shader-replace` in the executable's
 //! folder (a distribution's layout) and `..\..\shader-replace` from it (the
-//! build tree: the executable is `target\<target>\<profile>\leowenya.exe`,
+//! build tree: the executable is `target\<target>\<profile>\Leowenya.exe`,
 //! and the build compiles the replacements into `target\shader-replace`).
-//! `leowenya run` and `translate` stop at their start, with the folders
+//! `Leowenya run` and `translate` stop at their start, with the folders
 //! they looked for, when none is found or it cannot be read ([`open`]):
 //! the programs the layer runs are those with their replacements.
 //!
@@ -41,7 +41,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, RwLock};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use leowenya_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
@@ -132,18 +132,16 @@ impl std::fmt::Display for Binding {
     }
 }
 
-/// A file's canonical short hash, kept inline rather than allocated at
-/// every lookup, including shaders with no replacement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// A replacement filename's 16 lowercase hexadecimal digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ReplacementHash(u64);
 
 impl ReplacementHash {
     fn parse(hash: &str) -> Option<Self> {
-        if hash.len() == 16 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            u64::from_str_radix(hash, 16).ok().map(Self)
-        } else {
-            None
+        if hash.len() != 16 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return None;
         }
+        u64::from_str_radix(hash, 16).ok().map(Self)
     }
 }
 
@@ -154,7 +152,6 @@ impl std::fmt::Display for ReplacementHash {
 }
 
 type ReplacementKey = (ReplacementHash, &'static str);
-type Replacements = HashMap<ReplacementKey, File>;
 
 /// A usable file of the folder.
 struct File {
@@ -171,8 +168,53 @@ struct File {
     heap: bool,
     /// Its `.interface` file, for a program that does not translate.
     interface: Option<Interface>,
-    /// Same program and interface compiled for the 2M-slot descriptor heap.
-    wide: Option<Box<File>>,
+}
+
+// #585 (KleynArt): compiling the old flat tiled-shadow shader can exhaust
+// system memory on Blackwell with the 616-620 Windows drivers (#552, #576).
+const SHADOW: ReplacementKey = (ReplacementHash(0x191e_caed_66ee_a3b1), "compute");
+
+// #939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
+// for the known structured -O3 build (DXC 1.8.2502.11, cs_6_6, -Qstrip_reflect).
+// load() validates the container and recalculates this digest. Older packs,
+// custom replacements and other compiler outputs keep the guarded path.
+const STRUCTURED_SHADOW: [u8; 16] = [
+    0x81, 0xe6, 0xd9, 0xbc, 0xb4, 0xe0, 0x88, 0x58, 0x03, 0xea, 0x12, 0x92, 0xe8, 0x74, 0x84, 0xa3,
+];
+
+fn structured_shadow(bytes: &[u8]) -> bool {
+    bytes.len() == 40_636 && bytes[4..20] == STRUCTURED_SHADOW
+}
+
+/// Called with the selected DXGI adapter, before preparation or gameplay workers start.
+pub(crate) fn needs_shadow_od(vendor: u32, wine: bool, name: &str, umd: impl FnOnce() -> Option<u64>) -> bool {
+    if vendor != 0x10de || wine {
+        return false;
+    }
+    let name = name.to_ascii_uppercase();
+    let mut words = name.split_ascii_whitespace();
+    let blackwell = words.clone().any(|word| word == "BLACKWELL")
+        || (!words.clone().any(|word| matches!(word, "ADA" | "QUADRO"))
+            && words.any(|word| word == "RTX")
+            && words.next().is_some_and(|model| {
+                let digits = model.strip_suffix("TI").or_else(|| model.strip_suffix('D')).unwrap_or(model);
+                matches!(digits.as_bytes(), [b'5', b'0', b'1'..=b'9', b'0'..=b'9'])
+            }));
+    if !blackwell {
+        return false;
+    }
+    // DXGI 32.0.16.1692 corresponds to NVIDIA 616.92.
+    umd().is_some_and(|version| {
+        let build = ((version >> 16) & 0xffff) as u32;
+        let revision = (version & 0xffff) as u32;
+        revision < 10_000 && (61600..62100).contains(&((build % 10) * 10_000 + revision))
+    })
+}
+
+struct Replacements {
+    files: HashMap<ReplacementKey, File>,
+    // The folder opens before adapter selection. Only the affected host reads this file.
+    shadow_od: OnceLock<Option<File>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -187,7 +229,7 @@ static UNTRANSLATED: AtomicU64 = AtomicU64::new(0);
 static WITHOUT: AtomicU64 = AtomicU64::new(0);
 
 /// The programs whose replacement in use picks structures from the view heap, by hash.
-static HEAP: RwLock<Option<crate::host::FastSet<ReplacementHash>>> = RwLock::new(None);
+static HEAP: std::sync::Mutex<Vec<ReplacementHash>> = std::sync::Mutex::new(Vec::new());
 
 /// What `<hash>.<stage>.interface` declares, one per line (`#` begins a comment):
 /// - `user <index> group-base`: user-data dword `index` is the number of the first thread
@@ -207,39 +249,17 @@ struct Interface {
 }
 
 /// The usable file for program `hash` of `stage`.
-fn file(hash: ReplacementHash, stage: &str) -> Option<&'static File> {
+fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
-    let file = files().get(&(hash, stage))?;
-    if leowenya_shader::emit::view_heap_limit() == (1 << 21) - 1 {
-        return file.wide.as_deref();
-    }
-    Some(file)
+    let key = (ReplacementHash::parse(hash)?, stage);
+    files().active(key, crate::host::shadow_od())
 }
 
-/// Reads the folder, once. Called at the start of `leowenya run` and
+/// Reads the folder, once. Called at the start of `Leowenya run` and
 /// `translate`, before any program is translated; each stops on the error,
 /// which names the folders looked for.
 pub fn open() -> Result<(), String> {
-    FOLDER
-        .get_or_init(|| {
-            if switched_off() {
-                tracing::info!(
-                    "shader replacements: off (LEOWENYA_SHADER_REPLACE=0), every shader is the translation's"
-                );
-                return Ok(HashMap::new());
-            }
-            folder().and_then(|dir| read(&dir))
-        })
-        .as_ref()
-        .map(|_| ())
-        .map_err(Clone::clone)
-}
-
-/// `LEOWENYA_SHADER_REPLACE=0` (or `off`): no replacement is read and every
-/// shader is the translation's, to tell a fault that goes with a
-/// replacement from one that does not without moving the folder.
-fn switched_off() -> bool {
-    std::env::var("LEOWENYA_SHADER_REPLACE").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "none"))
+    FOLDER.get_or_init(|| folder().and_then(|dir| read(&dir))).as_ref().map(|_| ()).map_err(Clone::clone)
 }
 
 /// The usable files, read by [`open`] at the start.
@@ -247,16 +267,96 @@ fn files() -> &'static Replacements {
     FOLDER.get().and_then(|f| f.as_ref().ok()).expect("shader_replace::open succeeded at the start")
 }
 
-/// Active replacements that cannot be used with the wide descriptor heap.
-pub(super) fn missing_wide_variants() -> usize {
-    FOLDER
-        .get()
-        .and_then(|folder| folder.as_ref().ok())
-        .map_or(0, |files| files.values().filter(|file| file.wide.is_none()).count())
+/// A deterministic digest of every active shader replacement (bytes, `.views`,
+/// and `.interface`), for the pipeline warm manifest (`pipeline::manifest`).
+pub(crate) fn identity() -> [u8; 32] {
+    match FOLDER.get() {
+        Some(Ok(files)) => files.identity(crate::host::shadow_od()),
+        _ => *blake3::hash(b"no shader replacements").as_bytes(),
+    }
 }
 
-/// The replacements' folder: `LEOWENYA_SHADER_REPLACE` when set (and not
-/// [`switched_off`]), else the
+impl Replacements {
+    fn needs_sidecar(&self, key: ReplacementKey, guarded: bool) -> bool {
+        key == SHADOW && guarded && self.files.get(&key).is_some_and(|base| !structured_shadow(&base.bytes))
+    }
+
+    /// All lookups (including untranslated programs) and the warm manifest
+    /// must agree. A missing or refused sidecar never falls back to -O3.
+    fn active(&self, key: ReplacementKey, use_od: bool) -> Option<&File> {
+        let base = self.files.get(&key)?;
+        if !self.needs_sidecar(key, use_od) {
+            return Some(base);
+        }
+        self.shadow_od
+            .get_or_init(|| {
+                let path = base.path.parent()?.join("nvidia-od").join(base.path.file_name()?);
+                match load(&path) {
+                    Ok((_, mut od)) if od.bytes != base.bytes => {
+                        od.views.clone_from(&base.views);
+                        od.interface.clone_from(&base.interface);
+                        od.heap = base.heap;
+                        tracing::info!(file = %path.display(), "Blackwell 616-620: using -Od shadow replacement");
+                        Some(od)
+                    }
+                    result => {
+                        let why = result.err().unwrap_or_else(|| "identical to the optimized shader".to_owned());
+                        tracing::warn!(file = %path.display(), %why, "Blackwell 616-620: skipping shadow replacement");
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    fn identity(&self, use_od: bool) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        let mut keys: Vec<_> = self.files.keys().copied().collect();
+        keys.sort_unstable_by_key(|k| (k.0.0, k.1));
+        hash.update(&(keys.len() as u64).to_le_bytes());
+        for key in keys {
+            let file = self.active(key, use_od);
+            if self.needs_sidecar(key, use_od) {
+                hash.update(b"nvidia-od");
+                hash.update(&[u8::from(file.is_some())]);
+            }
+            let Some(file) = file else { continue };
+            hash.update(&key.0.0.to_le_bytes());
+            hash.update(&(key.1.len() as u64).to_le_bytes());
+            hash.update(key.1.as_bytes());
+            hash.update(&(file.bytes.len() as u64).to_le_bytes());
+            hash.update(&file.bytes);
+            hash.update(&[u8::from(file.heap)]);
+            hash.update(&(file.views.len() as u64).to_le_bytes());
+            for v in &file.views {
+                hash.update(&v.slot.to_le_bytes());
+                hash.update(&v.dword.to_le_bytes());
+                hash.update(&[u8::from(v.positions)]);
+            }
+            match &file.interface {
+                Some(iface) => {
+                    hash.update(&[1]);
+                    hash.update(&[u8::from(iface.group_base.is_some())]);
+                    hash.update(&iface.group_base.unwrap_or(0).to_le_bytes());
+                    hash.update(&[u8::from(iface.strides)]);
+                    hash.update(&(iface.samplers.len() as u64).to_le_bytes());
+                    for (words, cmp) in &iface.samplers {
+                        for w in words {
+                            hash.update(&w.to_le_bytes());
+                        }
+                        hash.update(&[u8::from(*cmp)]);
+                    }
+                }
+                None => {
+                    hash.update(&[0]);
+                }
+            }
+        }
+        *hash.finalize().as_bytes()
+    }
+}
+
+/// The replacements' folder: `LEOWENYA_SHADER_REPLACE` when set, else the
 /// first that exists of `<executable's folder>\shader-replace` and
 /// `<executable's folder>\..\..\shader-replace`.
 fn folder() -> Result<PathBuf, String> {
@@ -277,6 +377,13 @@ fn folder() -> Result<PathBuf, String> {
     })
 }
 
+include!("retired_shaders.rs");
+
+/// Whether `name` (`<hash>.<stage>.<extension>`) belongs to a retired replacement.
+fn retired(name: &str) -> bool {
+    RETIRED.iter().any(|r| name.strip_prefix(r).is_some_and(|rest| rest.starts_with('.')))
+}
+
 fn read(dir: &Path) -> Result<Replacements, String> {
     let mut files = HashMap::new();
     let mut refused = 0u64;
@@ -289,6 +396,10 @@ fn read(dir: &Path) -> Result<Replacements, String> {
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "interface"));
     for path in paths {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| retired(n)) {
+            tracing::info!(file = %path.display(), "shader replacement {name} is retired; the translation is used");
+            continue;
+        }
         match load(&path) {
             Ok((key, file)) => {
                 files.insert(key, file);
@@ -350,25 +461,6 @@ fn read(dir: &Path) -> Result<Replacements, String> {
             tracing::warn!(file = %path.display(), "shader replacement interface refused: {why}");
         }
     }
-    // A wide variant inherits the portable file's interface and structure views.
-    // Only installed replacements qualify, so removing one also removes its variant.
-    for file in files.values_mut() {
-        let path = dir.join("heap-2097152").join(file.path.file_name().expect("loaded from the folder"));
-        if path.is_file() {
-            match load(&path) {
-                Ok((_, mut wide)) => {
-                    wide.views.clone_from(&file.views);
-                    wide.interface.clone_from(&file.interface);
-                    wide.heap = file.heap;
-                    file.wide = Some(Box::new(wide));
-                }
-                Err(why) => {
-                    refused += 1;
-                    tracing::warn!(file = %path.display(), "wide shader replacement refused: {why}");
-                }
-            }
-        }
-    }
     REFUSED.fetch_add(refused, Relaxed);
     tracing::info!(
         folder = %dir.display(),
@@ -378,7 +470,7 @@ fn read(dir: &Path) -> Result<Replacements, String> {
         refused,
         "shader replacements: folder read"
     );
-    Ok(files)
+    Ok(Replacements { files, shadow_od: OnceLock::new() })
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -386,8 +478,7 @@ fn read(dir: &Path) -> Result<Replacements, String> {
 fn key(name: &str, suffix: &str) -> Option<(ReplacementHash, &'static str, ShaderKind)> {
     let (hash, stage) = name.strip_suffix(suffix)?.split_once('.')?;
     let hash = ReplacementHash::parse(hash)?;
-    let &(stage, kind) = STAGES.iter().find(|s| s.0 == stage)?;
-    Some((hash, stage, kind))
+    STAGES.iter().find(|s| s.0 == stage).map(|s| (hash, s.0, s.1))
 }
 
 /// The structure views a `.views` file declares: one per line, `<k> <root
@@ -524,7 +615,6 @@ fn load(path: &Path) -> Result<(ReplacementKey, File), String> {
         views: Vec::new(),
         heap: false,
         interface: None,
-        wide: None,
     };
     Ok(((hash, stage), file))
 }
@@ -675,41 +765,11 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
     Ok(with)
 }
 
-/// Checks whether the `191ecaed66eea3b1` replacement shader should be skipped
-/// on native Windows NVIDIA drivers in the affected `616.00..621.00` range
-/// (issue #249 compiler OOM), unless overridden via `LEOWENYA_NVIDIA_SHADOW_REPLACE`.
-fn skip_nvidia_shadow_oom(hash: &str, stage: &str) -> bool {
-    if stage != "compute" || hash != "191ecaed66eea3b1" {
-        return false;
-    }
-    match std::env::var("LEOWENYA_NVIDIA_SHADOW_REPLACE").ok().as_deref().map(str::trim) {
-        Some("1") => return false,
-        Some("0") => return true,
-        _ => {}
-    }
-    let Some(version) = crate::host::host().and_then(|h| h.nvidia_driver_version()) else {
-        return false;
-    };
-    if (61600..62100).contains(&version) {
-        tracing::warn!(
-            hash,
-            driver = format_args!("{}.{:02}", version / 100, version % 100),
-            "shader replacement skipped on NVIDIA 616.x driver to avoid compiler OOM (#249); falling back to translated shader (set LEOWENYA_NVIDIA_SHADOW_REPLACE=1 to force)"
-        );
-        return true;
-    }
-    false
-}
-
 /// Puts the replacement for program `hash` of `stage`, if the folder has a
 /// usable one, in place of `host`'s code, with the structure views it
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
-    if skip_nvidia_shadow_oom(hash, stage) {
-        return None;
-    }
-    let replacement_hash = ReplacementHash::parse(hash)?;
-    let file = file(replacement_hash, stage)?;
+    let file = file(hash, stage)?;
     let with = match with_views(host, &file.views) {
         Ok(with) => with,
         Err(why) => {
@@ -760,7 +820,11 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     host.lds_meetings = [0; 2];
     REPLACED.fetch_add(1, Relaxed);
     if file.heap {
-        HEAP.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(replacement_hash);
+        let hash = ReplacementHash::parse(hash).expect("file validated the replacement hash");
+        let mut heap = HEAP.lock().unwrap_or_else(|e| e.into_inner());
+        if !heap.contains(&hash) {
+            heap.push(hash);
+        }
     }
     tracing::info!(
         hash,
@@ -779,10 +843,15 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     Some(&file.path)
 }
 
+/// Whether the folder has a usable replacement for program `hash` of `stage`.
+pub fn has(hash: &str, stage: &str) -> bool {
+    file(hash, stage).is_some()
+}
+
 /// Program `hash` of `stage` does not translate: said if the folder has a
 /// replacement for it, which then is not used.
 pub fn untranslated(hash: &str, stage: &str) {
-    let Some(file) = ReplacementHash::parse(hash).and_then(|hash| file(hash, stage)) else {
+    let Some(file) = file(hash, stage) else {
         return;
     };
     if file.interface.is_some() {
@@ -815,7 +884,7 @@ pub fn untranslated(hash: &str, stage: &str) {
 /// dwords are not where the layout says), as is a layout parameter of another
 /// kind.
 pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> Option<HostShader> {
-    let file = file(ReplacementHash::parse(hash)?, stage)?;
+    let file = file(hash, stage)?;
     let f = file.interface.as_ref()?;
     let refuse = |why: String| {
         REFUSED.fetch_add(1, Relaxed);
@@ -912,9 +981,7 @@ pub fn without_translation(hash: &str, stage: &str, native: &NativeProgram) -> O
 /// Whether the replacement in use for program `hash` picks structures from
 /// the view heap (its `.views` file's `heap` line).
 pub fn heap_structures(hash: &str) -> bool {
-    let heap = HEAP.read().unwrap_or_else(|e| e.into_inner());
-    let Some(heap) = heap.as_ref() else { return false };
-    ReplacementHash::parse(hash).is_some_and(|hash| heap.contains(&hash))
+    ReplacementHash::parse(hash).is_some_and(|hash| HEAP.lock().unwrap_or_else(|e| e.into_inner()).contains(&hash))
 }
 
 /// Programs replaced, files refused and files for programs that do not
@@ -941,18 +1008,165 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{File, ReplacementHash, Replacements, SHADOW, key, needs_shadow_od, retired};
+    use std::sync::OnceLock;
 
     #[test]
-    fn replacement_lookup_keeps_the_same_filename_rules() {
-        let (hash, stage, kind) = key("0000023456789abc.compute.dxil", ".dxil").unwrap();
-        assert_eq!(hash.0, 0x0000_0234_5678_9abc);
-        assert_eq!(hash.to_string(), "0000023456789abc");
+    fn shadow_guard_requires_native_blackwell_and_an_affected_driver() {
+        let name = "NVIDIA GeForce RTX 5070 Ti";
+        let umd = |revision: u64| (32u64 << 48) | (16u64 << 16) | revision;
+        for (revision, expected) in [(1599, false), (1600, true), (1692, true), (2099, true), (2100, false)] {
+            assert_eq!(needs_shadow_od(0x10de, false, name, || Some(umd(revision))), expected);
+        }
+        assert!(!needs_shadow_od(0x10de, false, name, || None));
+        assert!(!needs_shadow_od(0x10de, false, name, || Some((15 << 16) | 9144)));
+        assert!(!needs_shadow_od(0x10de, true, name, || panic!("Wine")));
+        assert!(!needs_shadow_od(0x1002, false, name, || panic!("AMD")));
+        for other in ["RTX 4090", "Quadro RTX 5000", "RTX 5000 Ada Generation", "RTX 500", "RTX 50000"] {
+            assert!(!needs_shadow_od(0x10de, false, other, || panic!("{other}")));
+        }
+        for model in ["RTX 5060 Ti", "RTX 5070TI", "RTX 5090 Laptop GPU", "RTX PRO 6000 Blackwell"] {
+            assert!(needs_shadow_od(0x10de, false, model, || Some(umd(1692))));
+        }
+    }
+
+    // Packaging checks file names and digests. Also run both actual files
+    // through the runtime parser and selector for the system in #894.
+    #[test]
+    #[ignore = "requires the unpacked Windows release from scripts/build-release.ps1"]
+    fn packaged_shadow_variant_for_blackwell_616_92() {
+        let dir = std::env::var_os("LEOWENYA_SHADER_REPLACE").map(std::path::PathBuf::from).unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/Leowenya-win64/shader-replace")
+        });
+        let replacements = super::read(&dir).expect("read packaged shader replacements");
+        let selected = |revision| {
+            let umd = (32u64 << 48) | (16u64 << 16) | revision;
+            needs_shadow_od(0x10de, false, "NVIDIA GeForce RTX 5060 Ti", || Some(umd))
+        };
+        let name = "191ecaed66eea3b1.compute.dxil";
+        let guarded = replacements.active(SHADOW, selected(1692));
+        let normal = replacements.active(SHADOW, selected(2147)).expect("load standard shader");
+        assert_eq!(normal.path, dir.join(name));
+        // Pin both DXC 1.8.2502.11 release fixtures independently of the
+        // selection logic. A stale allowlist must fail the structured case.
+        match normal.bytes.len() {
+            40_636 => {
+                assert_eq!(normal.bytes[4..20], 0x81e6d9bcb4e0885803ea1292e87484a3u128.to_be_bytes());
+                assert_eq!(guarded.expect("structured shader").path, normal.path);
+                assert_eq!(replacements.identity(selected(1692)), replacements.identity(selected(2147)));
+                assert!(replacements.shadow_od.get().is_none());
+            }
+            173_416 => {
+                assert_eq!(normal.bytes[4..20], 0xdb878502998aab18dab0af2f90bd33b4u128.to_be_bytes());
+                // v0.6.3 shipped the flat shader without a sidecar. Exercise
+                // both that layout and the later guarded package.
+                let sidecar = dir.join("nvidia-od").join(name);
+                if sidecar.try_exists().unwrap() {
+                    let guarded = guarded.expect("load distinct legacy sidecar");
+                    assert_eq!(guarded.path, sidecar);
+                    assert_eq!(guarded.bytes.len(), 513_544);
+                    assert_eq!(guarded.bytes[4..20], 0xbf21455fd9183d724ac2c858e484a221u128.to_be_bytes());
+                } else {
+                    assert!(guarded.is_none());
+                }
+                assert_ne!(replacements.identity(selected(1692)), replacements.identity(selected(2147)));
+                check_rejected_shadow_variants(&normal.bytes, name);
+            }
+            size => panic!("unexpected shadow fixture ({size} bytes), verify compiler version"),
+        }
+    }
+
+    fn check_rejected_shadow_variants(legacy: &[u8], name: &str) {
+        let dir = std::env::temp_dir().join(format!("leowenya-shadow-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::create_dir(dir.join("nvidia-od")).unwrap();
+        std::fs::write(dir.join(name), legacy).unwrap();
+        let mut skipped = None;
+        for bytes in [None, Some(legacy), Some(&b"not DXIL"[..])] {
+            if let Some(data) = bytes {
+                std::fs::write(dir.join("nvidia-od").join(name), data).unwrap();
+            }
+            let files = super::read(&dir).unwrap();
+            assert!(files.active(SHADOW, true).is_none());
+            assert_eq!(files.active(SHADOW, false).unwrap().bytes, legacy);
+            let identity = files.identity(true);
+            assert_ne!(identity, files.identity(false));
+            assert_eq!(*skipped.get_or_insert(identity), identity);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shadow_lookup_and_manifest_use_only_the_selected_variant() {
+        let file = |byte| File {
+            path: std::env::temp_dir()
+                .join(format!("missing-shadow-{}", std::process::id()))
+                .join("191ecaed66eea3b1.compute.dxil"),
+            bytes: vec![byte],
+            digest_set: false,
+            bindings: vec![],
+            views: vec![],
+            heap: false,
+            interface: None,
+        };
+        let pixel = (SHADOW.0, "pixel");
+        let other = (ReplacementHash(42), "compute");
+        let folder = |base, od: Option<u8>| Replacements {
+            files: [(SHADOW, file(base)), (pixel, file(3)), (other, file(4))].into(),
+            shadow_od: od.map_or_else(OnceLock::new, |byte| OnceLock::from(Some(file(byte)))),
+        };
+        let mut structured = folder(1, None);
+        let base = structured.files.get_mut(&SHADOW).unwrap();
+        base.bytes.resize(40_636, 0);
+        base.bytes[4..20].copy_from_slice(&0x81e6d9bcb4e0885803ea1292e87484a3u128.to_be_bytes());
+        assert!(std::ptr::eq(
+            structured.active(SHADOW, true).unwrap(),
+            structured.active(SHADOW, false).unwrap()
+        ));
+        assert_eq!(structured.identity(true), structured.identity(false));
+        assert!(structured.shadow_od.get().is_none());
+        structured.files.get_mut(&SHADOW).unwrap().bytes[4] ^= 1;
+        assert!(structured.active(SHADOW, true).is_none());
+        assert_ne!(structured.identity(true), structured.identity(false));
+
+        let ready = folder(1, Some(2));
+        let missing = folder(1, None);
+        assert_eq!(ready.active(SHADOW, false).unwrap().bytes, [1]);
+        assert_eq!(ready.active(SHADOW, true).unwrap().bytes, [2]);
+        assert_eq!(ready.active(pixel, true).unwrap().bytes, [3]);
+        assert_eq!(ready.active(other, true).unwrap().bytes, [4]);
+        assert_eq!(missing.active(SHADOW, false).unwrap().bytes, [1]);
+        assert_eq!(ready.identity(false), missing.identity(false));
+        assert!(missing.shadow_od.get().is_none());
+        assert!(missing.active(SHADOW, true).is_none());
+        assert!(matches!(missing.shadow_od.get(), Some(None)));
+        assert_ne!(ready.identity(true), ready.identity(false));
+        assert_ne!(ready.identity(true), missing.identity(true));
+        assert_ne!(missing.identity(true), missing.identity(false));
+        assert_eq!(ready.identity(true), folder(5, Some(2)).identity(true));
+        assert_ne!(ready.identity(true), folder(1, Some(5)).identity(true));
+    }
+
+    #[test]
+    fn retired_replacements_match_whole_names_only() {
+        assert!(retired("adc5c689b0552cc2.mesh.dxil"));
+        assert!(retired("b7a81f5b96f4ca93.mesh.views"));
+        assert!(retired("6697dff15287e544.compute.dxil"));
+        assert!(!retired("6697dff15287e544.pixel.dxil"));
+        assert!(!retired("adc5c689b0552cc2.meshx.dxil"));
+        assert!(!retired("adc5c689b0552cc2.pixel.dxil"));
+        assert!(!retired("0000caed66eea3b1.compute.dxil"));
+    }
+
+    #[test]
+    fn replacement_hash_preserves_the_filename_format() {
+        let (hash, stage, _) = key("0000caed66eea3b1.compute.dxil", ".dxil").unwrap();
+        assert_eq!(hash, ReplacementHash(0x0000_caed_66ee_a3b1));
+        assert_eq!(hash.to_string(), "0000caed66eea3b1");
         assert_eq!(stage, "compute");
-        assert_eq!(kind, ShaderKind::Compute);
-        assert!(key("0000023456789abc.compute.views", ".views").is_some());
-        assert!(key("0000023456789abC.compute.dxil", ".dxil").is_none());
-        assert!(key("23456789abc.compute.dxil", ".dxil").is_none());
-        assert!(key("0000023456789abc.Compute.dxil", ".dxil").is_none());
+        for invalid in ["0000CAED66EEA3B1", "0000caed66eea3", "0000caed66eea3bZ"] {
+            assert!(ReplacementHash::parse(invalid).is_none());
+        }
     }
 }

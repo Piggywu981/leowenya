@@ -1,5 +1,5 @@
 //! The console's ray-tracing structure builder (`XboxBvhBuilder.dll`) at its API boundary:
-//! the title's calls into it, hooked at the title's imports (`apps/leowenya` places them), and
+//! the title's calls into it, hooked at the title's imports (`apps/Leowenya` places them), and
 //! the two title functions every block of structure memory comes from and goes back through
 //! (`xmem_alloc_wc_256_or_break`, `xmem_free_bvh`), detoured beside them. The DLL's prebuild,
 //! build, rehydrate and copy are not called while the host has ray tracing: the prebuild is
@@ -12,12 +12,12 @@
 //! `Set64BitMortonCodes` run. Without host ray tracing the prebuild is the DLL's own and the two
 //! memory functions run as they were: the title then sizes, allocates and calls as on the
 //! console, and the calls make nothing. The imports and the two detours are placed together
-//! or not at all (`apps/leowenya` `bvh_builder`); without them nothing builds the title's
+//! or not at all (`apps/Leowenya` `bvh_builder`); without them nothing builds the title's
 //! structures, and the builder's own programs never run (`crate::pipeline`, `of_builder`).
 
 #[cfg(feature = "diagnostics")]
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Set once the four are in place (see [`hooked`]).
 static HOOKED: AtomicBool = AtomicBool::new(false);
@@ -31,13 +31,18 @@ pub(crate) fn hooked() -> bool {
 }
 
 /// Reads a `T` of title memory at `at` (any title address); None if it is
-/// not readable.
+/// not readable. Uses VEH-protected in-place copy (`safecopy::copy_known`)
+/// first to avoid `ReadProcessMemory` kernel transitions on hot RT arena checks.
+#[inline]
 fn read<T: Copy + Default>(at: u64) -> Option<T> {
     if at == 0 {
         return None;
     }
     let mut v = T::default();
-    // SAFETY: `v` is plain data of that many bytes.
+    // SAFETY: `v` is plain data of that many bytes; `copy_known` is VEH-guarded.
+    if crate::safecopy::copy_known(at as *const u8, (&raw mut v).cast::<u8>(), size_of::<T>()) {
+        return Some(v);
+    }
     let bytes = unsafe { std::slice::from_raw_parts_mut((&raw mut v).cast::<u8>(), size_of::<T>()) };
     crate::host::read_into(at as *const u8, bytes).then_some(v)
 }
@@ -49,9 +54,9 @@ fn read<T: Copy + Default>(at: u64) -> Option<T> {
 /// records after it, then a dword per triangle (the second header dword
 /// counts them), then 16-bit indices, which a block record places at up
 /// to 2 × 0x1FFFF bytes and a triangle's dword up to 254 bytes further.
-/// The end is taken from the block records (at most 4096 read); 0 if the
-/// header cannot be read. The bytes are read from the system copy of a
-/// piece's address.
+/// The end is taken from the block records (all of them read: #2282); 0
+/// if the header cannot be read. The bytes are read from the system copy
+/// of a piece's address.
 pub(crate) fn packed_indices(ib: u64) -> u64 {
     // A piece's address is not memory: its system copy is read
     // (`crate::pieces`).
@@ -60,17 +65,29 @@ pub(crate) fn packed_indices(ib: u64) -> u64 {
         return 0;
     };
     let blocks = u64::from(d0 & 0x1FFFF);
+    let mut records = vec![0u8; (blocks * 16) as usize];
+    if !records.is_empty() && !crate::host::read_into((ib + 12) as *const u8, &mut records) {
+        // Records that cannot be read: the furthest placement is the
+        // format's furthest.
+        records.clear();
+    }
+    packed_indices_len(d0, d1, &records)
+}
+
+/// [`packed_indices`]'s arithmetic, for header dwords `d0`, `d1` and the
+/// block records read (none: there are none or they could not be read,
+/// and the furthest placement is the format's furthest).
+fn packed_indices_len(d0: u32, d1: u32, records: &[u8]) -> u64 {
+    let blocks = u64::from(d0 & 0x1FFFF);
     let triangles = 12 + 16 * blocks;
     let indices = triangles + 4 * u64::from(d1);
     let mut furthest = 0u64;
-    let mut records = vec![0u8; (blocks.min(4096) * 16) as usize];
-    if !records.is_empty() && crate::host::read_into((ib + 12) as *const u8, &mut records) {
-        for r in records.chunks_exact(16) {
-            let x = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
-            let y = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
-            furthest = furthest.max(u64::from(((x << 2) & 0x1_0000) | (y & 0xFFFF)));
-        }
-    } else {
+    for r in records.chunks_exact(16) {
+        let x = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
+        let y = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
+        furthest = furthest.max(u64::from(((x << 2) & 0x1_0000) | (y & 0xFFFF)));
+    }
+    if records.is_empty() {
         furthest = 0x1FFFF;
     }
     indices + 2 * furthest + 256 + 4
@@ -86,20 +103,13 @@ pub(crate) fn structure_view(view: &crate::descriptor::View) -> Option<u64> {
     if !hooked() {
         return None;
     }
-    let crate::descriptor::View::Shader(_, Some(d)) = view else {
-        return None;
-    };
-    if d[1] != 11 {
-        return None;
-    }
-    let at = u64::from(d[4]) | u64::from(d[5]) << 32;
-    (at != 0).then_some(at)
+    crate::descriptor::structure_address(view).filter(|&at| at != 0)
 }
 
 /// In place of `XboxBvhBuilder::GetRaytracingAccelerationStructurePrebuildInfo(inputs,
 /// stream, info)`: `info` (result, scratch and update scratch sizes, 24 bytes) is the host's
-/// answer for the D3D12 inputs at `inputs` (`crate::rt`), or without host ray tracing the
-/// DLL's own.
+/// answer for the D3D12 inputs at `inputs` (`crate::rt`). With `LEOWENYA_RT=off` the inputs
+/// get minimal bookkeeping sizes. If hardware mode is unavailable the DLL answers.
 pub extern "system" fn prebuild(this: usize, inputs: *const u8, stream: *const u8, info: *mut u8) {
     let _zone = leowenya_tracy::zone!("ray tracing: the title asks a structure's sizes");
     match crate::rt::prebuild(inputs as u64, stream as u64) {
@@ -158,7 +168,7 @@ pub fn structure_freed(at: u64) -> bool {
     crate::rt::freed(at)
 }
 
-/// The hooks are in place (`apps/leowenya` detoured the two memory functions, then wrote the
+/// The hooks are in place (`apps/Leowenya` detoured the two memory functions, then wrote the
 /// title's imports); `console_prebuild` is what the prebuild's import was bound to, called when
 /// the host has no ray tracing. Before this, the detoured memory functions run as they were.
 pub fn now_hooked(console_prebuild: usize) {
@@ -186,10 +196,32 @@ pub fn arena_at(global: usize, failures: Option<usize>) {
 
 /// The title's arena object and its vtable entry at `slot`; `None` without one (not known for
 /// this build, none made yet, or after the device's end).
+#[inline]
 fn arena_entry(slot: u64) -> Option<(u64, u64)> {
+    static CACHED_ARENA: AtomicU64 = AtomicU64::new(0);
+    static CACHED_48: AtomicU64 = AtomicU64::new(0);
+    static CACHED_C0: AtomicU64 = AtomicU64::new(0);
     let global = ARENA.load(Ordering::Acquire) as u64;
     let arena = read::<u64>(global).filter(|&a| a != 0)?;
-    let entry = read::<u64>(read::<u64>(arena)? + slot).filter(|&f| f != 0)?;
+    if CACHED_ARENA.load(Ordering::Acquire) == arena {
+        let cached = match slot {
+            0x48 => CACHED_48.load(Ordering::Relaxed),
+            0xC0 => CACHED_C0.load(Ordering::Relaxed),
+            _ => 0,
+        };
+        if cached != 0 {
+            return Some((arena, cached));
+        }
+    }
+    let vtable = read::<u64>(arena)?;
+    let entry = read::<u64>(vtable + slot).filter(|&f| f != 0)?;
+    if slot == 0x48 || slot == 0xC0 {
+        let e48 = if slot == 0x48 { entry } else { read::<u64>(vtable + 0x48).unwrap_or(0) };
+        let ec0 = if slot == 0xC0 { entry } else { read::<u64>(vtable + 0xC0).unwrap_or(0) };
+        CACHED_48.store(e48, Ordering::Relaxed);
+        CACHED_C0.store(ec0, Ordering::Relaxed);
+        CACHED_ARENA.store(arena, Ordering::Release);
+    }
     Some((arena, entry))
 }
 
@@ -264,7 +296,7 @@ pub(crate) fn report(frames: f64) {
     crate::memory::report(frames);
 }
 
-/// The title's programs that walk structures (`image_bvh*`): leowenya hash,
+/// The title's programs that walk structures (`image_bvh*`): Leowenya hash,
 /// name.
 #[cfg(feature = "diagnostics")]
 const WALKERS: [(&str, &str); 13] = [
@@ -315,4 +347,49 @@ pub(crate) fn timing_line(by: &[(String, (u64, u64, u64))], frames: f64) {
         ms(walks.iter().map(|w| w.2).sum()),
         if walk_text.is_empty() { "none".to_owned() } else { walk_text.join(", ") },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packed_indices_len;
+
+    /// A 16-byte block record: `x` and `y` as the loaders read them.
+    fn record(x: u32, y: u32) -> [u8; 16] {
+        let mut r = [0u8; 16];
+        r[0..4].copy_from_slice(&x.to_le_bytes());
+        r[4..8].copy_from_slice(&y.to_le_bytes());
+        r
+    }
+
+    /// Within the old 4096-record window the length is what it was.
+    #[test]
+    fn packed_indices_len_preserved_within_old_cap() {
+        let (blocks, d1) = (100u32, 50u32);
+        let mut records = Vec::new();
+        for i in 0..blocks {
+            records.extend_from_slice(&record(0, if i == 30 { 0x1234 } else { 0 }));
+        }
+        let expected = 12 + 16 * u64::from(blocks) + 4 * u64::from(d1) + 2 * 0x1234 + 256 + 4;
+        assert_eq!(packed_indices_len(blocks, d1, &records), expected);
+    }
+
+    /// The furthest placement in record 4500, past the old window: the
+    /// capped scan gave 120272, under-sizing the host copy (#2282).
+    #[test]
+    fn packed_indices_len_scans_past_4096_records() {
+        let (blocks, d1) = (5000u32, 10000u32);
+        let mut records = Vec::new();
+        for i in 0..blocks {
+            records.extend_from_slice(&record(0, if i == 4500 { 0xFFFF } else { 0 }));
+        }
+        let expected = 12 + 16 * u64::from(blocks) + 4 * u64::from(d1) + 2 * 0xFFFF + 256 + 4;
+        assert_eq!(expected, 251342);
+        assert_eq!(packed_indices_len(blocks, d1, &records), expected);
+    }
+
+    /// Records that cannot be read (or none): the format's furthest.
+    #[test]
+    fn packed_indices_len_falls_back_without_records() {
+        assert_eq!(packed_indices_len(3, 2, &[]), 12 + 16 * 3 + 4 * 2 + 2 * 0x1FFFF + 256 + 4);
+    }
 }

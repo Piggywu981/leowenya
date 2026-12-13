@@ -5,6 +5,8 @@
 use leowenya_game::settings::{Page, SETTINGS, Setting, When};
 
 pub(super) struct File {
+    bom: bool,
+    newline: &'static str,
     lines: Vec<String>,
 }
 
@@ -37,7 +39,11 @@ pub(super) fn section(page: Page) -> &'static str {
 
 impl File {
     pub(super) fn parse(text: &str) -> File {
+        let bom = text.starts_with('\u{feff}');
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         File {
+            bom,
+            newline: if text.contains("\r\n") { "\r\n" } else { "\n" },
             lines: text.lines().map(str::to_owned).collect(),
         }
     }
@@ -99,8 +105,9 @@ impl File {
     }
 
     pub(super) fn text(&self) -> String {
-        let mut text = self.lines.join("\n");
-        text.push('\n');
+        let mut text = String::from(if self.bom { "\u{feff}" } else { "" });
+        text.push_str(&self.lines.join(self.newline));
+        text.push_str(self.newline);
         text
     }
 }
@@ -132,32 +139,13 @@ pub(super) fn values(setting: &Setting) -> String {
     out
 }
 
-/// When a change takes effect, as the file's comments say it (always English).
+/// When a change takes effect, as the file's comments and the menu say it.
 pub(super) fn when(when: When) -> String {
     match when {
         When::Now => "Takes effect at once.".into(),
         When::Reset => "Takes effect at once: the title makes its renderer's resources again.".into(),
         When::Start(why) => format!("Takes effect at the next start ({why})."),
     }
-}
-
-/// Localised version of [`when`] for the F10 overlay menu.
-pub(super) fn when_localized(when: When) -> String {
-    match when {
-        When::Now => leowenya_core::i18n::text("menu.effect.now").to_owned(),
-        When::Reset => leowenya_core::i18n::text("menu.effect.reset").to_owned(),
-        When::Start(why) => leowenya_core::i18n::format("menu.effect.start", &[&localize_start_reason(why)]),
-    }
-}
-
-fn localize_start_reason(why: &str) -> &str {
-    let key = match why {
-        "the title makes its window and back buffers at this size once, at start" => "setting.start_reason.resolution",
-        "no hook of the condition of the settings manager's update" => "setting.start_reason.no_update_hook",
-        "neither DLSS nor FSR is there, or no hook of the title's frame reset" => "setting.start_reason.no_upscaler_or_reset",
-        _ => return why,
-    };
-    leowenya_core::i18n::text(key)
 }
 
 /// The file as it is written when there is none: every option at its
@@ -184,7 +172,7 @@ pub(super) fn default_text() -> String {
             ),
         }
         out.push_str(&format!("[{}]\n", section(page)));
-        for s in SETTINGS.iter().filter(|s| s.page == page) {
+        for s in SETTINGS.iter().filter(|s| s.page == page && !s.at_launch() && !s.ini_only()) {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));
             let mut tail = format!("Values: {}. {}", values(s), when(s.when));

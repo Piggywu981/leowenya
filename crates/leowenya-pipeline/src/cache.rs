@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result};
 
@@ -57,12 +55,6 @@ impl Cache {
             tracing::trace!(converter = converter.id(), key = %key.to_hex(), "cache: hit");
             return Ok(path);
         }
-        // Skip the registry on hits; coalesce only concurrent misses for this path.
-        let flight = Flight::new(&path);
-        let _guard = flight.lock().lock().unwrap_or_else(|e| e.into_inner());
-        if path.is_file() {
-            return Ok(path.clone());
-        }
         let output = converter
             .convert(input)
             .with_context(|| format!("converter {} v{}", converter.id(), converter.version()))?;
@@ -82,52 +74,7 @@ impl Cache {
             let _ = std::fs::remove_file(&tmp);
         }
         published?;
-        Ok(path.clone())
-    }
-}
-
-type FlightMap = HashMap<PathBuf, Arc<Mutex<()>>>;
-
-fn flights() -> &'static Mutex<FlightMap> {
-    static FLIGHTS: OnceLock<Mutex<FlightMap>> = OnceLock::new();
-    FLIGHTS.get_or_init(Mutex::default)
-}
-
-struct Flight<'a> {
-    path: &'a Path,
-    lock: Option<Arc<Mutex<()>>>,
-}
-
-impl<'a> Flight<'a> {
-    fn new(path: &'a Path) -> Self {
-        let mut active = flights().lock().unwrap_or_else(|e| e.into_inner());
-        let lock = match active.get(path) {
-            Some(lock) => Arc::clone(lock),
-            None => Arc::clone(active.entry(path.to_path_buf()).or_default()),
-        };
-        Self {
-            path,
-            lock: Some(lock),
-        }
-    }
-
-    fn lock(&self) -> &Mutex<()> {
-        self.lock.as_deref().expect("live flight")
-    }
-}
-
-impl Drop for Flight<'_> {
-    fn drop(&mut self) {
-        let mut active = flights().lock().unwrap_or_else(|e| e.into_inner());
-        // Release our Arc under the registry lock, otherwise two departing callers
-        // could both see a remaining caller and neither remove the entry.
-        drop(self.lock.take());
-        if active
-            .get(self.path)
-            .is_some_and(|lock| Arc::strong_count(lock) == 1)
-        {
-            active.remove(self.path);
-        }
+        Ok(path)
     }
 }
 
@@ -140,107 +87,192 @@ fn tempfile_in(dir: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Cache, CacheKey};
+    use crate::Converter;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Barrier, Condvar};
-    use std::time::Duration;
 
-    struct TestDir(Cache);
+    /// Reverses its input, counting the runs; fails on an empty input.
+    struct Reverse {
+        id: &'static str,
+        version: u32,
+        runs: AtomicUsize,
+    }
 
-    impl TestDir {
-        fn new() -> Self {
-            let root = tempfile_in(&std::env::temp_dir());
-            std::fs::create_dir(&root).unwrap();
-            Self(Cache { root })
+    impl Reverse {
+        fn new(id: &'static str, version: u32) -> Self {
+            Reverse {
+                id,
+                version,
+                runs: AtomicUsize::new(0),
+            }
+        }
+
+        fn runs(&self) -> usize {
+            self.runs.load(Ordering::Relaxed)
         }
     }
 
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.root);
-        }
-    }
-
-    struct TestConverter<F>(F);
-
-    impl<F: Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync> Converter for TestConverter<F> {
+    impl Converter for Reverse {
         fn id(&self) -> &'static str {
-            "test.cache"
+            self.id
         }
+
         fn version(&self) -> u32 {
-            1
+            self.version
         }
-        fn convert(&self, input: &[u8]) -> Result<Vec<u8>> {
-            (self.0)(input)
-        }
-    }
 
-    #[test]
-    fn one_cold_conversion_for_concurrent_requests() {
-        const WORKERS: usize = 16;
-        let dir = TestDir::new();
-        let cache = &dir.0;
-        let start = Barrier::new(WORKERS);
-        let calls = AtomicUsize::new(0);
-        let converter = TestConverter(|input: &[u8]| {
-            calls.fetch_add(1, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(50));
+        fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
+            self.runs.fetch_add(1, Ordering::Relaxed);
+            anyhow::ensure!(!input.is_empty(), "nothing to reverse");
             Ok(input.iter().rev().copied().collect())
-        });
+        }
+    }
+
+    /// A fresh cache root outside the source tree, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("leowenya-cache-{name}-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Every file below `dir`, relative to it.
+    fn files(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in std::fs::read_dir(&next).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    found.push(path.strip_prefix(dir).unwrap().to_path_buf());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_key_depends_on_the_converter_its_version_and_the_input() {
+        let key = CacheKey::new(&Reverse::new("a", 1), b"input");
+        assert_eq!(key, CacheKey::new(&Reverse::new("a", 1), b"input"));
+        assert_ne!(key, CacheKey::new(&Reverse::new("b", 1), b"input"));
+        assert_ne!(key, CacheKey::new(&Reverse::new("a", 2), b"input"));
+        assert_ne!(key, CacheKey::new(&Reverse::new("a", 1), b"inpu"));
+        // The id ends where the input begins.
+        assert_ne!(
+            CacheKey::new(&Reverse::new("ab", 1), b""),
+            CacheKey::new(&Reverse::new("a", 1), b"b")
+        );
+        assert_eq!(key.to_hex().len(), 64);
+    }
+
+    #[test]
+    fn an_output_is_stored_under_its_key_and_converted_once() {
+        let scratch = Scratch::new("once");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let reverse = Reverse::new("reverse", 1);
+
+        let path = cache.get_or_convert(&reverse, b"abc").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"cba");
+        let hex = CacheKey::new(&reverse, b"abc").to_hex();
+        assert_eq!(path, scratch.0.join(&hex[..2]).join(&hex[2..]));
+        assert_eq!(path, cache.path_for(&CacheKey::new(&reverse, b"abc")));
+
+        assert_eq!(cache.get_or_convert(&reverse, b"abc").unwrap(), path);
+        assert_eq!(reverse.runs(), 1, "the second call is a hit");
+
+        let other = cache.get_or_convert(&reverse, b"abd").unwrap();
+        assert_ne!(other, path);
+        assert_eq!(std::fs::read(&other).unwrap(), b"dba");
+        // A new version converts again and leaves the old output alone.
+        let newer = Reverse::new("reverse", 2);
+        assert_ne!(cache.get_or_convert(&newer, b"abc").unwrap(), path);
+        assert_eq!(newer.runs(), 1);
+        assert_eq!(
+            files(&scratch.0).len(),
+            3,
+            "outputs only, no temporary files"
+        );
+    }
+
+    #[test]
+    fn a_failed_conversion_stores_nothing_and_is_tried_again() {
+        let scratch = Scratch::new("failed");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let reverse = Reverse::new("reverse", 7);
+
+        let error = cache.get_or_convert(&reverse, b"").unwrap_err();
+        assert_eq!(
+            format!("{error:#}"),
+            "converter reverse v7: nothing to reverse"
+        );
+        assert!(cache.get_or_convert(&reverse, b"").is_err());
+        assert_eq!(reverse.runs(), 2);
+        assert_eq!(files(&scratch.0), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn an_empty_output_is_a_hit_too() {
+        struct Nothing(AtomicUsize);
+        impl Converter for Nothing {
+            fn id(&self) -> &'static str {
+                "nothing"
+            }
+            fn version(&self) -> u32 {
+                0
+            }
+            fn convert(&self, _: &[u8]) -> anyhow::Result<Vec<u8>> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(Vec::new())
+            }
+        }
+        let scratch = Scratch::new("empty");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let nothing = Nothing(AtomicUsize::new(0));
+        let path = cache.get_or_convert(&nothing, b"x").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        assert_eq!(cache.get_or_convert(&nothing, b"x").unwrap(), path);
+        assert_eq!(nothing.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn threads_converting_the_same_input_all_get_the_whole_output() {
+        let scratch = Scratch::new("threads");
+        let cache = Cache::open(&scratch.0).unwrap();
+        let reverse = Reverse::new("reverse", 1);
+        let input: Vec<_> = (0..=255u8).cycle().take(1 << 16).collect();
+        let expected: Vec<_> = input.iter().rev().copied().collect();
+        let start = std::sync::Barrier::new(8);
+
         std::thread::scope(|scope| {
-            for _ in 0..WORKERS {
-                let (start, converter) = (&start, &converter);
-                scope.spawn(move || {
+            for _ in 0..8 {
+                scope.spawn(|| {
                     start.wait();
-                    let path = cache.get_or_convert(converter, b"test").unwrap();
-                    assert_eq!(std::fs::read(path).unwrap(), b"tset");
+                    let path = cache.get_or_convert(&reverse, &input).unwrap();
+                    assert_eq!(std::fs::read(path).unwrap(), expected);
                 });
             }
         });
-        let warm = cache.get_or_convert(&converter, b"test").unwrap();
-        assert_eq!(std::fs::read(&warm).unwrap(), b"tset");
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert!(!flights().lock().unwrap().contains_key(&warm));
+        assert_eq!(files(&scratch.0).len(), 1);
     }
 
     #[test]
-    fn different_keys_can_convert_in_parallel() {
-        let dir = TestDir::new();
-        let cache = &dir.0;
-        let entered = (Mutex::new(0usize), Condvar::new());
-        let converter = TestConverter(|input: &[u8]| {
-            let (count, ready) = &entered;
-            let mut count = count.lock().unwrap();
-            *count += 1;
-            ready.notify_all();
-            let (_count, deadline) = ready
-                .wait_timeout_while(count, Duration::from_secs(3), |n| *n < 2)
-                .unwrap();
-            assert!(!deadline.timed_out(), "independent keys were serialized");
-            Ok(input.to_vec())
-        });
-        std::thread::scope(|scope| {
-            for input in [b"one", b"two"] {
-                let converter = &converter;
-                scope.spawn(move || {
-                    let path = cache.get_or_convert(converter, input).unwrap();
-                    assert_eq!(std::fs::read(path).unwrap(), input);
-                });
-            }
-        });
-    }
-
-    #[test]
-    fn failed_conversion_can_be_retried() {
-        let dir = TestDir::new();
-        let calls = AtomicUsize::new(0);
-        let converter = TestConverter(|input: &[u8]| {
-            anyhow::ensure!(calls.fetch_add(1, Ordering::Relaxed) != 0, "first attempt");
-            Ok(input.to_vec())
-        });
-        assert!(dir.0.get_or_convert(&converter, b"retry").is_err());
-        let path = dir.0.get_or_convert(&converter, b"retry").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"retry");
-        assert!(!flights().lock().unwrap().contains_key(&path));
+    fn a_cache_inside_the_source_tree_is_refused_and_not_created() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("leowenya-cache-test-refused");
+        assert!(Cache::open(&root).is_err());
+        assert!(!root.exists());
     }
 }

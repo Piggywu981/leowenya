@@ -7,7 +7,7 @@
 //! on, the mode is kept at 2 from the selector's entry ([`selecting`]),
 //! which runs on the title's camera thread; switched off, the value found
 //! there is put back. A short black cut, as when the title changes view.
-//! The hook: `apps/leowenya` `hooks.rs` `first_person`.
+//! The hook: `apps/Leowenya` `hooks.rs` `first_person`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -21,6 +21,7 @@ static SAVED: AtomicU32 = AtomicU32::new(0);
 /// The option's value (`crate::settings`).
 pub fn set(on: bool) {
     ON.store(on, Ordering::Release);
+    leowenya_gpu::framewarp::set_first_person(on);
 }
 
 pub fn on() -> bool {

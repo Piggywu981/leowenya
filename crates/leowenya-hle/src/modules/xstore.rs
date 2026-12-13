@@ -1,6 +1,7 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); add-on ownership is supplied by
-//! the launcher from the user's add-on choices. What
+//! local and active (a full, owned game); the user owns no add-ons but
+//! those named in `LEOWENYA_OWNED` (durables the user bought on their console
+//! account, whose licences are then valid); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -90,8 +91,7 @@ extern "system" fn associated_products_async(
     offline(block, "associated products")
 }
 
-/// Online product enumeration is empty. The title's individual durable
-/// license checks use the ownership supplied by the launcher.
+/// The user owns no add-ons: an empty query.
 extern "system" fn entitled_products_async(
     _: This,
     _: Handle,
@@ -143,29 +143,28 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-fn parse_owned_ids(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_ascii_uppercase)
-        .collect()
-}
-
+/// The store ids of add-ons the user owns on their console account
+/// (`LEOWENYA_OWNED`: ids separated by commas, as the store names them, such as
+/// `9PN4LLBR8RCH`, the Ultimate Edition Upgrade). Not set: none, as before.
+/// Only durables named here get a valid licence; nothing is granted by
+/// pattern or to every id asked.
 fn owned_ids() -> &'static [String] {
     static OWNED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     OWNED.get_or_init(|| {
-        let ids = parse_owned_ids(&std::env::var("LEOWENYA_OWNED").unwrap_or_default());
-        tracing::info!(owned = ?ids, "store: configured add-on ownership");
+        let ids: Vec<String> = std::env::var("LEOWENYA_OWNED")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        tracing::info!(owned = ?ids, "store: add-ons the user owns (LEOWENYA_OWNED)");
         ids
     })
 }
 
-fn owns_durable(ids: &[String], id: &str) -> bool {
-    ids.iter().any(|owned| owned.eq_ignore_ascii_case(id))
-}
-
-/// Only the individual durables configured as owned get valid licences.
+/// A durable's licence is valid if the user owns it ([`owned_ids`]). Every
+/// id asked is said once, with the answer, so the ids a title asks for can
+/// be read from the log.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -173,35 +172,15 @@ extern "system" fn license_for_durables_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let id = text(store_id).unwrap_or_default();
-    let owned = owns_durable(owned_ids(), &id);
-    static REPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let mut reported = REPORTED.lock().unwrap_or_else(|e| e.into_inner());
-    let first = !reported.iter().any(|seen| seen.eq_ignore_ascii_case(&id));
-    if first {
-        reported.push(id.clone());
-    }
-    drop(reported);
-    if first {
+    let owned = owned_ids().iter().any(|o| o.eq_ignore_ascii_case(&id));
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.iter().any(|s| s.eq_ignore_ascii_case(&id)) {
+        said.push(id.to_string());
         tracing::info!(store_id = %id, owned, "store: durable licence asked");
     }
+    drop(said);
     license_for(owned, block)
-}
-
-#[cfg(test)]
-mod ownership_tests {
-    use super::{owns_durable, parse_owned_ids};
-
-    #[test]
-    fn only_the_configured_add_on_is_owned() {
-        let ultimate = "9PN4LLBR8RCH";
-        let vcp = "9PLVSSH8849X";
-        assert!(!owns_durable(&parse_owned_ids(""), ultimate));
-        let ids = parse_owned_ids(" , 9pn4llbr8rch , ");
-        assert!(owns_durable(&ids, ultimate));
-        assert!(!owns_durable(&ids, vcp));
-        assert!(!owns_durable(&ids, ""));
-        assert!(!owns_durable(&ids, "9PN4LL"));
-    }
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)

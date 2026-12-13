@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "leowenya"
+path = "src/main.rs"
+
 [dependencies]
 leowenya-core.workspace = true
 leowenya-pe.workspace = true
@@ -14,21 +18,24 @@ leowenya-loader.workspace = true
 leowenya-hle.workspace = true
 leowenya-shader = { workspace = true, features = ["host"] }
 leowenya-game.workspace = true
+# Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
+leowenya-gpu.workspace = true
+mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
-iced-x86.workspace = true
 memchr.workspace = true
 clap.workspace = true
 walkdir.workspace = true
 leowenya-tracy.workspace = true
+leowenya-ultrawide.workspace = true
 tracing.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
     "leowenya-core/diagnostics",
+    "leowenya-gpu/diagnostics",
     "leowenya-hle/diagnostics",
     "leowenya-loader/diagnostics",
     "leowenya-shader/diagnostics",

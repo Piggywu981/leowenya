@@ -2,14 +2,16 @@
 
 leowenya is a tuned larp-family build: an Xbox Series compatibility layer that
 runs a title natively on Windows from files the user supplies. Base:
-DelusionFix `larp-src` (`d788ce2`, 2026-12-07); origin note in README.
+Vodka v0.7.0 (`skuza-oss/vodka` `ad61e45`), wholesale-imported and renamed
+larp->leowenya on 2026-12-13; the earlier DelusionFix/CNF per-item grafts were
+rolled back (`backup/pre-rollback-20261213`). The Tauri launcher under
+`launcher/` is the earlier adapted graft, kept as-is. Origin note in README.
 
 ## 1. Layout
 
 - `apps/leowenya/` — the `leowenya` binary (`run`, `translate`, `inspect`, …).
-- `crates/leowenya-{core,pe,loader,hle,gpu,shader,formats,pipeline,game,tracy}/`
+- `crates/leowenya-{core,pe,loader,hle,gpu,shader,formats,pipeline,game,tracy,deflate,opus,ultrawide}/`
 - `shaders/replace/` — our replacement shaders (`.hlsl` + `.views`/`.interface` notes).
-- `locales/` — UI strings (must stay valid UTF-8 JSON).
 - `xtask/` — asset-policy checker (`cargo xtask policy`).
 - Env prefix is `LEOWENYA_`; user data lives outside the repo
   (`%LOCALAPPDATA%\leowenya\{cache,data}`, overridable).

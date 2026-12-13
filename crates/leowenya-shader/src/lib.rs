@@ -17,7 +17,6 @@ pub mod native;
 pub mod resource;
 pub mod spill;
 pub mod structure;
-mod tile_alloc;
 
 pub use dxbc::{Container, FourCC, Part};
 pub use dxil::{DxilProgram, ShaderKind, XboxExtras};
@@ -53,19 +52,24 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("dxil.rs"),
         include_str!("emit/alike.rs"),
         include_str!("emit/bitcode.rs"),
+        include_str!("emit/bitcode/loops.rs"),
         include_str!("emit/bitcode/opt.rs"),
         include_str!("emit/bitcode/pairs.rs"),
-        include_str!("emit/buffer_tests.rs"),
         include_str!("emit/by_hash.rs"),
         include_str!("emit/container.rs"),
         include_str!("emit/counted.rs"),
+        include_str!("emit/f16native.rs"),
         include_str!("emit/halves.rs"),
         include_str!("emit/host.rs"),
+        include_str!("emit/interphigh.rs"),
         include_str!("emit/intersect.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/made.rs"),
+        include_str!("emit/meshcounts.rs"),
+        include_str!("emit/meshexact.rs"),
         include_str!("emit/mod.rs"),
         include_str!("emit/own_bits.rs"),
+        include_str!("emit/postfx.rs"),
         include_str!("emit/rect.rs"),
         include_str!("emit/rayquery.rs"),
         include_str!("emit/sampler.rs"),
@@ -80,26 +84,35 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("gfx10/sp3.rs"),
         include_str!("io.rs"),
         include_str!("ir.rs"),
-        include_str!("ir/tests.rs"),
         include_str!("lib.rs"),
         include_str!("native.rs"),
         include_str!("resource.rs"),
         include_str!("spill.rs"),
         include_str!("structure.rs"),
-        include_str!("tile_alloc.rs"),
     ]
 }
 
 /// The switches the translation of a shader reads (`LEOWENYA_...`): part of
-/// what a kept translation was made with.
+/// what a kept translation was made with. The screen effect options
+/// (`LEOWENYA_DEPTH_OF_FIELD`, `LEOWENYA_VIGNETTE`, `LEOWENYA_DARK_EDGES` and their `F10`
+/// rows) are not among them: the translator reads none of them, `leowenya-gpu`'s
+/// `shader_cache` takes them from the settings and keys only the programs they change
+/// ([`emit::with_postfx_strips`]).
 pub const SWITCHES: &[&str] = &[
     "LEOWENYA_BVH_FENCES",
-    "LEOWENYA_JOIN_EDGES",
-    "LEOWENYA_LOOP_EXIT",
+    "LEOWENYA_CLASSIFIER_UINT",
+    "LEOWENYA_COHERENT_VIEWS",
+    "LEOWENYA_F16_NATIVE",
+    "LEOWENYA_HEAP_FIRST_LANE",
+    "LEOWENYA_INTERP_HIGH_HALF",
     "LEOWENYA_LOOP_REPORT",
-    "LEOWENYA_MAD64_CARRY_DWORDS",
+    "LEOWENYA_LOOP_SHAPE",
+    "LEOWENYA_LOOP_SHAPE_DEMOTE",
+    "LEOWENYA_LOOP_SHAPE_OFF",
     "LEOWENYA_MESH_EDGE_FLAGS",
+    "LEOWENYA_MESH_EXACT",
+    "LEOWENYA_NO_LIVE_QUADS",
+    "LEOWENYA_PLAIN_INTS",
     "LEOWENYA_SHADER_LOOP_LIMIT",
     "LEOWENYA_SHADER_OPT",
-    "LEOWENYA_TILE_ALLOC_PATCH",
 ];

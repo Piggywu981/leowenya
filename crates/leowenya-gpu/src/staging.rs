@@ -32,7 +32,8 @@ use crate::host::host;
 const ARENA: u64 = 16 << 20;
 /// An upload of more than this gets a buffer of its own.
 const ARENA_PIECE_MOST: u64 = 4 << 20;
-/// Idle spare upload arenas are trimmed after this many milliseconds.
+/// Maximum number of idle spare arenas retained per [`Staging`] after each sweep (#1403).
+const MAX_IDLE_ARENAS: usize = 4;
 const IDLE_MS: u64 = 5_000;
 
 /// Upload memory cut for one upload: the CPU writes the piece, and the
@@ -48,8 +49,8 @@ pub(crate) struct Piece {
 }
 
 /// One arena of upload memory.
-struct Arena {
-    buffer: ID3D12Resource,
+struct Arena<B = ID3D12Resource> {
+    buffer: B,
     data: *mut u8,
     /// Bytes cut since it was last (re)started.
     used: u64,
@@ -77,9 +78,9 @@ impl Usage {
 }
 
 /// A user's arenas.
-pub(crate) struct Staging {
+pub(crate) struct Staging<B = ID3D12Resource> {
     // Keep indices stable while queued pieces still refer to them.
-    arenas: Vec<Option<Arena>>,
+    arenas: Vec<Option<Arena<B>>>,
     /// The arena pieces are cut from now.
     current: Option<usize>,
     /// The name its arenas are given on the host.
@@ -91,7 +92,39 @@ pub(crate) struct Staging {
 // SAFETY: the arenas' mappings are written only by the holder of the
 // `Staging` (each user keeps it behind its own lock); D3D12 objects are
 // free-threaded.
-unsafe impl Send for Staging {}
+unsafe impl<B: Send> Send for Staging<B> {}
+
+impl<B> Staging<B> {
+    /// Takes spare arenas beyond [`MAX_IDLE_ARENAS`] or unused for [`IDLE_MS`].
+    /// Keeps the current arena ready for the next cut. The caller drops the
+    /// returned buffers outside its lock.
+    pub(crate) fn trim(&mut self, finished: u64, now: u64) -> Vec<B> {
+        let mut idle = 0usize;
+        let mut released = Vec::new();
+        for (i, slot) in self.arenas.iter_mut().enumerate() {
+            if Some(i) == self.current {
+                continue;
+            }
+            let Some(arena) = slot.as_mut() else {
+                continue;
+            };
+            if arena.usage.reusable(finished) {
+                if arena.usage.expired(finished, now) || idle >= MAX_IDLE_ARENAS {
+                    released.push(slot.take().unwrap().buffer);
+                } else {
+                    idle += 1;
+                }
+            }
+        }
+        while self.arenas.last().is_some_and(Option::is_none) {
+            self.arenas.pop();
+        }
+        if self.arenas.is_empty() && self.arenas.capacity() > MAX_IDLE_ARENAS {
+            self.arenas.shrink_to_fit();
+        }
+        released
+    }
+}
 
 impl Staging {
     /// No arenas yet. `name`: what its arenas are called on the host;
@@ -189,27 +222,6 @@ impl Staging {
         Piece { buffer: a.buffer.clone(), offset: at, data: unsafe { a.data.add(at as usize) }, arena: Some(i) }
     }
 
-    /// Extends the tail piece of the current arena `arena` (whose bytes end at
-    /// `expect_end`) by `len` contiguous bytes without incrementing `waiting`,
-    /// so consecutive adjacent copies can be coalesced into one `CopyBufferRegion`.
-    pub(crate) fn try_extend(&mut self, arena: usize, expect_end: u64, len: u64) -> Option<*mut u8> {
-        if self.current != Some(arena) || len == 0 {
-            return None;
-        }
-        let a = self.arenas.get_mut(arena)?.as_mut()?;
-        if a.used != expect_end {
-            return None;
-        }
-        let next_used = expect_end.checked_add(len)?.next_multiple_of(16);
-        if next_used > ARENA {
-            return None;
-        }
-        a.used = next_used;
-        a.usage.idle_since = None;
-        // SAFETY: `[expect_end, expect_end + len)` lies inside the arena's `ARENA`-byte mapping.
-        Some(unsafe { a.data.add(expect_end as usize) })
-    }
-
     /// A piece cut from arena `arena` (a [`Piece`]'s) is taken by
     /// submission `number`: the arena is used again once that one has
     /// finished. Nothing for a buffer of its own.
@@ -219,19 +231,6 @@ impl Staging {
             usage.waiting = usage.waiting.saturating_sub(1);
             usage.sent_in = usage.sent_in.max(number);
         }
-    }
-
-    /// Takes spare arenas no upload has used for a while. Keep the current
-    /// arena ready for the next cut. The caller drops the returned buffers
-    /// outside its lock.
-    pub(crate) fn trim(&mut self, finished: u64, now: u64) -> Vec<ID3D12Resource> {
-        let mut released = Vec::new();
-        for (i, slot) in self.arenas.iter_mut().enumerate() {
-            if Some(i) != self.current && slot.as_mut().is_some_and(|a| a.usage.expired(finished, now)) {
-                released.push(slot.take().unwrap().buffer);
-            }
-        }
-        released
     }
 }
 
@@ -276,13 +275,46 @@ mod tests {
     fn a_spare_waits_for_every_piece_and_its_last_submission() {
         let mut usage = Usage { waiting: 1, sent_in: 12, idle_since: None };
         assert!(!usage.expired(12, 0));
-        assert!(!usage.expired(12, IDLE_MS));
         usage.waiting = 0;
-        usage.sent_in = 14;
-        assert!(!usage.expired(13, 2 * IDLE_MS));
-        let idle_since = 3 * IDLE_MS;
-        assert!(!usage.expired(14, idle_since));
-        assert!(!usage.expired(14, idle_since + IDLE_MS - 1));
-        assert!(usage.expired(14, idle_since + IDLE_MS));
+        assert!(!usage.expired(11, 0));
+        assert!(!usage.expired(12, 100));
+        assert!(!usage.expired(12, 100 + IDLE_MS - 1));
+        assert!(usage.expired(12, 100 + IDLE_MS));
+    }
+
+    #[test]
+    fn trim_evicts_excess_idle_arenas_and_pops_trailing_none() {
+        let make_arena = |id: usize, waiting: u32, sent_in: u64, idle_since: Option<u64>| {
+            Some(Arena {
+                buffer: id,
+                data: std::ptr::null_mut(),
+                used: ARENA,
+                usage: Usage { waiting, sent_in, idle_since },
+            })
+        };
+        let mut staging = Staging {
+            arenas: vec![
+                None,
+                make_arena(1, 1, 5, Some(0)),
+                make_arena(2, 0, 11, Some(0)),
+                make_arena(3, 0, 5, Some(0)),
+                make_arena(4, 0, 5, Some(0)),
+                make_arena(5, 0, 5, Some(IDLE_MS)),
+                make_arena(6, 0, 5, Some(IDLE_MS)),
+                make_arena(7, 0, 5, Some(IDLE_MS)),
+                make_arena(8, 0, 5, Some(IDLE_MS)),
+                make_arena(9, 0, 5, Some(IDLE_MS)),
+                make_arena(10, 0, 5, Some(IDLE_MS)),
+                None,
+            ],
+            current: Some(3),
+            name: "test upload",
+            made: |_, _| {},
+        };
+        let released = staging.trim(10, IDLE_MS + 1);
+        assert_eq!(released, vec![4, 9, 10]);
+        assert_eq!(staging.arenas.len(), 9);
+        assert!(staging.arenas[0].is_none());
+        assert!(staging.arenas[4].is_none());
     }
 }

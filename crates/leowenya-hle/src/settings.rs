@@ -17,22 +17,24 @@
 //! reset asked for, which the render thread commits at its next frame
 //! boundary before it makes the renderer's resources again
 //! (`leowenya_game::settings::When::Reset`).
+//!
+//! An option the title takes only at its start (the output size) is given
+//! at the launch by its environment variable and is in neither the file nor
+//! the menu (`leowenya_game::settings::Setting::at_launch`).
 
-mod extra;
 mod file;
-mod look;
 mod menu;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use leowenya_game::hooks::SettingsManager;
-use leowenya_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Setting, Target, When, size, size_of};
+use leowenya_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
 
 pub use menu::{
-    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RESET, RESET_ALL, RIGHT, TOGGLE, UP, from_pad, input,
-    input_with_keys, is_open,
+    BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
+    input_with_keys,
 };
 
 /// An option's value: one of its choices, or `None`, the title's own (the
@@ -71,20 +73,11 @@ impl Opt {
     /// options does not go through the title's settings manager.
     fn when(&self, live: bool) -> When {
         match self.def.when {
-            _ if matches!(self.def.target, Target::HudPlacement | Target::HudScale)
-                && std::env::var("LEOWENYA_EXPERIMENTAL_VIRTUAL_HUD").as_deref() == Ok("1") =>
-            {
-                if leowenya_gpu::hud_layout::live() {
-                    When::Reset
-                } else {
-                    When::Start("the experimental HUD frame reset is unavailable")
-                }
-            }
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !leowenya_gpu::dlss::live() => {
-                When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
+                When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
             }
             w => w,
         }
@@ -92,39 +85,17 @@ impl Opt {
 
     fn text(&self, pick: Pick) -> String {
         match pick {
+            None if self.def.target == Target::FirstPersonFov => "Game default".to_owned(),
+            Some(i) if self.def.target == Target::FirstPersonFov => format!("{} deg", self.def.choices[i].text),
+            Some(i) if matches!(self.def.target, Target::Upscaler) && self.def.choices[i].text == "off" => {
+                "Game Default (TAAU)".to_owned()
+            }
             Some(i) => self.def.choices[i].text.to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
-            None if self.def.key == "taa" && leowenya_gpu::dlss::external_active() && !keep_game_taa() => {
-                "default (0)".to_owned()
-            }
             None => match self.title {
                 Some(v) => format!("title ({})", self.number(v)),
                 None => "title".to_owned(),
             },
-        }
-    }
-
-    /// Display text for the F10 overlay menu (localised, unlike [`Self::text`]).
-    fn display_text(&self, pick: Pick) -> String {
-        match pick {
-            Some(i) => display_choice(self.def.target, self.def.choices[i].text),
-            None if let Some(ours) = self.def.target.layer_default() => {
-                let default_word = leowenya_core::i18n::text("menu.value.default");
-                let ours_label = match self.def.target {
-                    Target::Upscaler | Target::FrameGenerator => {
-                        leowenya_core::i18n::text("menu.default.dlss_or_fsr").to_owned()
-                    }
-                    _ => display_choice(self.def.target, ours),
-                };
-                format!("{default_word} ({ours_label})")
-            }
-            None => {
-                let title_word = leowenya_core::i18n::text("menu.value.title");
-                match self.title {
-                    Some(v) => format!("{title_word} ({})", self.number(v)),
-                    None => title_word.to_owned(),
-                }
-            }
         }
     }
 
@@ -159,15 +130,15 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
-/// Whether the F10 settings menu overlay is currently open (lock-free read).
-static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn menu_open() -> bool {
-    MENU_OPEN.load(Ordering::Relaxed)
-}
+// Whole degrees, with zero reserved for the game's own camera. The camera
+// reads this on its hot path, including during an uncommitted F10 preview.
+static FIRST_PERSON_FOV: AtomicU8 = AtomicU8::new(0);
 
-pub(super) fn set_menu_open(open: bool) {
-    MENU_OPEN.store(open, Ordering::Relaxed);
+/// Horizontal first-person FOV at 16:9, or None to leave the game in control.
+pub fn first_person_fov() -> Option<f32> {
+    let degrees = FIRST_PERSON_FOV.load(Ordering::Relaxed);
+    (degrees != 0).then_some(f32::from(degrees))
 }
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
@@ -194,33 +165,44 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         .map(Some)
 }
 
+/// LEOWENYA_PANEL_SCALE accepts either a percentage (120 or 120%) or the
+/// equivalent factor (1.2). A bare percentage is unique to this setting.
+fn parse_panel_scale_env(text: &str) -> Option<f64> {
+    let text = text.trim();
+    if let Ok(percent) = text.parse::<f64>()
+        && (75.0..=200.0).contains(&percent)
+    {
+        return Some(percent / 100.0);
+    }
+    parse_scale_env(text, 0.75, 2.0)
+}
+
+fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
+    let t = text.trim();
+    let v = if let Some(pct) = t.strip_suffix('%') {
+        pct.trim().parse::<f64>().ok()? / 100.0
+    } else {
+        t.parse::<f64>().ok()?
+    };
+    (v.is_finite() && (min..=max).contains(&v)).then_some(v)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
-    let text = if matches!(s.target, Target::OutputSize { .. }) {
-        ["LEOWENYA_NATIVE_OUTPUT", "LEOWENYA_NATIVE_SIZE", var]
-            .into_iter()
-            .find_map(|name| std::env::var(name).ok())?
-    } else {
-        std::env::var(var).ok()?
-    };
+    let text = std::env::var(var).ok()?;
     let value = match s.target {
         Target::UpscalerScale => text
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
-        Target::Field { .. } => {
-            if s.env == Some("LEOWENYA_FRAME_RATE") {
-                parse_frame_rate_value(&text)
-            } else {
-                text.trim()
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|r| (1..=1000).contains(r))
-                    .map(f64::from)
-            }
-        }
+        Target::Field { .. } => text
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|r| (1..=1000).contains(r))
+            .map(f64::from),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`leowenya_gpu::dlss::wanted`).
@@ -228,8 +210,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
-            "3" => Some(3.0),
-            "4" => Some(4.0),
+            "3" if s.target == Target::Upscaler => Some(3.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
@@ -237,12 +218,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
-        Target::Exposure => match text.trim() {
-            t if t.eq_ignore_ascii_case("off") => Some(0.0),
-            t => t.parse::<f64>().ok().filter(|v| (-2.0..=2.0).contains(v)),
+        // DLSS sharpening filter: rcas (0) or cas (1).
+        Target::Sharpener => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "rcas" => Some(0.0),
+            "1" | "cas" => Some(1.0),
+            _ => None,
         },
         // One of the option's own values, by its text.
-        Target::HudPlacement | Target::HudScale | Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::FrameWarp => leowenya_gpu::framewarp::Mode::parse(&text).map(|m| f64::from(m as u8)),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three.
         Target::FrameGeneration => match text.trim() {
@@ -262,21 +246,24 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" if s.target == Target::TextureDetail => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
-        Target::NvapiCvv => match text.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "no" => Some(0.0),
-            "1" | "on" | "true" | "yes" => Some(1.0),
-            _ => None,
-        },
-        Target::Language => {
-            let trimmed = text.trim();
-            if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
-                Some(-1.0)
-            } else {
-                leowenya_core::i18n::language_tag(trimmed)
-                    .and_then(|tag| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(tag)))
-                    .map(|c| c.value)
+        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
+            match text.trim().to_ascii_lowercase().as_str() {
+                "0" | "off" | "false" | "no" => Some(0.0),
+                "1" | "on" | "true" | "yes" => Some(1.0),
+                _ => None,
             }
         }
+        Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
+            "windowed" | "window" | "0" => Some(0.0),
+            "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => {
+                Some(1.0)
+            }
+            _ => None,
+        },
+        Target::FirstPersonFov => None,
+        Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
+        Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
+        Target::PanelScale => parse_panel_scale_env(&text),
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -297,57 +284,41 @@ fn ours(target: Target, value: Option<f64>) {
             Some(2.0) => Mode::Boost,
             _ => Mode::On,
         }),
+        Target::FrameWarp => leowenya_gpu::framewarp::set_mode(leowenya_gpu::framewarp::Mode::from_u8(
+            value.unwrap_or(0.0) as u8,
+        )),
         Target::FrameGeneration => {
             leowenya_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => leowenya_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => leowenya_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
-        Target::Sharpening => leowenya_gpu::sharpen::ask(value.unwrap_or(0.0)),
-        Target::Exposure => leowenya_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
-        Target::HudPlacement => leowenya_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
-        Target::HudScale => leowenya_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
+        Target::Sharpening => leowenya_gpu::sharpen::ask(value.unwrap_or(0.2)),
+        Target::Sharpener => leowenya_gpu::sharpen::ask_mode(value.unwrap_or(0.0) as u32),
+        Target::RayReconstruction => leowenya_gpu::rr::ask(value.map(|v| v != 0.0)),
         Target::FrameGenerator => leowenya_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => leowenya_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
-        Target::NvapiCvv => leowenya_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::Language => {
-            const LANG_TAGS: [&str; 9] =
-                ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR"];
-            let tag = match value {
-                Some(v) if v >= 0.0 => LANG_TAGS.get(v as usize).copied(),
-                _ => None,
-            };
-            leowenya_core::i18n::set_language(tag);
+        Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        // Read once, at the first translation; the aim vignette by `apps/Leowenya` through
+        // [`screen_effect_kept`].
+        Target::ScreenEffect(effect) => {
+            let kept = value.is_none_or(|v| v >= 0.5);
+            match effect {
+                ScreenEffect::DepthOfField => leowenya_gpu::shader_cache::ask_depth_of_field(kept),
+                ScreenEffect::Vignette => leowenya_gpu::shader_cache::ask_vignette(kept),
+                ScreenEffect::DarkEdges => leowenya_gpu::shader_cache::ask_dark_edges(kept),
+                ScreenEffect::HeatHaze => leowenya_gpu::shader_cache::ask_heat_haze(kept),
+                ScreenEffect::AimVignette => {}
+            }
         }
-        Target::Field { .. } | Target::OutputSize { .. } => {}
+        // Borderless fullscreen by default unless windowed is chosen.
+        Target::DisplayMode => leowenya_gpu::ask_display_mode(value.is_none_or(|v| v >= 0.5)),
+        Target::Hdr => leowenya_gpu::hdr::ask_hdr(value.is_some_and(|v| v >= 0.5)),
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
+        Target::PanelScale => leowenya_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
-}
-
-fn display_choice(target: Target, text: &str) -> String {
-    if target == Target::Language {
-        return leowenya_core::i18n::language_name(text).unwrap_or(text).to_owned();
-    }
-    let key = match text {
-        "off" => Some("menu.choice.off"),
-        "on" => Some("menu.choice.on"),
-        "low" => Some("menu.choice.low"),
-        "medium" => Some("menu.choice.medium"),
-        "high" => Some("menu.choice.high"),
-        "ultra" => Some("menu.choice.ultra"),
-        "native" => Some("menu.choice.native"),
-        "ultra quality" => Some("menu.choice.ultra_quality"),
-        "quality" => Some("menu.choice.quality"),
-        "balanced" => Some("menu.choice.balanced"),
-        "performance" => Some("menu.choice.performance"),
-        "ultra performance" => Some("menu.choice.ultra_performance"),
-        "boost" => Some("menu.choice.boost"),
-        "full" => Some("menu.choice.full"),
-        "1 level down" => Some("menu.choice.1_level_down"),
-        "2 levels down" => Some("menu.choice.2_levels_down"),
-        "auto" => Some("menu.choice.auto"),
-        _ => None,
-    };
-    key.map_or_else(|| text.to_owned(), |k| leowenya_core::i18n::text(k).to_owned())
 }
 
 /// How one of the layer's own options stands, where it can say: a line
@@ -355,99 +326,90 @@ fn display_choice(target: Target, text: &str) -> String {
 fn ours_status(target: Target) -> String {
     match target {
         Target::Reflex => leowenya_gpu::reflex::status(),
+        Target::FrameWarp => leowenya_gpu::framewarp::status(),
         Target::FrameGeneration => leowenya_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => leowenya_gpu::dlss::status(),
-        Target::Sharpening => leowenya_gpu::sharpen::status(),
-        Target::Exposure => leowenya_gpu::planes::exposure_status(),
-        Target::HudPlacement | Target::HudScale => String::new(),
+        Target::Sharpening | Target::Sharpener => leowenya_gpu::sharpen::status(),
+        Target::RayReconstruction => leowenya_gpu::rr::status(),
         Target::FrameGenerator => leowenya_gpu::dlssfg::status(),
         Target::TextureDetail => leowenya_gpu::cardmem::texture_drop_status(),
-        Target::NvapiCvv => leowenya_gpu::nvapi::status(),
-        Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::DisplayMode => leowenya_gpu::display_mode_status(),
+        Target::Hdr => leowenya_gpu::hdr::status(),
+        Target::CrowdDensity => crate::population::crowd_status(),
+        Target::TrafficDensity => crate::population::traffic_status(),
+        Target::FirstPerson
+        | Target::FirstPersonFov
+        | Target::ScreenEffect(_)
+        | Target::DrawScale
+        | Target::PanelScale
+        | Target::Field { .. }
+        | Target::OutputSize { .. } => String::new(),
     }
 }
 
-pub use extra::{set_by_menu, shader_heap_is};
-
-/// The menu's own file beside the settings file (`menu::menu_file`).
-fn menu_path(settings: &Path) -> PathBuf {
-    settings.with_file_name("menu_style.ini")
-}
-
-/// The menu's own file as key and value.
-fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
-    let text = std::fs::read_to_string(menu_path(settings)).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let (k, v) = l.split_once('=')?;
-            Some((k.trim().to_owned(), v.trim().to_owned()))
-        })
-        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
-        .collect()
-}
-
-/// A value of the menu's own file beside `settings`.
-pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
-    menu_values(settings).remove(key)
-}
-
-/// The console chosen in the settings menu for the next start: true for
-/// Series S, false for Series X, none if not chosen.
-pub fn chosen_console(settings: &Path) -> Option<bool> {
-    match menu_value(settings, "console")?.as_str() {
-        "series-s" => Some(true),
-        "series-x" => Some(false),
-        _ => None,
+fn read_settings(path: &Path) -> std::io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if text.contains('\0') => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "settings.ini contains NUL bytes (expected UTF-8)",
+        )),
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
-static CONSOLE_FROM_COMMAND_LINE: AtomicBool = AtomicBool::new(false);
-
-/// Whether the command line chose the console (the menu's choice is then
-/// not used).
-pub fn console_from_command_line(given: bool) {
-    CONSOLE_FROM_COMMAND_LINE.store(given, Ordering::Relaxed);
+/// Flush a private sibling file, then check that the source has not changed
+/// while writing. Never truncate a different writer's pending .ini.new file.
+fn save(path: &Path, previous: Option<&str>, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let new = path.with_extension(format!("ini.{}.{id}.new", std::process::id()));
+    let mut file = std::fs::File::create_new(&new)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if read_settings(path)?.as_deref() != previous {
+            return Err(std::io::Error::other("settings.ini changed while saving"));
+        }
+        std::fs::rename(&new, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(new);
+    }
+    result
 }
 
-/// Writes the file's text, through a new file put in its place.
-fn save(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let new = path.with_extension("ini.new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+/// A launcher edit or a temporary sharing violation at startup can make the
+/// in-memory file stale. Apply only the F10 choice to the latest readable text.
+fn save_choice(
+    path: &Path,
+    file: &mut file::File,
+    def: &Setting,
+    value: &str,
+) -> std::io::Result<()> {
+    let previous = read_settings(path)?;
+    let mut pending = match &previous {
+        Some(text) => file::File::parse(text),
+        None => file::File::parse(&file.text()),
+    };
+    pending.set(def.key, value, def.page);
+    save(path, previous.as_deref(), &pending.text())?;
+    *file = pending;
+    Ok(())
 }
 
 /// Reads the settings file at `path`, writing it with its defaults first
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
-/// Returns the explicitly requested output resolution `(width, height)` from
-/// `LEOWENYA_RESOLUTION` or `settings.ini`, or `None` when left at default.
-pub fn requested_resolution() -> Option<(u32, u32)> {
-    let guard = state();
-    let s = guard.as_ref()?;
-    for o in &s.opts {
-        if matches!(o.def.target, Target::OutputSize { .. }) {
-            let val = o
-                .env
-                .as_ref()
-                .map(|(_, v)| *v)
-                .or_else(|| o.running.map(|i| o.def.choices[i].value));
-            if let Some(v) = val {
-                return Some(size_of(v));
-            }
-        }
-    }
-    None
-}
-
 pub fn load(path: PathBuf) {
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+    let text = match read_settings(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
             let text = file::default_text();
-            match save(&path, &text) {
+            match save(&path, None, &text) {
                 Ok(()) => println!(
                     "settings       {} written with its defaults",
                     path.display()
@@ -495,6 +457,19 @@ pub fn load(path: PathBuf) {
             );
             continue;
         };
+        if o.def.at_launch() {
+            // Not read from the file; `default` there asks for nothing.
+            if !e.value.eq_ignore_ascii_case("default") {
+                tracing::warn!(
+                    "settings: {} line {}: {} is given at the launch ({}), not in this file; ignored",
+                    path.display(),
+                    e.line,
+                    e.key,
+                    o.def.env.unwrap_or_default()
+                );
+            }
+            continue;
+        }
         match parse(o.def, e.value) {
             Some(pick) => o.wanted = pick,
             None => tracing::warn!(
@@ -509,9 +484,7 @@ pub fn load(path: PathBuf) {
     }
     for o in &mut opts {
         o.running = o.wanted;
-        if o.def.target != Target::Language || o.written().is_some() {
-            ours(o.def.target, o.written());
-        }
+        ours(o.def.target, o.written());
     }
     let set: Vec<String> = opts
         .iter()
@@ -535,7 +508,7 @@ pub fn load(path: PathBuf) {
             format!(
                 "{} of {} options set: {}",
                 set.len(),
-                opts.len(),
+                opts.iter().filter(|o| !o.def.at_launch()).count(),
                 set.join(", ")
             )
         },
@@ -546,14 +519,9 @@ pub fn load(path: PathBuf) {
         }
     );
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
-        if let Some(value) = o.written() {
-            let (width, height) = size_of(value);
-            leowenya_gpu::set_present_size(width, height);
-        }
-        let given = match (&o.env, o.running) {
-            (Some((_, v)), _) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
-            (None, Some(i)) => format!("{} from {}", o.def.choices[i].text, path.display()),
-            (None, None) => "the title's own, its saved setting".to_owned(),
+        let given = match &o.env {
+            Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
+            None => "the title's own, its saved setting".to_owned(),
         };
         println!("resolution     the title's output size this run: {given}");
     }
@@ -566,6 +534,28 @@ pub fn load(path: PathBuf) {
         live: false,
         applied: false,
     });
+}
+
+/// The output size this run asks for (the environment's); `None` where the
+/// title keeps its own saved one. Known from [`load`] on.
+pub fn output_size() -> Option<(u32, u32)> {
+    let guard = state();
+    let s = guard.as_ref()?;
+    let o = s.opts.iter().find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
+    o.env.as_ref().map(|(_, v)| size_of(*v))
+}
+
+/// Whether this run keeps one of the title's screen effects (the variable's value, else the
+/// file's at the start; kept at default and before the settings are loaded): for
+/// `apps/Leowenya`'s patch before the title runs.
+pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return true };
+    s.opts
+        .iter()
+        .find(|o| o.def.target == Target::ScreenEffect(effect))
+        .and_then(Opt::written)
+        .is_none_or(|v| v >= 0.5)
 }
 
 /// The title's settings manager is hooked: its apply always, its update's
@@ -715,17 +705,23 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             )),
             Target::UpscalerScale
             | Target::Reflex
+            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
-            | Target::HudPlacement
-            | Target::HudScale
-            | Target::Exposure
+            | Target::Sharpener
+            | Target::RayReconstruction
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
-            | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => None,
+            | Target::FirstPersonFov
+            | Target::ScreenEffect(_)
+            | Target::DisplayMode
+            | Target::Hdr
+            | Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::PanelScale => None,
         }
     }
 }
@@ -744,36 +740,87 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
                 let (w, h) = size_of(v);
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
-                // When rendering below 4K (e.g. 2560x1440 or 1920x1080 on Series X), enable
-                // the title's legacy 4K UI layout flag (+0x638) and size (+0x63C/+0x640) so
-                // HUD/menus scale properly and match the patched UI memory pool (Issues #7, #14).
-                if (w, h) != (3840, 2160) {
-                    write(block, 0x638, Kind::Bool, 1.0);
-                    let legacy = if std::env::var("LEOWENYA_EXPERIMENTAL_VIRTUAL_HUD").as_deref() == Ok("1") {
-                        leowenya_gpu::hud_layout::active_virtual_size()
-                            .or_else(|| leowenya_gpu::hud_layout::selected_virtual_size((w, h)))
-                            .unwrap_or((3840, 2160))
-                    } else {
-                        (3840, 2160)
-                    };
-                    write(block, 0x63C, Kind::U32, f64::from(legacy.0));
-                    write(block, 0x640, Kind::U32, f64::from(legacy.1));
-                }
             }
             Target::UpscalerScale
             | Target::Reflex
+            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
-            | Target::HudPlacement
-            | Target::HudScale
-            | Target::Exposure
+            | Target::Sharpener
+            | Target::RayReconstruction
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
-            | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => {}
+            | Target::FirstPersonFov
+            | Target::ScreenEffect(_)
+            | Target::DisplayMode
+            | Target::Hdr
+            | Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::PanelScale => {}
         }
+    }
+}
+
+fn is_draw_scale_controlled(key: &str) -> bool {
+    matches!(key, "lod_scale" | "grass_lod" | "small_cull_threshold")
+}
+
+fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
+    opts.iter()
+        .find(|o| o.def.target == Target::DrawScale)
+        .and_then(Opt::written)
+}
+
+/// Scales un-overridden draw-distance fields (`lod_scale`, `grass_lod`,
+/// and inverse `small_cull_threshold` for `< 1.0`) from their captured base `o.title`,
+/// or restores `o.title` when `scale` is `None`.
+///
+/// # Safety
+/// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
+unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
+    for o in opts {
+        if !is_draw_scale_controlled(o.def.key) || o.written().is_some() {
+            continue;
+        }
+        let Some(base) = o.title else {
+            continue;
+        };
+        let val = match scale {
+            None => base,
+            Some(s) => match o.def.key {
+                "lod_scale" => {
+                    if base > 0.0 {
+                        (base * s).clamp(0.15, 4.0)
+                    } else {
+                        base
+                    }
+                }
+                "grass_lod" => {
+                    if base > 0.0 {
+                        (base * s).clamp(0.10, 4.0)
+                    } else {
+                        base
+                    }
+                }
+                "small_cull_threshold" => {
+                    if s < 1.0 {
+                        if base > 0.0 {
+                            (base / s).min(4.0)
+                        } else {
+                            ((1.0 - s) * 2.5).clamp(0.0, 4.0)
+                        }
+                    } else {
+                        base
+                    }
+                }
+                _ => base,
+            },
+        };
+        // SAFETY: `o.def.target` is a valid `Target::Field` within `BLOCK_SIZE` bytes of `block`.
+        unsafe { put(block, o.def.target, val) };
     }
 }
 
@@ -784,51 +831,33 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
 /// # Safety
 /// `block` must be the title's settings block, [`BLOCK_SIZE`] bytes,
 /// writable, and not read by another thread meanwhile.
-/// Opt-in (`LEOWENYA_KEEP_GAME_TAA=1`) to keep the title's own TAA pass enabled
-/// when DLSS or FSR is active instead of bypassing it.
-fn keep_game_taa() -> bool {
-    static KEEP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *KEEP.get_or_init(|| {
-        std::env::var("LEOWENYA_KEEP_GAME_TAA").is_ok_and(|v| {
-            let trimmed = v.trim();
-            trimmed == "1"
-                || trimmed.eq_ignore_ascii_case("true")
-                || trimmed.eq_ignore_ascii_case("on")
-                || trimmed.eq_ignore_ascii_case("yes")
-        })
-    })
-}
-
-fn effective_block_value(
-    key: &str,
-    explicit: Option<f64>,
-    external_upscaler_active: bool,
-    keep_taa: bool,
-) -> Option<f64> {
-    if explicit.is_some() {
-        return explicit;
-    }
-    if key == "taa" && external_upscaler_active && !keep_taa {
-        return Some(0.0);
-    }
-    None
-}
-
 pub unsafe fn applying(block: *mut u8) {
+    // Vibration & Haptics Strength, confirmed at all 11 positions in
+    // 1.0.2.1. The title copies this u32 at +0x1d708fe. Observe it even
+    // when no launcher settings override is active.
+    // SAFETY: block is BLOCK_SIZE bytes and contains this field at +0x230.
+    let strength = unsafe { block.add(0x230).cast::<u32>().read_unaligned() };
+    crate::modules::gameinput::set_feedback_strength(strength);
     let mut guard = state();
     let Some(s) = guard.as_mut() else { return };
     let first = !s.applied;
     s.applied = true;
-    let external_upscaler = leowenya_gpu::dlss::external_active();
-    let keep_taa = keep_game_taa();
+    let draw_scale = draw_scale_value(&s.opts);
     let mut ours = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match effective_block_value(o.def.key, o.written(), external_upscaler, keep_taa) {
-            None => o.title = Some(was),
+        match o.written() {
+            None => {
+                if first
+                    || o.title.is_none()
+                    || !(draw_scale.is_some() && is_draw_scale_controlled(o.def.key))
+                {
+                    o.title = Some(was);
+                }
+            }
             Some(v) => {
                 if first {
                     o.title = Some(was);
@@ -851,6 +880,15 @@ pub unsafe fn applying(block: *mut u8) {
             }
         }
     }
+    if let Some(scale) = draw_scale {
+        // SAFETY: `block` is writable (`BLOCK_SIZE` bytes) per caller contract.
+        unsafe { apply_draw_scale(block, &s.opts, Some(scale)) };
+        if first {
+            ours.push(format!("draw_scale {}%", (scale * 100.0).round() as u32));
+        }
+    }
+    // SAFETY: the caller's block, writable.
+    unsafe { ui_layout(block, first) };
     if first {
         println!(
             "settings       the title's first settings apply: {}",
@@ -860,6 +898,157 @@ pub unsafe fn applying(block: *mut u8) {
                 format!("ours put in: {}", ours.join(", "))
             }
         );
+    }
+}
+
+/// The output this run's first settings apply made current.
+struct RunOutput {
+    /// The size the title makes its targets at, once (`(0, 0)` before it).
+    size: (u32, u32),
+    /// Whether that is the listed size put in place of one the title does
+    /// not list ([`settle_output`]): kept so at every apply.
+    fell_back: bool,
+}
+
+static RUN_OUTPUT: std::sync::Mutex<RunOutput> = std::sync::Mutex::new(RunOutput {
+    size: (0, 0),
+    fell_back: false,
+});
+
+/// The run's output size in `block` (its width and height at `at`): read at
+/// the first apply into `run`. A size the title does not list (16:10: asked
+/// for, or saved from a run that had `leowenya-ultrawide`'s any-resolution
+/// patches) without such patches in (`patched`, asked then: none asked
+/// for, or they declined) would leave the title on one of its own modes
+/// while the budget was sized for this one, so the listed size inside it
+/// takes its place; the budget follows (`ON_OUTPUT`). That stays so at every
+/// later apply, which would otherwise put the environment's size back
+/// (`applying`) for the next frame reset to build its targets at.
+///
+/// # Safety
+/// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
+unsafe fn settle_output(
+    block: *mut u8,
+    (width_at, height_at): (usize, usize),
+    first: bool,
+    run: &mut RunOutput,
+    patched: impl FnOnce() -> bool,
+) {
+    // SAFETY: inside the block (the table), by the caller.
+    unsafe {
+        if first {
+            run.size = (
+                read(block, width_at, Kind::U32) as u32,
+                read(block, height_at, Kind::U32) as u32,
+            );
+            let (w, h) = run.size;
+            if w != 0 && h != 0 && !leowenya_game::settings::title_lists(w, h) && !patched() {
+                let (lw, lh) = listed_within(w, h);
+                println!(
+                    "ui layout      output {w}x{h} is not one of the title's sizes and no any-resolution patches are in (see the uw: lines): {lw}x{lh}"
+                );
+                run.size = (lw, lh);
+                run.fell_back = true;
+            }
+        }
+        if run.fell_back {
+            write(block, width_at, Kind::U32, f64::from(run.size.0));
+            write(block, height_at, Kind::U32, f64::from(run.size.1));
+        }
+    }
+}
+
+/// Called once with the run's output size at the first settings apply,
+/// before the title makes its back buffers ([`on_output`]).
+static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// `f` is called once with the run's output size, at the title's first
+/// settings apply: the size whichever way it was chosen (the environment,
+/// or the title's own saved one), for what must be sized from it
+/// before the title makes its back buffers (`apps/Leowenya` hooks'
+/// `backbuffer_budget`).
+pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
+    let _ = ON_OUTPUT.set(Box::new(f));
+}
+
+/// Whether `leowenya-ultrawide`'s any-resolution patches are in the title this
+/// run (`apps/Leowenya` mods, before the title starts, give the question;
+/// [`ui_layout`] asks it once, at the first settings apply): only then does
+/// the title take an output size it does not list.
+static ANY_SIZE: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Gives [`ANY_SIZE`]'s question: `patched` answers whether the
+/// any-resolution patches are in, and from then on that they stay as they
+/// are (`leowenya_ultrawide::settle`).
+pub fn any_size_patches(patched: impl Fn() -> bool + Send + Sync + 'static) {
+    let _ = ANY_SIZE.set(Box::new(patched));
+}
+
+fn any_size() -> bool {
+    ANY_SIZE.get().is_some_and(|patched| patched())
+}
+
+/// The largest of the title's own sizes inside `w` x `h` (the smallest of
+/// them when none fits).
+fn listed_within(w: u32, h: u32) -> (u32, u32) {
+    leowenya_game::settings::TITLE_SIZES
+        .iter()
+        .copied()
+        .filter(|&(lw, lh)| lw <= w && lh <= h)
+        .max_by_key(|&(lw, lh)| u64::from(lw) * u64::from(lh))
+        .unwrap_or((1280, 720))
+}
+
+/// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
+/// `uiResolution` +0x63C, +0x640). With it on, the title makes a second set
+/// of back buffers at that size, draws its interface into it and hands both
+/// planes over (`leowenya_gpu` planes stretches each over the window). With an
+/// output other than 4K it is on at 4K, as the back-buffer budget sized for
+/// that output expects (`apps/Leowenya` hooks' `backbuffer_budget`), also for a
+/// size the title does not list (16:10): `leowenya-ultrawide` reads this layer's
+/// detour of the settings apply as a fork that forces 3840x2160 here, and
+/// maps its UI from that size; at 4K it is
+/// off, as the stock budget expects (a flag the title saved from a run at
+/// another size would otherwise stay on). The size is the run's, from its
+/// first apply: the title makes its back buffers once.
+///
+/// # Safety
+/// `block` must be the title's settings block, writable.
+unsafe fn ui_layout(block: *mut u8, first: bool) {
+    let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
+        Target::OutputSize { width_at, height_at } => Some((width_at, height_at)),
+        _ => None,
+    }) else {
+        return;
+    };
+    let mut guard = RUN_OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: inside the block (the table), by the caller.
+    unsafe {
+        settle_output(block, (width_at, height_at), first, &mut guard, any_size);
+        let run = &guard.size;
+        if first {
+            println!(
+                "ui layout      output {}x{}; the title's UI plane as it came: on {}, {}x{}",
+                run.0,
+                run.1,
+                read(block, 0x638, Kind::Bool),
+                read(block, 0x63C, Kind::U32),
+                read(block, 0x640, Kind::U32)
+            );
+            if let Some(f) = ON_OUTPUT.get() {
+                f(run.0, run.1);
+            }
+        }
+        match *run {
+            (0, _) | (_, 0) => {}
+            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
+            _ => {
+                write(block, 0x638, Kind::Bool, 1.0);
+                write(block, 0x63C, Kind::U32, 3840.0);
+                write(block, 0x640, Kind::U32, 2160.0);
+            }
+        }
     }
 }
 
@@ -923,31 +1112,47 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
-    let external_upscaler = leowenya_gpu::dlss::external_active();
-    let keep_taa = keep_game_taa();
+    let mut live_frame_rate: Option<Option<u32>> = None;
+    let mut recalc_draw_scale = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
-        if o.def.target.in_block()
-            && let Some(v) = effective_block_value(
-                o.def.key,
-                pick.map(|i| o.def.choices[i].value),
-                external_upscaler,
-                keep_taa,
-            )
-            .or(o.title)
+        if o.def.target == Target::DrawScale {
+            recalc_draw_scale = true;
+            given.push(format!(
+                "draw_scale={}",
+                pick.map_or("default", |i| o.def.choices[i].text)
+            ));
+        } else if o.def.target.in_block()
+            && let Some(v) = pick.map(|i| o.def.choices[i].value).or(o.title)
         {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
+            if o.def.key == "frame_rate" {
+                live_frame_rate = Some(Some(v.round() as u32));
+            }
+            if is_draw_scale_controlled(o.def.key) && pick.is_none() {
+                recalc_draw_scale = true;
+            }
+        } else if o.def.key == "frame_rate" {
+            live_frame_rate = Some(None);
         }
+    }
+    if recalc_draw_scale {
+        let scale = draw_scale_value(&s.opts);
+        // SAFETY: our copy, BLOCK_SIZE bytes.
+        unsafe { apply_draw_scale(block, &s.opts, scale) };
     }
     QUEUED.store(false, Ordering::Release);
     drop(guard);
     if given.is_empty() {
         return;
+    }
+    if let Some(fps) = live_frame_rate {
+        leowenya_gpu::frame::apply_live_fps(fps);
     }
     // SAFETY: the manager's vtable and its set slot (the table); the set
     // reads the copy (frame_settings_copy into its pending block) and does
@@ -973,43 +1178,306 @@ pub unsafe fn asking(manager: usize) {
     drop(copy);
 }
 
-/// Parses a frame-rate cap value from `LEOWENYA_FRAME_RATE` (`1..=1000`, or
-/// `uncapped` / `unlimited` / `0` mapped to `1000`).
-fn parse_frame_rate_value(raw: &str) -> Option<f64> {
-    let t = raw.trim();
-    if t.eq_ignore_ascii_case("uncapped")
-        || t.eq_ignore_ascii_case("unlimited")
-        || t == "0"
-    {
-        return Some(1000.0);
-    }
-    t.parse::<u32>()
-        .ok()
-        .filter(|r| (1..=1000).contains(r))
-        .map(f64::from)
-}
-
 /// The calling thread, for the log.
 fn thread() -> String {
     // SAFETY: a plain query.
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
 }
-
 #[cfg(test)]
-mod frame_rate_tests {
-    use super::parse_frame_rate_value;
+mod tests {
+    use super::*;
 
     #[test]
-    fn frame_rate_parser_accepts_custom_caps_and_uncapped() {
-        assert_eq!(parse_frame_rate_value("30"), Some(30.0));
-        assert_eq!(parse_frame_rate_value("75"), Some(75.0));
-        assert_eq!(parse_frame_rate_value("144"), Some(144.0));
-        assert_eq!(parse_frame_rate_value("1000"), Some(1000.0));
-        assert_eq!(parse_frame_rate_value("uncapped"), Some(1000.0));
-        assert_eq!(parse_frame_rate_value(" unlimited "), Some(1000.0));
-        assert_eq!(parse_frame_rate_value("0"), Some(1000.0));
-        assert_eq!(parse_frame_rate_value("1001"), None);
-        assert_eq!(parse_frame_rate_value("abc"), None);
+    fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
+        assert_eq!(parse(def, "50%"), None);
+        assert_eq!(parse(def, "default"), Some(None));
+        assert!(file::default_text().contains("panel_scale = default\n"));
+        for (text, factor) in [
+            ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
+            ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
+        ] {
+            assert_eq!(parse_panel_scale_env(text), Some(factor), "{text}");
+        }
+        for text in ["50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf"] {
+            assert_eq!(parse_panel_scale_env(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn panel_scale_menu_saves_resets_and_respects_the_environment() {
+        use leowenya_gpu::overlay::panel_scale;
+        use std::fs;
+
+        // Isolate the menu state and environment from concurrent settings tests.
+        const CHILD: &str = "LEOWENYA_TEST_PANEL_SCALE";
+        let Ok(case) = std::env::var(CHILD) else {
+            for value in ["50", "1.236"] {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .env(CHILD, value)
+                    .env("LEOWENYA_PANEL_SCALE", value)
+                    .output()
+                    .unwrap();
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && stdout.contains("1 passed;"),
+                    "{stdout}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            return;
+        };
+
+        let path = std::env::temp_dir().join(format!("leowenya-panel-{}.ini", std::process::id()));
+        let text = "[picture]\nfirst_person_fov = 91\npanel_scale = 75%\n";
+        fs::write(&path, text).unwrap();
+        load(path.clone());
+        let press = |action| {
+            assert!(input(action, true));
+            input(0, false);
+        };
+        let row = SETTINGS.iter()
+            .filter(|s| s.page == leowenya_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .position(|s| s.target == Target::PanelScale)
+            .unwrap();
+        press(TOGGLE);
+        for _ in 0..row {
+            press(DOWN);
+        }
+        if case == "50" {
+            // An invalid override leaves the saved choice editable.
+            assert_eq!(panel_scale(), 75);
+            for (label, percent) in [
+                ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
+            ] {
+                press(CONFIRM);
+                press(RIGHT);
+                press(CONFIRM);
+                assert_eq!(panel_scale(), percent);
+                assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
+                assert!(!QUEUED.load(Ordering::Acquire));
+            }
+        } else {
+            assert_eq!(panel_scale(), 124);
+            press(CONFIRM);
+            press(RIGHT);
+            press(CONFIRM);
+            assert_eq!(panel_scale(), 124);
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        press(TOGGLE);
+        assert_eq!(first_person_fov(), Some(91.0));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn first_person_fov_has_a_native_default_and_whole_degree_choices() {
+        let def = SETTINGS.iter().find(|s| s.key == "first_person_fov").unwrap();
+        assert_eq!(def.target, Target::FirstPersonFov);
+        assert!(!def.target.in_block());
+        assert_eq!(def.when, When::Now);
+        assert_eq!(parse(def, "default"), Some(None));
+        assert!(file::default_text().contains("first_person_fov = default\n"));
+        assert_eq!(file::values(def), "default, 70 to 120");
+        for (i, value) in (70..=120).enumerate() {
+            assert_eq!(parse(def, &value.to_string()), Some(Some(i)));
+            assert_eq!(def.choices[i].value, f64::from(value));
+        }
+        assert_eq!(parse(def, "90.0"), parse(def, "90"));
+        for invalid in ["", "0", "69", "121", "90.5", "NaN", "inf"] {
+            assert_eq!(parse(def, invalid), None);
+        }
+    }
+
+    #[test]
+    fn game_default_is_a_display_label_only_for_the_upscaler() {
+        for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
+            let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
+            let i = def.choices.iter().position(|choice| choice.text == "off").unwrap();
+            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None };
+            assert_eq!(opt.text(Some(i)), expected);
+            assert_eq!(opt.def.choices[i].text, "off");
+        }
+    }
+
+    #[test]
+    fn the_output_settles_once_and_a_fallback_holds_at_later_applies() {
+        let (width_at, height_at) = SETTINGS
+            .iter()
+            .find_map(|d| match d.target {
+                Target::OutputSize {
+                    width_at,
+                    height_at,
+                } => Some((width_at, height_at)),
+                _ => None,
+            })
+            .unwrap();
+        let mut block = vec![0u8; BLOCK_SIZE];
+        let b = block.as_mut_ptr();
+        let size = |b: *mut u8| unsafe {
+            (
+                read(b, width_at, Kind::U32) as u32,
+                read(b, height_at, Kind::U32) as u32,
+            )
+        };
+        let put = |b: *mut u8, (w, h): (u32, u32)| unsafe {
+            write(b, width_at, Kind::U32, f64::from(w));
+            write(b, height_at, Kind::U32, f64::from(h));
+        };
+
+        // 16:10 asked for, the patches declined: 2560x1440, and still at a
+        // later apply that puts the environment's 2560x1600 back.
+        let mut run = RunOutput {
+            size: (0, 0),
+            fell_back: false,
+        };
+        put(b, (2560, 1600));
+        unsafe { settle_output(b, (width_at, height_at), true, &mut run, || false) };
+        assert_eq!(
+            (run.size, run.fell_back, size(b)),
+            ((2560, 1440), true, (2560, 1440))
+        );
+        put(b, (2560, 1600));
+        unsafe {
+            settle_output(b, (width_at, height_at), false, &mut run, || {
+                panic!("asked once")
+            })
+        };
+        assert_eq!((run.size, size(b)), ((2560, 1440), (2560, 1440)));
+
+        // The patches in: 16:10 stays.
+        let mut run = RunOutput {
+            size: (0, 0),
+            fell_back: false,
+        };
+        put(b, (2560, 1600));
+        unsafe { settle_output(b, (width_at, height_at), true, &mut run, || true) };
+        assert_eq!(
+            (run.size, run.fell_back, size(b)),
+            ((2560, 1600), false, (2560, 1600))
+        );
+
+        // A listed size: the patches are not asked about.
+        let mut run = RunOutput {
+            size: (0, 0),
+            fell_back: false,
+        };
+        put(b, (1920, 1080));
+        unsafe {
+            settle_output(b, (width_at, height_at), true, &mut run, || {
+                panic!("not asked")
+            })
+        };
+        assert_eq!(
+            (run.size, run.fell_back, size(b)),
+            ((1920, 1080), false, (1920, 1080))
+        );
+    }
+
+    #[test]
+    fn an_unlisted_size_without_the_patches_falls_back_to_the_listed_one_inside() {
+        assert_eq!(listed_within(2560, 1600), (2560, 1440));
+        assert_eq!(listed_within(3840, 2400), (3840, 2160));
+        assert_eq!(listed_within(1920, 1200), (1920, 1080));
+        assert_eq!(listed_within(1680, 1050), (1664, 936));
+        assert_eq!(listed_within(1280, 800), (1280, 720));
+        assert_eq!(listed_within(800, 600), (1280, 720));
+    }
+
+    #[test]
+    fn bom_is_not_part_of_a_section_or_the_first_key() {
+        use leowenya_game::settings::Page;
+        let mut file = file::File::parse("\u{feff}hdr = on\n[picture]\nb = 1\n");
+        let first = file.entries().next().unwrap();
+        assert_eq!((first.line, first.key, first.value), (1, "hdr", "on"));
+        file.set("hdr", "off", Page::Picture);
+        assert_eq!(file.text(), "\u{feff}hdr = off\n[picture]\nb = 1\n");
+        let mut file = file::File::parse("\u{feff}[picture]\r\na = 1\r\n");
+        file.set("b", "2", Page::Picture);
+        assert_eq!(file.text(), "\u{feff}[picture]\r\na = 1\r\nb = 2\r\n");
+        assert_eq!(file::File::parse("\u{feff}; comment\n").strays().count(), 0);
+        assert_eq!(file::File::parse("plain = text\n").text(), "plain = text\n");
+    }
+
+    #[test]
+    fn menu_preserves_unreadable_settings_and_merges_after_recovery() {
+        use std::fs;
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("leowenya-ini-{}-{unique}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("settings.ini");
+        let def = SETTINGS.iter().find(|s| s.target == Target::FirstPersonFov).unwrap();
+        let mut parsed = file::File::parse("");
+        for bytes in [b"\xff\xfeh\0d\0r\0".as_slice(), b"h\0d\0r\0", b"; \xe9"] {
+            fs::write(&path, bytes).unwrap();
+            assert!(save_choice(&path, &mut parsed, def, "85").is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+
+        let actual = "\u{feff}[picture]\r\n; keep this\r\nhdr = on\r\nfirst_person_fov = 80\r\n";
+        fs::write(&path, actual).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            assert!(save_choice(&path, &mut parsed, def, "85").is_err());
+            drop(lock);
+            assert_eq!(fs::read_to_string(&path).unwrap(), actual);
+        }
+        save_choice(&path, &mut parsed, def, "85").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert!(save(&path, Some(actual), "stale").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_file(&path).unwrap();
+        save(&path, None, actual).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), actual);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
+        let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
+        let path = std::env::temp_dir().join(format!("leowenya-rr-menu-{}.ini", std::process::id()));
+        let contents = "[picture]\nray_reconstruction = off\n";
+        let off = parse(def, "off").unwrap();
+        let on = parse(def, "on").unwrap();
+        *state() = Some(State {
+            path: path.clone(),
+            file: file::File::parse(contents),
+            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
+            menu: menu::Menu::default(),
+            manager: None,
+            live: false,
+            applied: false,
+        });
+        ours(def.target, Some(0.0));
+
+        let press = |action| {
+            assert!(input(action, true));
+            input(0, false);
+        };
+        press(TOGGLE);
+        press(CONFIRM);
+        press(RIGHT);
+        press(CONFIRM);
+        assert!(leowenya_gpu::rr::asked());
+        assert_eq!(state().as_ref().unwrap().opts[0].running, on);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
+
+        press(CONFIRM);
+        press(LEFT);
+        press(CONFIRM);
+        assert!(!leowenya_gpu::rr::asked());
+        assert_eq!(state().as_ref().unwrap().opts[0].running, off);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
+
+        press(TOGGLE);
+        *state() = None;
+        leowenya_gpu::rr::ask(None);
+        std::fs::remove_file(path).unwrap();
     }
 }

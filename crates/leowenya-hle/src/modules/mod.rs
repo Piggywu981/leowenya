@@ -2,7 +2,7 @@
 //!
 //! Adding an API: write an `extern "system"` function named exactly like
 //! the import, then list it with `hle_export!` in the module's `module()`.
-//! Run `leowenya census` over your titles to see what is still missing.
+//! Run `Leowenya census` over your titles to see what is still missing.
 //!
 //! Planned areas (driven by census results, not by completeness):
 //! `file` (package paths), `thread` (TLS callbacks for title threads),
@@ -10,7 +10,6 @@
 
 pub mod apu;
 pub mod audio;
-pub mod bink;
 pub mod d3d12x;
 pub mod display;
 pub mod dsp;
@@ -24,7 +23,6 @@ pub mod net;
 pub mod placement;
 pub mod speech;
 pub mod storage;
-pub mod theme;
 pub mod waits;
 pub mod xasync;
 pub mod xg;
@@ -61,14 +59,4 @@ pub(crate) fn all() -> Vec<HleModule> {
         xmem::module(),
         xsystem::module(),
     ]
-}
-
-/// `LEOWENYA_TRAINER=1` (off by default): maps a shared controller page at `0x5A52_4F58_0000`
-/// for mod menus (Z-ROX) so controller navigation inside the menu is held back from the title.
-pub(crate) fn trainer() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var_os("LEOWENYA_TRAINER").is_some_and(|v| v == "1")
-            || std::env::var_os("DARNER_TRAINER").is_some_and(|v| v == "1")
-    })
 }

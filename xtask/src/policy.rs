@@ -25,6 +25,9 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "py", "bat", "ini", "h", "cpp", "views", "interface",
     // The Tauri launcher's frontend sources (launcher/src, launcher/index.html).
     "ts", "css", "html",
+    // Vodka base (2026-12-13): C glue we compile (d3d12ma/seh_guard.c) and the
+    // maintainer scripts that came with the tree.
+    "c", "mjs", "nsi",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -175,7 +178,14 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let mut problems = Vec::new();
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    let allowed = ALLOWED_NAMES.contains(&name)
+    // Vendored upstream sources (third-party/: libdeflate, opus): text we did
+    // not write, with legitimate codec tables the hex-run heuristic would
+    // flag. The size cap, forbidden-magic and binary-content checks below
+    // still apply to them; the name allowlist and embedded-data heuristics
+    // do not.
+    let vendored = path.starts_with("third-party/");
+    let allowed = vendored
+        || ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
@@ -200,6 +210,8 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     }
     if content.contains(&0) {
         problems.push("binary content (NUL bytes)".to_owned());
+    } else if vendored {
+        // Codec tables are the point of the vendored codecs; see above.
     } else if let Some(run) = longest_encoded_run(content)
         && run > MAX_ENCODED_RUN
     {

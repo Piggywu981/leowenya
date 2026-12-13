@@ -9,7 +9,7 @@ pub fn run(
     unimplemented: Unimplemented,
     strict: bool,
     execute: bool,
-    console: Option<Console>,
+    console: Console,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
     title_args: &[String],
@@ -20,14 +20,11 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     leowenya_hle::modules::lifecycle::wait_for_previous();
-    // Before the host's D3D12 device maps anything under 4 GiB.
-    leowenya_hle::modules::xmem::low_room::hold();
     let cfg = leowenya_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = leowenya_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    let build = leowenya_game::identify(&hash);
-    match build {
+    match leowenya_game::identify(&hash) {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),
     }
@@ -44,12 +41,12 @@ pub fn run(
     if let Some(heartbeat) = leowenya_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
         leowenya_hle::modules::d3d12x::feed_watchdog_at(heartbeat);
     }
-    quiet_title_watchdog(image.base(), &prepared.original_hash);
     // The program is mapped from the copy `load` wrote: the file's bytes
     // and their patched copy are not read again, and were held for the
     // whole run (two blocks of 114.7 MB each for the title, in
     // physical memory: one run's memory map).
     drop(prepared);
+    drop(original);
     leowenya_hle::runtime::set_main_image(image.base());
     leowenya_hle::runtime::set_image_path(image.base(), exe);
     leowenya_hle::modules::kernel::set_title_args(exe, title_args);
@@ -76,24 +73,11 @@ pub fn run(
         storage.display(),
         title.storage_bytes >> 20
     );
-    // A save the menu staged for import is put in place before the
-    // title runs (nothing staged: only where saves live is told).
-    if let Some(line) = leowenya_hle::modules::xgamesave::apply_staged_import(
-        &cfg.data_subdir(&format!("{:08X}", title.id))?,
-        title_dir,
-    ) {
-        println!("save           {line}");
-    }
     // The console's fixed drives: the package as `G:`, temporary files `T:`.
     leowenya_hle::modules::files::mount_at('G', title_dir);
     let temp = cfg.data_subdir(&format!("{:08X}/temp", title.id))?;
     leowenya_hle::modules::files::mount_at('T', &temp);
     leowenya_hle::runtime::set_title(leowenya_hle::runtime::Title { storage, ..title });
-    // The command line's console, else the one chosen in the settings menu
-    // (kept beside the settings file), else Series X.
-    let chosen = leowenya_hle::settings::chosen_console(&leowenya_hle::runtime::title().settings_file());
-    leowenya_hle::settings::console_from_command_line(console.is_some());
-    let console = console.unwrap_or(if chosen == Some(true) { Console::SeriesS } else { Console::SeriesX });
     leowenya_hle::console::set(match console {
         Console::SeriesX => leowenya_hle::console::Console::SeriesX,
         Console::SeriesS => leowenya_hle::console::Console::SeriesS,
@@ -114,9 +98,6 @@ pub fn run(
         inner: &resolver,
         dlls: &dlls,
     };
-    // The title's Bink exports go through the movie skipper when
-    // LEOWENYA_SKIP_BINK / LEOWENYA_SKIP_INTRO ask for it (bound as before otherwise).
-    let with_dlls = leowenya_hle::modules::bink::SkipMovies { inner: &with_dlls };
     let show = |name: &str, report: BindReport| {
         println!(
             "bound          {name}: {} hle, {} host, {} title, {} missing",
@@ -138,76 +119,141 @@ pub fn run(
         println!("not executing (pass --execute to start the title)");
         return Ok(());
     }
-    // Native PlayStation button prompts (Cross / Circle / Square / Triangle / L1-R2 / Touchpad)
-    // and PC Keyboard key-cap prompts:
-    //   LEOWENYA_PROMPTS=auto (default), chosen once at start:
-    //     LEOWENYA_CONTROLS=mnk                      -> keyboard key caps
-    //     a DualSense/DS4 pad is connected       -> PlayStation prompts
-    //     LEOWENYA_CONTROLS=pad, or an XInput pad    -> stock Xbox prompts
-    //     no controller at all                   -> keyboard key caps
-    //   LEOWENYA_PROMPTS=playstation|ps|dualsense: force PlayStation prompts
-    //   LEOWENYA_PROMPTS=keys|keycaps|keyboard|kb: force PC keyboard key-cap prompts
-    //   LEOWENYA_PROMPTS=xbox: keep stock Xbox prompts
-    {
-        let prompts_env = std::env::var("LEOWENYA_PROMPTS").ok();
-        let env_lc = prompts_env.as_deref().map(|s| s.trim().to_ascii_lowercase());
-        let style = match env_lc.as_deref() {
-            Some("xbox") => None,
-            Some("playstation" | "ps" | "dualsense") => Some(leowenya_game::prompts::Style::PlayStation),
-            Some("keys" | "keycaps" | "keyboard" | "kb") => Some(leowenya_game::prompts::Style::KeyCaps),
-            _ => auto_prompt_style(),
-        };
-        if let Some(style) = style {
-            let label = match style {
-                leowenya_game::prompts::Style::PlayStation => "PlayStation symbols",
-                leowenya_game::prompts::Style::KeyCaps => "Keyboard key caps",
-            };
-            
-            if style == leowenya_game::prompts::Style::KeyCaps
-                && leowenya_hle::modules::gameinput::mouse::mnk_enabled()
-            {
-                leowenya_game::prompts::use_bound_keys(
-                    leowenya_hle::modules::gameinput::mouse::bound_keys(),
-                );
+    // Issue #121 / #96: prevent Windows display sleep and screensavers while playing
+    // (especially on gamepad / cutscenes where no mouse/keyboard events arrive).
+    struct SleepInhibitGuard;
+    impl Drop for SleepInhibitGuard {
+        fn drop(&mut self) {
+            unsafe extern "system" {
+                fn SetThreadExecutionState(es_flags: u32) -> u32;
             }
-            
-            if let Some(b) = build {
-                match unsafe { leowenya_game::prompts::hook::install(&image, b.key_prompts, style) } {
-                    Ok(()) => println!("prompts        {label}: hook placed"),
-                    Err(refused) => println!("prompts        {label}: {refused}"),
-                }
+            const ES_CONTINUOUS: u32 = 0x8000_0000;
+            // SAFETY: resets this thread's execution-state request on exit.
+            unsafe {
+                SetThreadExecutionState(ES_CONTINUOUS);
             }
         }
-        leowenya_hle::modules::gameinput::install_dualsense_triggers();
     }
+    let _sleep_guard = {
+        unsafe extern "system" {
+            fn SetThreadExecutionState(es_flags: u32) -> u32;
+        }
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        // SAFETY: Win32 kernel32 call with valid documented flags.
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+        }
+        SleepInhibitGuard
+    };
+    // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
+    //   LEOWENYA_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
+    //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
+    {
+        use leowenya_game::prompts::Style;
+        use leowenya_hle::modules::gameinput::mnk::{self, PromptMode};
+        let env_style = std::env::var("LEOWENYA_PROMPTS")
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase());
+        enum SelectedPrompts {
+            Auto,
+            Fixed(Style),
+            Off,
+        }
+        let selected = match env_style.as_deref() {
+            Some("0" | "off" | "xbox" | "none") => SelectedPrompts::Off,
+            Some("playstation" | "ps" | "dualsense") => SelectedPrompts::Fixed(Style::PlayStation),
+            Some("keys" | "keycaps" | "keyboard" | "kb") => SelectedPrompts::Fixed(Style::KeyCaps),
+            Some("auto") => SelectedPrompts::Auto,
+            _ => match mnk::prompt_mode() {
+                PromptMode::Auto => SelectedPrompts::Auto,
+                PromptMode::Keys => SelectedPrompts::Fixed(Style::KeyCaps),
+                PromptMode::PlayStation => SelectedPrompts::Fixed(Style::PlayStation),
+                PromptMode::Xbox => SelectedPrompts::Off,
+            },
+        };
+        if mnk::enabled() {
+            leowenya_game::prompts::use_bound_keys(mnk::bound_keys());
+        }
+        if let Some(b) = leowenya_game::identify(&hash) {
+            match selected {
+                SelectedPrompts::Auto => {
+                    let at_start = if leowenya_hle::modules::gameinput::playstation::connected() {
+                        Some(Style::PlayStation)
+                    } else if leowenya_hle::modules::gameinput::xinput_connected() {
+                        None
+                    } else if mnk::enabled() {
+                        Some(Style::KeyCaps)
+                    } else {
+                        None
+                    };
+                    let pick: leowenya_game::prompts::hook::Pick = Box::new(move || {
+                        use leowenya_hle::modules::gameinput::LastInput;
+                        match leowenya_hle::modules::gameinput::last_input() {
+                            None => at_start,
+                            Some(LastInput::KeyboardMouse) => Some(Style::KeyCaps),
+                            Some(LastInput::PlayStationPad) => Some(Style::PlayStation),
+                            Some(LastInput::Pad) => None,
+                        }
+                    });
+                    // SAFETY: image is mapped and no title threads run yet.
+                    match unsafe {
+                        leowenya_game::prompts::hook::install(
+                            &image,
+                            b.key_prompts,
+                            vec![Style::KeyCaps, Style::PlayStation],
+                            pick,
+                        )
+                    } {
+                        Ok(()) => println!("prompts        live auto (KBM / PlayStation / Xbox): hook placed"),
+                        Err(refused) => println!("prompts        live auto: {refused}"),
+                    }
+                }
+                SelectedPrompts::Fixed(style) => {
+                    let label = match style {
+                        Style::PlayStation => "PlayStation symbols",
+                        Style::KeyCaps => "Keyboard key caps",
+                    };
+                    let pick: leowenya_game::prompts::hook::Pick = Box::new(move || Some(style));
+                    // SAFETY: image is mapped and no title threads run yet.
+                    match unsafe {
+                        leowenya_game::prompts::hook::install(&image, b.key_prompts, vec![style], pick)
+                    } {
+                        Ok(()) => println!("prompts        {label}: hook placed"),
+                        Err(refused) => println!("prompts        {label}: {refused}"),
+                    }
+                }
+                SelectedPrompts::Off => {}
+            }
+        }
+    }
+    // DualSense adaptive triggers, R2 notch, PS5 rumble curve, light bar and
+    // USB haptics (ported from larpcity/Leowenya #1525/#1380/#1672): hooks into
+    // the title before it runs, and their release when `run` returns.
+    leowenya_hle::modules::gameinput::install_dualsense_triggers();
+    struct PadReleaseGuard;
+    impl Drop for PadReleaseGuard {
+        fn drop(&mut self) {
+            leowenya_hle::modules::gameinput::shutdown();
+        }
+    }
+    let _pad_release = PadReleaseGuard;
     // Which processors title threads run on, before anything starts one.
     leowenya_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     leowenya_hle::settings::load(leowenya_hle::runtime::title().settings_file());
-    if let Some(res) = leowenya_hle::settings::requested_resolution() {
-        let series_s = matches!(console, Console::SeriesS);
-        if res == (3440, 1440) {
-            let legacy = if std::env::var("LEOWENYA_EXPERIMENTAL_VIRTUAL_HUD").as_deref() == Ok("1") {
-                anyhow::ensure!(!series_s, "experimental virtual HUD requires Series X");
-                let size = leowenya_hle::modules::d3d12x::selected_virtual_size(res)
-                    .context("HUD dimensions exceed supported texture limits")?;
-                crate::hud_virtual::install(image.base(), &hash, &original, res)?;
-                size
-            } else {
-                (3840, 2160)
-            };
-            // SAFETY: the mapped image is live and no title thread has started.
-            unsafe { crate::hooks::ultrawide_output(&hash, image.base(), series_s, res, legacy)? };
-            let _ = leowenya_core::NATIVE_OUTPUT.set(res);
-            println!("resolution     native SDR display mode {}x{}", res.0, res.1);
+    leowenya_loader::report_crashes();
+    if std::env::var_os("LEOWENYA_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
+        if leowenya_loader::enable_parachute_guard(&hash, image.base()) {
+            tracing::info!("parachute mission guard enabled");
         } else {
-            crate::hooks::ui_pool_for_resolution(&hash, image.base(), series_s, res);
+            tracing::warn!("parachute mission guard unavailable for this title image");
         }
     }
-    drop(original);
-    leowenya_loader::report_crashes();
     leowenya_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     leowenya_hle::modules::kernel::report_host_aborts();
+    leowenya_hle::modules::kernel::save_pipelines_on_console_close();
     leowenya_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
     leowenya_hle::modules::d3d12x::stacks_at_stall(leowenya_loader::dump_stacks);
@@ -217,35 +263,37 @@ pub fn run(
     crate::subrender::recording_threads(&hash, image.base());
     bvh_builder(&image, &hash)?;
     crate::hooks::constant_uploads(&hash, image.base());
-    crate::hooks::audio_mix_unlock(&hash, image.base());
+    crate::hooks::fence_wait(&hash, image.base());
+    crate::hooks::spatial_audio_init(&hash, image.base());
+    // SAFETY: the image matches the original hash and the title has not started.
+    unsafe { crate::hooks::audio_mix_unlock(&hash, image.base()) };
     crate::hooks::capacities(&hash, image.base());
-    crate::hooks::range_allocator(&hash, image.base());
+    // SAFETY: this is the mapped image for this hash, before the title runs.
+    unsafe { crate::hooks::range_allocator(&hash, image.base()) };
     crate::pieces::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
+    leowenya_hle::mouselook::install_for(&hash, image.base());
+    leowenya_hle::vehicle::install_for(&hash, image.base());
+    leowenya_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
-    dlss(&hash, &image)?;
-    if std::env::var("LEOWENYA_EXPERIMENTAL_VIRTUAL_HUD").as_deref() == Ok("1")
-        && let Some(mode) = leowenya_game::hooks::hooks(&hash).and_then(|hooks| hooks.upscaler_mode)
-        && let Some(&output) = leowenya_core::NATIVE_OUTPUT.get()
-        && crate::hooks::frame_reset_for_hud(image.base(), &mode)
-    {
-        crate::hud_virtual::configure_live(image.base(), image.base() + mode.reset_request, output);
-    }
+    let rr_at_start = dlss(&hash, &image)?;
+    apply_denoiser_patches(&hash, image.base(), rr_at_start);
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    crate::hooks::turn_limit(&hash, image.base());
+    crate::hooks::population(&hash, image.base());
+    crate::hooks::aim_vignette(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
-    // The mouse on the world map (build 1.0.2.1 only), before the title runs.
-    // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { leowenya_hle::mapmouse::install(image.base()) };
+    crate::weather::install(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());
@@ -253,14 +301,6 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
-    // Direct 1:1 mouse camera on the known build, before the title runs.
-    if build.is_some() {
-        // SAFETY: the mapped, identified title image; no title thread runs yet.
-        unsafe { leowenya_hle::mousehook::install(image.base()) };
-    }
-    // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
-    // SAFETY: the mapped title image; no title thread runs yet.
-    unsafe { leowenya_hle::vehicle::install(&hash, image.base()) };
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),
@@ -277,6 +317,9 @@ pub fn run(
     let code = main
         .join()
         .map_err(|_| anyhow::anyhow!("title main thread panicked"))??;
+    // A direct entry-point return bypasses the CRT exit hook. Drain before
+    // the loader's atexit handler ends the other threads.
+    leowenya_hle::modules::lifecycle::drain_saves();
     println!("title exited with {code}");
     Ok(())
 }
@@ -322,24 +365,28 @@ fn bvh_builder(image: &leowenya_loader::LoadedImage, hash: &str) -> Result<()> {
 }
 
 /// Unless `LEOWENYA_UPSCALER=off`: the title's FidelityFX upscaler is answered
-/// by DLSS, FSR or DittoSR (`leowenya_gpu::dlss`, `leowenya_gpu::fsr`): the four
+/// by DLSS or FSR (`leowenya_gpu::dlss`, `leowenya_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
-/// hooks, the imports, NGX, AMD's runtime and DittoSR's on the host device);
-/// each one missing is said, and with none the title is left as it is.
-fn dlss(hash: &str, image: &leowenya_loader::LoadedImage) -> Result<()> {
+/// hooks, the imports, NGX and AMD's runtime on the host device); each of
+/// the two missing is said, and with neither the title is left as it is.
+fn dlss(hash: &str, image: &leowenya_loader::LoadedImage) -> Result<bool> {
     use leowenya_hle::dlss;
+    let mode = leowenya_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
     if !dlss::wanted() {
-        return Ok(());
+        if let Some(mode) = mode {
+            crate::hooks::upscaler_fallback(image.base(), &mode);
+        }
+        return Ok(false);
     }
     let not_used = |why: &str| {
         println!("dlss           not used: {why}");
         dlss::not_used(why);
     };
     const DLL: &str = "amd_fidelityfx_loader_xbox";
-    let Some(mode) = leowenya_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode) else {
+    let Some(mode) = mode else {
         not_used("no hooks for this build (the upscaler's pick)");
-        return Ok(());
+        return Ok(false);
     };
     let imports = [
         ("ffxCreateContext", dlss::create_context as *const () as usize),
@@ -349,15 +396,14 @@ fn dlss(hash: &str, image: &leowenya_loader::LoadedImage) -> Result<()> {
     ];
     if let Some((missing, _)) = imports.iter().find(|(symbol, _)| image.bound_import(DLL, symbol).is_none()) {
         not_used(&format!("no import {missing}"));
-        return Ok(());
+        return Ok(false);
     }
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
-    let (amd, ditto) = (leowenya_hle::ffx::Library::Amd, leowenya_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
         (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", leowenya_hle::fsr::prepare(amd)),
-        (dlss::DITTO, "DittoSR", leowenya_hle::fsr::prepare(ditto)),
+        (dlss::FSR, "FSR", leowenya_hle::fsr::prepare()),
+        (dlss::XESS, "XeSS", leowenya_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
@@ -371,8 +417,9 @@ fn dlss(hash: &str, image: &leowenya_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("neither DLSS, FSR nor DittoSR is there");
-        return Ok(());
+        crate::hooks::upscaler_fallback(image.base(), &mode);
+        not_used("none of DLSS, FSR and XeSS is there");
+        return Ok(false);
     }
     // The imports first: only the FidelityFX path calls them, and it is not
     // taken until the pick is detoured. The console's FidelityFX code is
@@ -381,16 +428,50 @@ fn dlss(hash: &str, image: &leowenya_loader::LoadedImage) -> Result<()> {
         image.hook_import(DLL, symbol, entry)?;
         tracing::debug!("hook: {symbol} (LEOWENYA_UPSCALER)");
     }
-    if crate::hooks::upscaler_mode(image.base(), &mode) {
+    let hooked = crate::hooks::upscaler_mode(image.base(), &mode);
+    if hooked {
         // Frame generation goes by the upscaler dispatch's inputs.
         crate::hooks::camera_source(hash, image.base());
-        // Each generator's answer: NGX's where DLSS's prepare made it
-        // ready, AMD's where its runtime loads (`leowenya_hle::ffx::prepare`).
+        // Each generator's answer: DLSS's where Streamline is set up,
+        // AMD's where its runtime loads (`leowenya_hle::ffx::prepare`).
         for line in leowenya_hle::dlssfg::prepare() {
             println!("dlss           {line}");
         }
     }
-    Ok(())
+    Ok(hooked && dlss::rr_at_start() && leowenya_hle::rr::asked())
+}
+
+fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
+    let Some(build) = leowenya_game::identify(hash) else {
+        return;
+    };
+    let setting = std::env::var("LEOWENYA_TITLE_DENOISERS").unwrap_or_default();
+    let setting = setting.trim();
+    // Keep the title's reflection & shadow denoisers intact by default even
+    // when Ray Reconstruction is active: disabling the reflection spatial
+    // filters causes car-window red/salmon reflection artifacts and up to
+    // 16-34% reflective-scene GPU regressions (PR #930 A/B). Explicit opt-in
+    // remains available via `LEOWENYA_TITLE_DENOISERS=0` or `=reflections`.
+    let (why, lists): (&str, &[&[leowenya_game::CodePatch]]) = if setting == "0" {
+        ("LEOWENYA_TITLE_DENOISERS=0", &[build.denoiser_filters, build.denoiser_histories])
+    } else if setting.eq_ignore_ascii_case("reflections") {
+        ("LEOWENYA_TITLE_DENOISERS=reflections", &[build.denoiser_filters])
+    } else {
+        ("", &[])
+    };
+    let mut patched = 0usize;
+    for list in lists {
+        for p in *list {
+            // SAFETY: checked `expect` bytes inside the mapped title image before title threads start.
+            match unsafe { leowenya_loader::patch(base + p.rva, p.expect, p.write) } {
+                Ok(()) => patched += 1,
+                Err(e) => tracing::warn!(patch = p.name, rva = format_args!("{:#x}", p.rva), "{why}: denoiser patch skipped: {e}"),
+            }
+        }
+    }
+    if patched > 0 {
+        println!("dlss           {why}: patched {patched} title denoiser site(s)");
+    }
 }
 
 /// The debugging aids (README): scheduled stack dumps.
@@ -452,8 +533,6 @@ impl LateDlls {
                     inner: &old,
                     dlls: &new,
                 };
-                // As at startup: Bink imports of DLLs loaded later too.
-                let resolver = leowenya_hle::modules::bink::SkipMovies { inner: &resolver };
                 for (name, dll) in &new {
                     println!(
                         "title dll      {name} at {:#x} (loaded by the title)",
@@ -524,165 +603,5 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
-    }
-}
-
-/// The prompt style `LEOWENYA_PROMPTS=auto` picks, once at start: key caps when
-/// mouse & keyboard is asked for (`LEOWENYA_CONTROLS=mnk`) or no controller is
-/// connected, PlayStation symbols for a DualSense/DS4, else the stock Xbox
-/// prompts (`None`).
-fn auto_prompt_style() -> Option<leowenya_game::prompts::Style> {
-    use leowenya_hle::modules::gameinput::{self, mouse::ControlsMode};
-    let mode = gameinput::mouse::controls_mode();
-    let style = pick_prompt_style(
-        mode,
-        gameinput::playstation_pad_present,
-        gameinput::xinput_pad_present,
-    );
-    tracing::info!(
-        controls = match mode {
-            ControlsMode::Mnk => "mnk",
-            ControlsMode::Pad => "pad",
-            ControlsMode::Auto => "auto",
-        },
-        style = match style {
-            Some(leowenya_game::prompts::Style::KeyCaps) => "key caps",
-            Some(leowenya_game::prompts::Style::PlayStation) => "PlayStation",
-            None => "Xbox",
-        },
-        "prompts: LEOWENYA_PROMPTS=auto picked the button style"
-    );
-    style
-}
-
-/// [`auto_prompt_style`]'s choice; the pad checks are asked only when needed
-/// (an empty XInput slot is slow to answer).
-fn pick_prompt_style(
-    mode: leowenya_hle::modules::gameinput::mouse::ControlsMode,
-    playstation_pad: impl FnOnce() -> bool,
-    xinput_pad: impl FnOnce() -> bool,
-) -> Option<leowenya_game::prompts::Style> {
-    use leowenya_game::prompts::Style;
-    use leowenya_hle::modules::gameinput::mouse::ControlsMode;
-    if mode == ControlsMode::Mnk {
-        Some(Style::KeyCaps)
-    } else if playstation_pad() {
-        Some(Style::PlayStation)
-    } else if mode == ControlsMode::Pad || xinput_pad() {
-        None
-    } else {
-        Some(Style::KeyCaps)
-    }
-}
-
-#[cfg(test)]
-mod prompt_style_tests {
-    use super::pick_prompt_style;
-    use leowenya_game::prompts::Style;
-    use leowenya_hle::modules::gameinput::mouse::ControlsMode;
-
-    #[test]
-    fn mouse_and_keyboard_asked_for_shows_key_caps_even_with_pads() {
-        assert_eq!(pick_prompt_style(ControlsMode::Mnk, || true, || true), Some(Style::KeyCaps));
-    }
-
-    #[test]
-    fn playstation_pad_shows_playstation_symbols() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || true, || false), Some(Style::PlayStation));
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || true, || false), Some(Style::PlayStation));
-    }
-
-    #[test]
-    fn xbox_pad_or_pad_mode_keeps_xbox_prompts() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || true), None);
-        assert_eq!(pick_prompt_style(ControlsMode::Pad, || false, || false), None);
-    }
-
-    #[test]
-    fn no_controller_shows_key_caps() {
-        assert_eq!(pick_prompt_style(ControlsMode::Auto, || false, || false), Some(Style::KeyCaps));
-    }
-
-    #[test]
-    fn mnk_never_asks_about_pads() {
-        let style = pick_prompt_style(
-            ControlsMode::Mnk,
-            || panic!("PlayStation check asked"),
-            || panic!("XInput check asked"),
-        );
-        assert_eq!(style, Some(Style::KeyCaps));
-    }
-}
-
-/// The start options chosen in the settings menu (its own file beside the
-/// title's settings file, `leowenya_hle::settings`): each variable the
-/// environment does not set is set from it, each budget the command line
-/// does not give is taken from it. Also reads NVIDIA's shader heap for the
-/// menu. Run before anything reads them (the advisor, the mods, the title).
-pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
-    #[cfg(windows)]
-    leowenya_hle::settings::shader_heap_is(crate::nvprofile::query_heap_mb("leowenya.exe"));
-    let Ok(cfg) = leowenya_core::Config::load() else { return (stream, card) };
-    let title_dir = exe.parent().unwrap_or(Path::new("."));
-    let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
-    let title = leowenya_hle::runtime::Title::from_manifest(&manifest);
-    let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
-    let settings = storage.with_file_name("settings.ini");
-    let value = |key: &str| leowenya_hle::settings::menu_value(&settings, key);
-    let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 7] = [
-        ("prompts", "LEOWENYA_PROMPTS", |v| match v {
-            "xbox" => Some("xbox"),
-            "playstation" => Some("playstation"),
-            "keys" => Some("keys"),
-            _ => None,
-        }),
-        ("ds_triggers", "LEOWENYA_DS_TRIGGERS", |v| (v == "1").then_some("1")),
-        ("mfg_unlocker", "LEOWENYA_MFG_UNLOCKER", |v| (v == "1").then_some("1")),
-        ("perf_overlay", "LEOWENYA_PERF_OVERLAY", |v| (v == "1").then_some("1")),
-        ("advisor", "LEOWENYA_NO_ADVISOR", |v| (v == "0").then_some("1")),
-        ("stretch", "LEOWENYA_STRETCH", |v| (v == "1").then_some("1")),
-        ("display_mode", "LEOWENYA_DISPLAY_MODE", |v| (v == "borderless").then_some("borderless")),
-    ];
-    for (key, var, to) in vars {
-        if std::env::var_os(var).is_some() {
-            continue;
-        }
-        if let Some(to) = value(key).as_deref().and_then(to) {
-            // SAFETY: at the start, before any thread of ours reads the environment.
-            unsafe { std::env::set_var(var, to) };
-            leowenya_hle::settings::set_by_menu(var);
-            println!("settings       menu: {var}={to}");
-        }
-    }
-    let budget = |key: &str| value(key).and_then(|v| v.parse::<u64>().ok()).filter(|&mb| mb > 0);
-    (stream.or_else(|| budget("stream_budget")), card.or_else(|| budget("card_budget")))
-}
-/// `LEOWENYA_TITLE_WATCHDOG=0`: the title's watchdog is told to quit. It ends
-/// the process when its heartbeat has not changed for 30 one-second ticks,
-/// by writing to address 0 (`+0x23cf683`, which reads as a crash); leowenya
-/// feeds the heartbeat while a draw waits for its pipeline, but a stall
-/// elsewhere (stream-in, a long driver call) still trips it. In
-/// VIctory-NVIDIA every run on an RTX 5060 Laptop that ended at
-/// `+0x23cf683` had stood 30 s with its frames stopped first. The flag is
-/// set again every half second, as the title may clear it while it starts.
-/// Off by default: with it a real hang stays a hang instead of ending.
-fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) {
-    if !std::env::var("LEOWENYA_TITLE_WATCHDOG").is_ok_and(|v| v.trim() == "0") {
-        return;
-    }
-    let Some(flag) = leowenya_loader::watchdog_quit_flag(base, hash) else {
-        eprintln!("LEOWENYA_TITLE_WATCHDOG=0: the title's watchdog is not where it is in 1.0.2.1; left alone");
-        return;
-    };
-    eprintln!("LEOWENYA_TITLE_WATCHDOG=0: the title's 30 s watchdog is told to quit");
-    let started = std::thread::Builder::new().name("leowenya-watchdog-off".to_owned()).spawn(move || loop {
-        // SAFETY: a byte of the image's writable data (the flag the
-        // watchdog reads), found by `watchdog_quit_flag`.
-        let byte = unsafe { &*(flag as *const std::sync::atomic::AtomicU8) };
-        byte.fetch_or(1, std::sync::atomic::Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    });
-    if let Err(error) = started {
-        eprintln!("LEOWENYA_TITLE_WATCHDOG=0: the title's watchdog could not be told to quit: {error}");
     }
 }

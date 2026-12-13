@@ -53,9 +53,9 @@ const CAP: LevelFilter = if cfg!(feature = "diagnostics") {
 };
 
 /// The filter without `LEOWENYA_LOG`: info, and in a diagnostics build the
-/// debug lines of the layer's own crates (every target starting `leowenya`).
+/// debug lines of the layer's own crates (every target starting `Leowenya`).
 const DEFAULT: &str = if cfg!(feature = "diagnostics") {
-    "info,leowenya=debug"
+    "info,Leowenya=debug"
 } else {
     "info"
 };

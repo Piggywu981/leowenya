@@ -1,5 +1,5 @@
 //! The title's culling on the card never runs without its pipelines
-//! (`LEOWENYA_CULL_FIRST`, on; `=0` as before). Ported from DILIH's
+//! (`LEOWENYA_CULL_FIRST`, on; `=0` or `=off` disables it). Ported from DILIH's
 //! `DILIH_CULL_FIRST` (`cullwatch`).
 //!
 //! Each frame the title builds a depth pyramid (`CS_InitDepthPyramid3x3`,
@@ -62,11 +62,11 @@ pub(crate) fn of_container(stage: &str, container: &[u8]) -> bool {
     matches!(stage, "compute" | "pixel") && program_name(container).is_some_and(in_chain)
 }
 
-/// `LEOWENYA_CULL_FIRST` (on; `=0` off).
+/// `LEOWENYA_CULL_FIRST` (on by default).
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = crate::switch_on("LEOWENYA_CULL_FIRST");
+        let on = crate::enabled_by_default("LEOWENYA_CULL_FIRST");
         tracing::info!(on, "culling: the title's culling chain waits for its pipelines and is never skipped (LEOWENYA_CULL_FIRST)");
         on
     })

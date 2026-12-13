@@ -1,86 +1,71 @@
-# Controls, Mouse & Keyboard, DualSense & Trainer Guide
+# Controls and input
 
----
+## 1. In-game panels
 
-## 1. Mouse & Keyboard (`LARP_CONTROLS=auto|mnk|pad`)
+| Key | Panel |
+| --- | --- |
+| **F7** | Switch the camera mode (first-person where the build supports it). |
+| **F9** | The layer's own panel: render and output size, upscaler, frame generation, VRAM. |
+| **F10** | The title's settings menu, including **Picture** (graphics) and **Controls** (bindings). |
 
-Stock `larp` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
+`panel_scale` (75 %–200 %, or `LEOWENYA_PANEL_SCALE`) resizes the F9 panel; it
+shrinks to fit smaller windows.
 
-### Capturing & Releasing the Mouse
-- In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
-- While captured, a sampled short button/trigger press remains available to the next current pad reading for up to 100 ms. This does not change key bindings, extend mouse movement or generate repeated presses.
-- **Capture mouse:** Wait for startup shader compilation to finish, then **left-click inside the game window** (when no controller is active, or anytime when `LARP_CONTROLS=mnk`).
-- **Release mouse:** Press **`F10`** (opens the settings overlay) or **`Alt+Tab`** out of the window.
+## 2. `bindings.ini`
 
-### Default PC Keyboard & Mouse Bindings
+`data\bindings.ini` is the authoritative mapping for keys and pads. The
+**F10 → Controls** editor writes it; the file is plain text, so you can also fix
+a binding by hand, and the game reloads saved changes while it runs — no restart
+needed. Deleting the file restores the defaults.
 
-| Action | Default Key / Mouse Button | Xbox Equivalent |
-|---|---|---|
-| **Move / Steer** | `W` `A` `S` `D` | Left Stick |
-| **Camera Look / Aim** | **Mouse Movement** *(or `I` `J` `K` `L`)* | Right Stick |
-| **Shoot / Accelerate (Gas)** | **Left Mouse Button** *(or `X`)* | Right Trigger (`RT`) |
-| **Aim / Brake / Reverse** | **Right Mouse Button** *(or `Z`)* | Left Trigger (`LT`) |
-| **Sprint** | `Left Shift` | `A` |
-| **Confirm / Accept** | `Enter` | `A` |
-| **Jump / Handbrake** | `Space` | `X` |
-| **Reload / Cancel / Back** | `R` / `Backspace` | `B` |
-| **Enter / Exit Vehicle** | `F` | `Y` |
-| **Interact / Context** | `E` | D-Pad Right |
-| **Weapon Wheel** | `Tab` / **Mouse Side Button 4** | Left Bumper (`LB`) |
-| **Take Cover** | `Q` / **Mouse Side Button 5** | Right Bumper (`RB`) |
-| **Cycle Weapons / D-Pad Left-Right** | **Mouse Scroll Wheel** | D-Pad Left / Right |
-| **Crouch / Stealth** | `Left Ctrl` | Left Stick Click (`L3`) |
-| **Look Behind** | `C` / **Middle Mouse Click** | Right Stick Click (`R3`) |
-| **Phone / D-Pad** | `1` `2` `3` `4` *(or Arrow Keys)* | D-Pad Up / Down / Left / Right |
-| **Camera Mode / View** | `V` | View / Select |
-| **Pause / Map** | `Esc` / `P` / `M` | Menu / Start |
-| **Larp Settings Menu** | **`F10`** | — |
-| **Larp Performance Overlay** | **`F9`** | — |
-| **Borderless Window Toggle** | **`Alt + Enter`** | — |
+Notes that matter in practice:
 
-### Optional Vehicle Controls (off by default)
-- **Keyboard driving** (`keyboard_driving = 1` in `controls.ini`, or `LARP_KEYBOARD_DRIVING=1`): in the driver's seat (not aircraft), `W` / `S` are gas / brake, `Shift` / `Ctrl` lean, and the right / left mouse buttons are `LB` / `RB`.
-- **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `LARP_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
+- Prompts do not follow rebinding: key-cap and PlayStation symbols follow the
+  last device that reported input (`crates/leowenya-game/src/prompts.rs:10`).
+- If two physical devices send the same action at once (a remapper plus a real
+  pad, for instance), the layer treats it as a duplicate and can delay the
+  PlayStation path by about 16 ms. Close the remapper, or set
+  **Settings → Controls → DualSense Controller → PlayStation input** to
+  **Native** so the pad that reports input takes priority.
 
-Both need build 1.0.2.1 (checked at start) and change nothing when left off.
+## 3. Native keyboard and mouse
 
-### Customizing Keybinds & Sensitivity
-`controls.ini` is **optional** (the packaged `bindings.ini` is used if there is no `controls.ini`). To customize bindings or sensitivity:
-1. Copy [`docs/controls.example.ini`](controls.example.ini) into your main **`Larp\`** folder and rename it to **`controls.ini`** (next to `options.ini`).
-2. Edit any key or sensitivity value and restart the game.
-3. You can also rebind in **F10 → Controls**; edits save to the active file. Key icons update when the game reloads the prompt artwork. Some screens may need a restart.
+The layer drives the title's own input, so mouse aim and keyboard movement are
+native rather than emulated from a virtual pad:
 
-On the supported Xbox build, aiming uses direct raw mouse counts by default. The weapon wheel keeps analog stick movement, and holding **Alt** uses stick movement for minigames. Use `native_aim = 0` in the active file or `LARP_MOUSE_CAMERA=stick` to use stick look all the time.
+- Raw mouse aiming, with the pointer hidden while playing
+  (`LEOWENYA_HIDE_PAD_CURSOR=1` if it stays visible on a pad).
+- Per-context bindings: on foot, driving, boat and aircraft each have their own
+  set, so `W` can mean "forward" and "throttle" without a mode switch.
+- Title actions stay available on their own keys — headlights, quick throw, the
+  camera shoulder swap, diving, drive-by aim without braking, weapon switching
+  on the wheel, and the minigame right-stick detection.
+- Key-cap and PlayStation button prompts follow the last device that reported
+  input.
 
-### Showing PC Key-Cap Button Prompts In-Game
-With `LARP_PROMPTS=auto` (the default) key caps are chosen at start when `LARP_CONTROLS=mnk` is set or no controller is connected. To force them anyway (for example with a pad plugged in), set in `Larp\bin\launch.ps1`:
-```powershell
-$env:LARP_PROMPTS = 'keys'
-```
+## 4. Gamepads
 
----
+- **Xbox**: works without extra runtimes.
+- **PlayStation (DualSense / DualShock)**: install **SDL3** under **Runtimes**
+  and set **Settings → Controls → DualSense Controller → PlayStation input** to
+  **SDL**. **Native** gives the pad priority and pauses other controllers while
+  it reports input; **Auto** respects your existing environment overrides.
+  Switching modes keeps saved trigger and vibration preferences.
+- DualSense adaptive triggers and vibration are the title's own effects, so they
+  need no extra mapping.
 
-## 2. PlayStation DualSense / DualSense Edge / DualShock 4
+## 5. First-person camera
 
-Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetooth** — no third-party remappers needed!
+First-person needs the supported 1.0.2.1 executable. Turn it on in
+**Settings → Graphics → First-person FOV** (or **F10 → Picture**), then choose
+`70`–`120`. The number is the base horizontal angle on a 16:9 screen; zoom and
+camera effects change the visible angle. `game` keeps the original camera. The
+same setting exists as `first_person` / `first_person_fov` in `settings.ini`
+(`first_person_fov` has no environment override).
 
-1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
-2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
-3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `LARP_PROMPTS=auto` detects a PlayStation controller.
-4. **PS5 effects** are on whenever a PlayStation controller is connected at start: the title's own **adaptive triggers** (L2/R2, as the PS5 build sets them), **light bar** colours, the **R2 vehicle notch** and the PS5 **rumble curve**. `LARP_DS_TRIGGERS=0` turns them off. **Haptics** (`LARP_DS_HAPTICS`) also need the pad on **USB**.
-5. **Optional Customization** (in `Larp\bin\launch.ps1`):
-   - `$env:LARP_DS_LIGHTBAR = 'FF0080'` (hex RGB color, or `'off'` to turn off the LED bar; set, it wins over the title's colours)
-   - `$env:LARP_DS_TRIGGER_RUMBLE = 'wall'` (Xbox-style trigger rumble as a rigid wall instead of a vibration)
-   - `$env:LARP_HAPTICS_GAIN_DB = '14'` (stronger haptics; default `8`)
-   - `$env:LARP_PROMPTS = 'xbox'` (if you prefer Xbox ABXY icons on a PlayStation pad)
+## 6. Ultrawide
 
----
-
-## 3. Native `mods\` Loader & Trainers (WorldSmith / Z-ROX / Kerosene)
-
-Enhanced `larp.exe` loads `.dll` and `.asi` mods natively at startup — no `xinput1_4.dll` proxy needed:
-
-1. Create a **`mods`** folder inside your `Larp\` folder (`Larp\mods\`).
-2. Drop your trainer `.dll` or `.asi` (e.g., `worldsmith.dll`) into `Larp\mods\`.
-3. **Z-ROX Controller Hold (`LARP_TRAINER=1`):** When `LARP_TRAINER=1` is set, `larp.exe` maps the shared Z-ROX memory page (`0x5A52_4F58_0000`) so navigating the Z-ROX menu on a gamepad pauses D-Pad / A / B / LB / RB inputs in-game automatically.
-4. Set `$env:LARP_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.
+`LEOWENYA_ULTRAWIDE=1` (the launcher's Ultrawide toggle) starts the built-in
+VI-Ultrawide fix. An explicit 21:9 or 16:10 `resolution` only changes the output
+size and leaves the ultrawide fix off, which is the right choice when the title
+already renders that aspect correctly.

@@ -19,6 +19,7 @@ extern "system" fn create_device(
 ) -> HRESULT {
     leowenya_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
     leowenya_gpu::on_failure(host_gpu_failed);
+    leowenya_gpu::on_window_gone(super::lifecycle::window_gone);
     device::create(adapter, parameters, iid, out)
 }
 
@@ -26,7 +27,8 @@ extern "system" fn create_device(
 /// then the process ends as the console ends a title.
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    leowenya_loader::log_crash(&format!("leowenya: host GPU failure: {what}"));
+    leowenya_loader::log_crash(&format!("Leowenya: host GPU failure: {what}"));
+    super::gameinput::shutdown();
     const DXGI_ERROR_DEVICE_REMOVED: u32 = 0x887A_0005;
     // SAFETY: ends our own process.
     unsafe { TerminateProcess(GetCurrentProcess(), DXGI_ERROR_DEVICE_REMOVED) };
@@ -41,7 +43,11 @@ pub fn use_shader_cache(dir: std::path::PathBuf) {
     leowenya_gpu::shader_cache::use_shader_cache(dir);
 }
 
-pub use leowenya_gpu::pipeline::{enable_late_drawn, save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+pub use leowenya_gpu::pipeline::{save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+/// Offline shader cache warming helpers (`Leowenya prepare-shaders`).
+pub use leowenya_gpu::shader_cache::{
+    prepare_host_for_cache, stats as shader_cache_stats, warm_container,
+};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.
 pub use leowenya_gpu::shader_replace;
@@ -86,6 +92,3 @@ pub(crate) fn module() -> HleModule {
         ],
     }
 }
-
-/// Computes the experimental title-side HUD dimensions selected in settings.
-pub use leowenya_gpu::hud_layout::{enable_live, selected_edges, selected_virtual_size, set_active_virtual_size};

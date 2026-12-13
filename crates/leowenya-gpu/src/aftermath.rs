@@ -404,5 +404,5 @@ unsafe extern "C" fn on_debug_info(data: *const c_void, size: u32, _user: *mut c
 unsafe extern "C" fn on_description(add: AddDescription, _user: *mut c_void) {
     // SAFETY: the library's function, called on this thread before the
     // callback returns, as it asks.
-    unsafe { add(KEY_APPLICATION, c"leowenya".as_ptr()) };
+    unsafe { add(KEY_APPLICATION, c"Leowenya".as_ptr()) };
 }

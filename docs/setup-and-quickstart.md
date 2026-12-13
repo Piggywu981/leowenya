@@ -1,146 +1,127 @@
-# Setup, Quick Start & Save Migration Guide
+# Setup and quick start
 
-> **Important:** This repository contains **only** the open-source `larp.exe` compatibility layer (`GPL-3.0-or-later`). It contains **no** game files, assets, or proprietary SDK DLLs.
+This page is the short path from "I have a copy of the title" to "the launcher
+starts it". The upstream README has the long version with the benchmark numbers;
+this page only says what to do, in order, on the base this fork actually ships
+(Vodka v0.7.0, `ad61e45`).
 
----
+## 1. What you need
 
-## 1. Prerequisites & Folder Layout
+- **Windows 10/11 x64** on an **x86-64-v3** CPU (AVX2).
+- A **Direct3D 12** GPU and driver with enhanced barriers, Shader Model 6.6,
+  Resource Binding Tier 3 and 32-lane waves. Hardware ray tracing needs DXR.
+  NVIDIA RTX is the tested configuration; RDNA 2 and newer is experimental —
+  start with FSR and leave the NVIDIA features off. GPUs without mesh shaders
+  can show missing objects.
+- The **D3D12 Agility runtime** beside the executable (the launcher's
+  **Runtimes** page installs it, pinned by SHA-256).
+- Your own copy of the title. Nothing in this repository, and nothing in a
+  release ZIP, is a game file.
+- Free space: the cache grows to several gigabytes on first launch (pipeline
+  and shader caches), and the launcher refuses to install runtimes when the
+  target drive is nearly full.
 
-To run the game, you need **two things**:
-1. **Your unpacked game folder** containing `game_scarlett_master.exe`, the `.rpf` archives (`appdata0.rpf`, `common.rpf`, `levels.rpf`, etc.), and `data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes).
-2. **The full Larp runtime folder** (which includes `configure.cmd`, `series-s.cmd`, `series-x.cmd`, `options.ini`, `bin\dlss\`, `bin\fsr\`, `bin\shader-replace\`, and `bin\SDL3.dll`).
+## 2. Folder layout
 
-> [!WARNING]
-> **Do not run `larp.exe` in an empty folder!**
-> Downloading *only* `larp.exe` from GitHub Releases without the base Larp folder structure will fail immediately with:
-> `Error: no replacement shaders: none of these folders exists: ...\shader-replace`
-> Always extract the base Larp package first, then copy the enhanced `larp.exe` into `Larp\bin\larp.exe` (overwriting the existing file).
+Two supported layouts; both work, pick one and stay in it.
 
-Expected `Larp\` folder layout:
-```text
-Larp\
-├── configure.cmd
-├── series-s.cmd
-├── series-x.cmd
-├── options.ini
-├── controls.ini          (optional — see docs/controls.example.ini)
-├── game-dir.txt          (created by configure.cmd)
-├── mods\                 (optional — drop .dll / .asi trainers here)
-├── mfg\                  (optional — drop MFGUnlocker winmm.dll here)
-└── bin\
-    ├── larp.exe          <-- replace this with the Enhanced release binary
-    ├── launch.ps1
-    ├── SDL3.dll
-    ├── dlss\
-    ├── fsr\
-    └── shader-replace\
+```
+D:\Games\Leowenya\                 (portable: everything beside the exe)
+├── leowenya.exe
+├── leowenya-launcher.exe
+├── D3D12\                         Agility runtime
+├── dlss\ streamline\ fsr\ xess\ mfg\ latewarp\
+├── shaders\                       replacement DXIL
+├── data\                          saves, settings.ini, bindings.ini
+└── cache\                         pipeline + shader caches (safe to delete)
 ```
 
----
-
-## 2. Step-by-Step First Launch
-
-### Step 1 — Point Larp to your game folder
-Double-click **`configure.cmd`** inside your `Larp\` folder and select your unpacked game directory (the folder containing `game_scarlett_master.exe`). This writes `game-dir.txt`.
-
-### Step 2 — Apply the NVIDIA Shader Heap Fix (NVIDIA GPUs only)
-By default, NVIDIA's D3D12 driver limits the shader heap to **512 MiB**, which causes **`exit -2005270523` (`0x887A0005` Device Removed)** right after the loading screen.
-
-With the Enhanced `larp.exe`, you **do not** need NVIDIA Profile Inspector. Open **Windows PowerShell as Administrator** and run **one** line (replace the path with your actual `Larp\bin\larp.exe` path):
-
-- **For 12 GB+ VRAM cards** (RTX 3060 12GB, 3080 12GB, 3090, 4070+, 5070+, 5080, 5090):
-  ```powershell
-  & "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 2048
-  ```
-- **For 8–10 GB VRAM cards** (RTX 3060 Ti, 3070, 3070 Ti, 3080 10GB, 4060, 4060 Ti 8GB):
-  ```powershell
-  & "C:\path\to\Larp\bin\larp.exe" nv-profile --mb 1024
-  ```
-
-*(You can check the current setting anytime without admin rights using `& "C:\path\to\Larp\bin\larp.exe" nv-profile`.)*
-
-### Step 3 — Laptop / Dual-GPU Users: Force Dedicated GPU
-If your PC has both an Intel/AMD integrated GPU and a dedicated NVIDIA/AMD GPU, Windows may route `larp.exe` to the integrated GPU, causing **`exit -1073740791` (`WaterTarget`)** on startup:
-1. Open **Windows Settings > System > Display > Graphics**.
-2. Click **Add desktop app** and select `Larp\bin\larp.exe`.
-3. Set GPU preference to **High Performance** (your dedicated RTX / Radeon GPU).
-
-### Step 4 — Choose `series-s.cmd` or `series-x.cmd` by VRAM
-
-| GPU VRAM | Recommended Launcher | Recommended `options.ini` | Recommended `F10` Menu Settings |
-|---|---|---|---|
-| **16–32 GB** (RTX 4080/4090/5070 Ti/5080/5090, RX 7900/9070 XT) | `series-x.cmd` | `stream_budget = default` | DLSS/FSR Quality, Frame Gen 2x–4x, Reflex On |
-| **12 GB** (RTX 3060 12GB, 4070, 5070, RX 6700 XT / 9060 XT) | `series-s.cmd` *(or `series-x.cmd` w/ budget)* | `stream_budget = 3000` (if Series X) | DLSS/FSR Quality or Balanced, Frame Gen 2x |
-| **8–10 GB** (RTX 3070, 3070 Ti, 3080 10GB, 4060 Ti 8GB) | **`series-s.cmd`** | `stream_budget = 2500` | DLSS Quality or Balanced, Frame Gen 2x, Texture Detail Default/-1 |
-| **6 GB** (RTX 2060, 3060 Laptop, 4050 Laptop — *tight!*) | **`series-s.cmd`** | `stream_budget = 1500` | DLSS Performance, Texture Detail -2, close browsers/overlays |
-
-> [!NOTE]
-> **Do I always launch via `series-s.cmd` or `series-x.cmd`?**
-> Yes! Do **not** double-click `larp.exe` directly — `series-s.cmd` and `series-x.cmd` set `LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_DLSS_PATH`, and `LARP_FSR_PATH`. You can right-click `series-s.cmd` or `series-x.cmd` and click **Send to > Desktop (create shortcut)** for one-click launching.
->
-> **Prefer separate one-click launchers for KB+M, Xbox, and PlayStation gamepads?** See [docs/launchers/README.md](launchers/README.md) for pure-ASCII `.bat` templates with matching on-screen prompts (`keys` / `xbox` / `playstation` + DualSense adaptive triggers).
-
-### Step 5 — Wait for Shader Precompilation at Startup!
-On first launch (or after clearing `Larp\cache`), **all keyboard, mouse, and controller input is intentionally held** until the pipeline compilation counter at the top of the window reaches 100%. Once `play.log` prints:
-```text
-pipelines: every queued one is made, the title gets its input
 ```
-your controller, keyboard, and mouse will immediately work!
+%LOCALAPPDATA%\Leowenya\           (per-user: the default)
+├── data\                          saves, settings.ini, bindings.ini
+└── cache\                         pipeline + shader caches (safe to delete)
+```
 
----
+The per-user layout is the default. A `data` or `cache` folder beside
+`leowenya.exe` switches that half to portable, and the launcher notices on its
+first run. `leowenya.exe config` always prints the truth; `LEOWENYA_DATA_DIR`
+and `LEOWENYA_CACHE_DIR` override both. See
+[environment-variables.md](environment-variables.md) for the full table.
 
-## 3. Updating GPU Drivers or `larp.exe` (Clearing Shader Cache)
+Keep the launcher beside `leowenya.exe`. It also works from another folder, but
+then you have to point it at the executable once.
 
-Whenever you:
-- Update your **NVIDIA or AMD GPU driver**, OR
-- Update `larp.exe` to a version with shader translator fixes (such as the **AMD `amdxc64` crash fix**),
+## 3. First run with the launcher
 
-**delete the `Larp\cache` folder** before launching! Old cached DXIL/pipeline blobs will otherwise continue to be loaded and can cause stutters or repeat crashes. *(Deleting `Larp\cache` never touches your saves — saves live in `Larp\data`.)*
+1. Start `leowenya-launcher.exe`. If Windows complains about a missing **Edge
+   WebView2 Runtime**, install the Evergreen Runtime and reopen it — the
+   command-line path works without WebView2.
+2. **Play** page: choose the game folder (the one with
+   `game_scarlett_master.exe`), then choose `leowenya.exe` if the launcher did
+   not find it.
+3. **Runtimes** page: install **D3D12** (required), then **DLSS**,
+   **Streamline**, **MFG-Unlocker**, **FidelityFX** and **XeSS** for the
+   upscalers you intend to use. The launcher downloads from the official
+   upstream sources, verifies pinned SHA-256 digests and keeps the licence text
+   beside the DLLs. **Repair** re-checks the files, **Browse** points at a
+   folder you already have.
+4. **PC Setup** page: **Apply all recommended**. It fixes pagefile, the NVIDIA
+   shader-cache profile, which GPU runs the executable, hardware-accelerated GPU
+   scheduling, and it picks a graphics preset for your card's VRAM. The pagefile
+   and GPU-scheduling fixes ask for administrator approval and a restart.
+5. **Graphics**: pick the **Series S** preset on 8 GB cards, **Series X** on
+   11 GB and up, then choose an upscaler. Press **Play**.
 
----
+Portable settings: create an empty `Leowenya-portable.txt` beside
+`leowenya-launcher.exe` if you want the launcher's own configuration next to it
+instead of in `%APPDATA%`.
 
-## 4. Migrating Game Saves (Darner / VIctory / FoxHound ↔ Larp)
+## 4. First run without the launcher
 
-Saves are **100% compatible** across Darner, VIctory, FoxHound, and Larp because they all use the same Xbox save container format — **as long as you copy BOTH `saves` and `storage` into the exact folder level**:
+```powershell
+.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR
+$env:LEOWENYA_DLSS_PATH     = Join-Path $PWD 'dlss'
+$env:LEOWENYA_STREAMLINE_DIR = Join-Path $PWD 'streamline'
+$env:LEOWENYA_MFG_UNLOCKER   = Join-Path $PWD 'mfg\MFGUnlocker.dll'
+$env:LEOWENYA_FSR_PATH       = Join-Path $PWD 'fsr'
+$env:LEOWENYA_RESOLUTION     = '1920x1080'
+$env:LEOWENYA_FRAME_RATE     = '60'
+.\leowenya.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+```
 
-1. **Close the game completely.**
-2. Open your source save directory:
-   - **Darner:** `%LOCALAPPDATA%\darner\data\7952987A\`
-   - **VIctory / FoxHound:** `%LOCALAPPDATA%\victory\data\7952987A\`
-3. Copy **both** the **`saves`** folder and the **`storage`** folder.
-4. Paste them directly into **`Larp\data\7952987A\`** so the final paths are:
-   - `Larp\data\7952987A\saves\`
-   - `Larp\data\7952987A\storage\`
+`--console series-s` picks the Series S profile, `series-x` the Series X one
+(default). Drop `--execute` to load the title without starting it. Offline
+prewarm, if you want the first launch to be short:
 
-> [!IMPORTANT]
-> If you only copy `saves` without `storage`, or accidentally create an extra nested folder (`Larp\data\7952987A\7952987A\saves`), the game will treat the profile as empty, start from scratch, and overwrite it! Always keep a backup copy first.
+```powershell
+.\leowenya.exe prepare-shaders --prepare-mode fast --jobs 8
+```
 
----
+## 5. What the first launch does
 
-## 5. Using `larp` Inside AmericasLauncher (Optional)
+The first launch cooks what the title ships in console form and fills the
+pipeline caches; expect a long, CPU-bound first run and much shorter later ones.
+The cache is disposable: deleting `cache\` costs you that first run again, and
+nothing else. Do not delete `data\` — that is your saves and settings.
 
-Larp does not require an external launcher, but if you want to build and launch this fork from **AmericasLauncher** (credit to `u/xI_AM_AFRICAx`):
+## 6. Updating
 
-1. Close **AmericasLauncher**.
-2. Open `<AmericasLauncher>\Data\runners.json` in Notepad.
-3. Add a comma `,` after the last `}` entry before the closing `]`, and add:
-   ```json
-   {
-     "id": "larp",
-     "name": "Larp (Enhanced)",
-     "gitUrl": "https://github.com/gamingwithhomie/larp.git",
-     "dependencies": [
-       { "name": "Git", "wingetId": "Git.Git", "check": "command:git" },
-       { "name": "Visual Studio Build Tools (C++)", "wingetId": "Microsoft.VisualStudio.2022.BuildTools", "check": "vsbuildtools" },
-       { "name": "Rust (rustup)", "wingetId": "Rustlang.Rustup", "check": "command:rustup" }
-     ],
-     "buildCommands": [
-       "cargo build --release -p larp"
-     ],
-     "exe": "target\\release\\larp.exe",
-     "launchArgs": "run \"{gameExe}\" --execute",
-     "notes": "Community Enhanced Larp fork.",
-     "recommended": {}
-   }
-   ```
-4. Note that when launching outside `Larp\bin\`, you must also point `LARP_SHADER_REPLACE`, `LARP_DLSS_PATH`, and `LARP_FSR_PATH` to the folders from the Larp runtime package.
+This build does not self-update: the launcher's update path is disabled, so
+nothing is downloaded behind your back. To move to a newer build, replace
+`leowenya.exe`, the launcher and the `shaders\` folder, and keep `data\` and
+`cache\` (a new `leowenya.exe` invalidates the shader cache by itself).
+
+## 7. Building from source
+
+```powershell
+cargo build --release -p leowenya            # the runtime
+cargo build --release --manifest-path launcher\src-tauri\Cargo.toml
+cargo xtask policy                          # asset-policy gate
+cargo test --workspace                      # several minutes
+cargo check --workspace --features diagnostics
+.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR
+.\scripts\build-release.ps1                 # portable ZIP + installer into dist\
+```
+
+`scripts\check.ps1` runs the same gates in one go. Keep `data\` and `cache\`
+outside the checkout; the layer refuses a cache root inside it.

@@ -11,32 +11,19 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
-/// Asserts a struct's size and field offsets against the Xbox console ABI.
-#[cfg(test)]
-macro_rules! assert_layout {
-    ($t:ty, $size:expr, { $($field:ident: $offset:expr),* $(,)? }) => {{
-        assert_eq!(::core::mem::size_of::<$t>(), $size, "size of {}", stringify!($t));
-        $(
-            assert_eq!(
-                ::core::mem::offset_of!($t, $field),
-                $offset,
-                "{}.{}",
-                stringify!($t),
-                stringify!($field)
-            );
-        )*
-    }};
-}
-
 pub mod firstperson;
 mod host;
-pub mod mousehook;
 pub mod modules;
+pub mod mouselook;
+pub mod native_actions;
+pub mod population;
 mod registry;
 pub mod rainrange;
 pub mod runtime;
-pub mod mapmouse;
 pub mod settings;
+// Ported from larpcity/Leowenya v1.3.0 (#3179): rescues the title's spatial audio setup when the
+// default endpoint refuses it, which otherwise leaves the game silent.
+pub mod spatial_fallback;
 pub mod vehicle;
 
 pub use host::HostPolicy;
@@ -46,14 +33,17 @@ pub use leowenya_gpu::cardmem;
 pub use leowenya_gpu::cardzones;
 pub use leowenya_gpu::dlss;
 pub use leowenya_gpu::dlssfg;
+pub use leowenya_gpu::rr;
 pub use leowenya_gpu::ffx;
 pub use leowenya_gpu::fsr;
+pub use leowenya_gpu::xess;
+pub use leowenya_gpu::xefg;
 pub use leowenya_gpu::sharpen;
 pub use leowenya_gpu::console;
 pub use leowenya_gpu::copyback;
-pub use leowenya_gpu::cpus;
 pub use leowenya_gpu::descriptor::translate_as_host;
 pub use leowenya_gpu::reflex;
+pub use leowenya_gpu::nvprofile;
 pub use modules::xmem::alias_pool_pages;
 pub use leowenya_gpu::title_wc_heap;
 pub use leowenya_gpu::wcdemand;
@@ -67,10 +57,11 @@ pub use leowenya_gpu::tableslots;
 pub use leowenya_gpu::rootsize;
 pub use leowenya_gpu::pager;
 pub use leowenya_gpu::pieces;
-pub use leowenya_gpu::save_share;
 pub use leowenya_gpu::streamed;
 pub use leowenya_gpu::tablefill;
 pub use leowenya_gpu::texevents;
+pub use leowenya_gpu::fence::wait_on_address;
+pub use leowenya_gpu::list::thin_drain;
 pub use leowenya_gpu::wcheap;
 
 use leowenya_loader::{ImportResolver, Provenance, Resolution};
