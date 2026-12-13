@@ -52,6 +52,13 @@ checkout.
 `mods\` beside `leowenya.exe`, or a folder named by `LEOWENYA_MODS_DIR`;
 `LEOWENYA_NO_MODS=1` disables them for one run.
 
+**How do I install the Kerosene trainer menu?**
+Run `.\scripts\get-kerosene.ps1`: it downloads the pinned official release,
+verifies its SHA-256 and installs the loader beside `leowenya.exe` plus
+`mods\ViceHook.dll`, `mods\Kerosene.asi` and its data folder. Press **F4** in
+game for the menu. Kerosene is a third-party plugin — nothing of it is committed
+to this repository. See [mods-and-plugins.md](mods-and-plugins.md).
+
 **Does it upload anything?**
 No telemetry. The launcher only downloads the runtimes you ask it to install,
 from the official upstream sources, and verifies their pinned digests.
