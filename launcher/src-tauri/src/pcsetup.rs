@@ -469,7 +469,7 @@ fn check_game_files(game_dir: &Path) -> Check {
 /// Summary of files inside `shader-replace/` compared against Leowenya's own shipped list.
 #[derive(Debug, Default)]
 pub struct ShaderPackAudit {
-    pub Leowenya_files: usize,
+    pub leowenya_files: usize,
     pub foreign_files: Vec<PathBuf>,
     pub foreign_dxil: usize,
     pub has_victory_marker: bool,
@@ -502,7 +502,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
     // Dev checkouts pointing directly at `shaders/replace` contain `.hlsl` sources.
     if files.iter().any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("hlsl"))) {
         audit.is_source_tree = true;
-        audit.Leowenya_files = files.len();
+        audit.leowenya_files = files.len();
         return audit;
     }
     for path in files {
@@ -511,7 +511,7 @@ pub fn audit_shader_replace(dir: &Path) -> ShaderPackAudit {
         };
         let lower = name.to_ascii_lowercase();
         if SHIPPED_SHADERS.binary_search(&lower.as_str()).is_ok() {
-            audit.Leowenya_files += 1;
+            audit.leowenya_files += 1;
         } else {
             if lower == ".shader-pack-version" {
                 audit.has_victory_marker = true;
@@ -560,7 +560,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
         };
         return Check::new("shaders", title, status, detail).fix("Remove foreign shaders", false, false);
     }
-    if audit.Leowenya_files == 0 && !audit.is_source_tree {
+    if audit.leowenya_files == 0 && !audit.is_source_tree {
         return Check::new(
             "shaders",
             title,
@@ -572,7 +572,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
         "shaders",
         title,
         Status::Ok,
-        format!("Clean ({} Leowenya shader files, no foreign shader packs).", audit.Leowenya_files),
+        format!("Clean ({} Leowenya shader files, no foreign shader packs).", audit.leowenya_files),
     )
 }
 

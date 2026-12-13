@@ -527,9 +527,9 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if (paths.app_exe.as_os_str().is_empty() || !paths.app_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_Leowenya = dir.join("leowenya.exe");
-        if beside_Leowenya.is_file() {
-            paths.app_exe = beside_Leowenya;
+        let beside_leowenya = dir.join("leowenya.exe");
+        if beside_leowenya.is_file() {
+            paths.app_exe = beside_leowenya;
             return true;
         }
     }

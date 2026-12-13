@@ -29,6 +29,7 @@ pub struct UpdateInfo {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)] // kept for the update path, disabled in this build
 pub struct UpdateProgress {
     pub stage: String,
     pub message: String,

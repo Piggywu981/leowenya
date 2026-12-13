@@ -230,7 +230,7 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
 
 /// The `LEOWENYA_*` variables `prepare_command` sets (or leaves unset on purpose) from the
 /// launcher's settings. The settings page's own launch keys (`SETTINGS` entries with an `env`,
-/// such as `LEOWENYA_RESOLUTION`) are managed too, through [`is_managed_LEOWENYA_env`].
+/// such as `LEOWENYA_RESOLUTION`) are managed too, through [`is_managed_leowenya_env`].
 const MANAGED_LEOWENYA_ENV_KEYS: &[&str] = &[
     "LEOWENYA_LOG",
     "LEOWENYA_GAME_DIR",
@@ -272,7 +272,7 @@ const MANAGED_LEOWENYA_ENV_KEYS: &[&str] = &[
 /// A `LEOWENYA_*` variable (its name in upper case) the launcher owns: cleared before each launch
 /// so a value from an earlier run or the launcher's own environment cannot leak into this one.
 /// Any other `LEOWENYA_*` variable is a user's diagnostic or tuning override and passes through.
-fn is_managed_LEOWENYA_env(upper_name: &str) -> bool {
+fn is_managed_leowenya_env(upper_name: &str) -> bool {
     MANAGED_LEOWENYA_ENV_KEYS.contains(&upper_name)
         || SETTINGS
             .iter()
@@ -297,7 +297,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     // `LEOWENYA_PIPELINE_WORKERS` or `LEOWENYA_RT_FAST_TRACE` reach the game (#57, #66).
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
-        if is_managed_LEOWENYA_env(&name) {
+        if is_managed_leowenya_env(&name) {
             child.env_remove(key);
         }
     }
@@ -1166,11 +1166,11 @@ mod tests {
             assert!(literals.iter().any(|k| k == key), "{key} not found in prepare_command");
         }
         for key in &literals {
-            assert!(is_managed_LEOWENYA_env(key), "{key} is set by prepare_command but not managed");
+            assert!(is_managed_leowenya_env(key), "{key} is set by prepare_command but not managed");
         }
         for def in SETTINGS {
             if let Some(key) = def.env {
-                assert!(is_managed_LEOWENYA_env(&key.to_ascii_uppercase()), "SETTINGS env key {key} not managed");
+                assert!(is_managed_leowenya_env(&key.to_ascii_uppercase()), "SETTINGS env key {key} not managed");
             }
         }
 
@@ -1216,7 +1216,7 @@ mod tests {
             assert!(set.iter().any(|k| k == key), "{key} not set by the test launch");
         }
         for key in &set {
-            assert!(is_managed_LEOWENYA_env(key), "{key} is set by prepare_command but not managed");
+            assert!(is_managed_leowenya_env(key), "{key} is set by prepare_command but not managed");
         }
     }
 
@@ -1230,10 +1230,10 @@ mod tests {
             "LEOWENYA_SHADER_OPT",
             "LEOWENYA_NO_MODS",
         ] {
-            assert!(!is_managed_LEOWENYA_env(key), "{key} is a user override and must not be cleared");
+            assert!(!is_managed_leowenya_env(key), "{key} is a user override and must not be cleared");
         }
         // (a managed key matches whatever case the variable was set in)
-        assert!(is_managed_LEOWENYA_env("LEOWENYA_RESOLUTION"));
-        assert!(is_managed_LEOWENYA_env("LEOWENYA_CACHE_DIR"));
+        assert!(is_managed_leowenya_env("LEOWENYA_RESOLUTION"));
+        assert!(is_managed_leowenya_env("LEOWENYA_CACHE_DIR"));
     }
 }
