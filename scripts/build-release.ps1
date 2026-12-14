@@ -232,7 +232,7 @@ if ($SkipBuild) {
         CARGO_PROFILE_RELEASE_LTO = 'fat'
         CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
         LEOWENYA_BUILD_ID = $buildId
-    } { cargo build --release --locked -p Leowenya --target $targetTriple }
+    } { cargo build --release --locked -p leowenya --target $targetTriple }
 
     # Embed the web UI built above.
     Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
