@@ -155,6 +155,28 @@ if ($PSCmdlet.ShouldProcess($modsDir, "Install Kerosene $version mods")) {
     foreach ($asi in $otherAsi) {
         Write-Host "note: other plugin present, left alone: $($asi.FullName)"
     }
+    # 3) Hotkey preset, only when the user has no settings.ini yet. Kerosene picks its
+    #    key map by exe-name prefix (vodka*/larp*/...) and falls back to the VIctory map
+    #    against leowenya.exe: menu F7, clean F8, ghost F9, first person F5 — all keys the
+    #    layer itself uses (F5 on-foot, F6 cursor lock, F7 first person, F8 camera
+    #    auto-center, F9 perf panel, F10 settings menu). The Vodka map avoids them all.
+    $settingsIni = Join-Path $modsDir 'Kerosene\settings.ini'
+    if (-not (Test-Path -LiteralPath $settingsIni)) {
+        $preset = @'
+# Kerosene settings (preset by the leowenya installer; safe to edit while the game is closed)
+# Hotkeys remapped off the layer's own keys (F5 on-foot, F6 cursor lock, F7 first person,
+# F8 camera auto-center, F9 perf panel, F10 settings menu). Kerosene auto-detects the host
+# by exe name and falls back to the VIctory map against leowenya.exe (menu F7, clean F8,
+# ghost F9, first person F5) — every one of those collides here, hence this preset.
+menu_key=F4
+clean_key=F3
+ghost_key=F2
+noclip_key=F11
+first_person_key=F12
+'@
+        Set-Content -LiteralPath $settingsIni -Value $preset -Encoding utf8
+        Write-Host "hotkey preset -> $settingsIni (F4 menu, F3 clean recording, F2 ghost, F11 noclip, F12 first person)"
+    }
 }
 
 Write-Host ""

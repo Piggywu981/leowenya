@@ -67,25 +67,28 @@ installs its own SDL3 beside the executable.
 
 ### Menu keys
 
-Kerosene picks its key map by recognising the host ("flavour"): under Vodka
-(final build) the menu is **F4**; under VIctory it is **F7**. Against a renamed
-`LEOWENYA.exe` the recognition falls back to VIctory — `mods\ViceHook.log` says
-so at load (`v0.11.1-alpha ready (..., VIctory): F7 opens the menu`), verified
-2026-12-14. So on this build:
+Kerosene picks its key map by recognising the host ("flavour") from the
+executable's **file-name prefix**: `vodka*` gets the Vodka map (menu F4),
+`larp*` the larp map, anything else — including `leowenya.exe` — falls back to
+the VIctory map (`mods\ViceHook.log` confirms: `... VIctory): F7 opens the
+menu`). Every VIctory-map key collides with the layer's own (F7 first person,
+F8 camera auto-center, F9 perf panel, F5 on-foot), so the installer writes a
+preset `mods\Kerosene\settings.ini` (only when none exists yet) with the
+Vodka map, which avoids all of the layer's keys:
 
 | Action | Key |
 | --- | --- |
-| Menu | **F7** (Xbox pad: RB + d-pad left; PlayStation: R1 + left) |
-| Clean recording (hides the overlay) | F8 — note: the layer uses F8 for camera auto-center |
-| Ghost Observer | F9 — note: the layer uses F9 for its perf overlay |
+| Menu | **F4** (Xbox pad: RB + d-pad left; PlayStation: R1 + left) |
+| Clean recording (hides the overlay) | F3 |
+| Ghost Observer | F2 |
 | Noclip | F11 |
-| First Person | F5 — note: the layer uses F5 for the vehicle on-foot toggle |
+| First Person | F12 |
 
-If you would rather have the Vodka map (F4 menu), open the menu once and
-remap under **Settings → Hotkeys**; Kerosene saves the choice in
-`mods\Kerosene\settings.ini` and stops auto-detecting. Keys the layer itself
-uses (F5–F10) cannot be kept as hotkeys on this host either way — Kerosene
-says so itself when you try.
+The layer keeps F5 (on-foot), F6 (cursor lock), F7 (first person), F8 (camera
+auto-center), F9 (perf panel) and F10 (settings menu). Remap any Kerosene key
+in game under **Settings → Hotkeys**; the choice lands in the same
+`settings.ini`. Keys the layer itself uses cannot be kept as hotkeys either
+way — Kerosene says so itself when you try.
 
 ViceHook's own defaults are also live: <code>`</code> opens its console and
 **Insert** reloads plugins. Kerosene's full key set is remappable in
