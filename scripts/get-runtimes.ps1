@@ -167,6 +167,13 @@ function Get-VerificationError {
 function Save-UpstreamFile {
     param([string]$Uri, [string]$Path)
 
+    # Optional mirror prefix, same convention as the launcher and
+    # get-kerosene.ps1. Safe because every file is SHA-256 verified (and
+    # signed components Authenticode-checked) after download.
+    $mirror = $env:LEOWENYA_GITHUB_MIRROR
+    if ($mirror -and $mirror -ne 'off' -and $Uri -like 'https://github.com/*') {
+        $Uri = $mirror.TrimEnd('/') + '/' + $Uri
+    }
     if ($curl) {
         & $curl.Source --location --fail --silent --show-error --retry 2 --proto '=https' --proto-redir '=https' --output $Path $Uri
         if ($LASTEXITCODE -ne 0) { throw "Download failed for '$Uri' (curl exit $LASTEXITCODE)." }
