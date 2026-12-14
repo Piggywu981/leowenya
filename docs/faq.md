@@ -55,8 +55,10 @@ checkout.
 **How do I install the Kerosene trainer menu?**
 Run `.\scripts\get-kerosene.ps1`: it downloads the pinned official release,
 verifies its SHA-256 and installs the loader beside `leowenya.exe` plus
-`mods\ViceHook.dll`, `mods\Kerosene.asi` and its data folder. Press **F4** in
-game for the menu. Kerosene is a third-party plugin — nothing of it is committed
+`mods\ViceHook.dll`, `mods\Kerosene.asi` and its data folder. Press **F7** in
+game for the menu (Kerosene auto-detects the host flavour and falls back to the
+VIctory key map against the renamed executable; remap under Settings → Hotkeys
+if you want F4). Kerosene is a third-party plugin — nothing of it is committed
 to this repository. See [mods-and-plugins.md](mods-and-plugins.md).
 
 **Does it upload anything?**
