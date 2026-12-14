@@ -66,10 +66,10 @@ try {
     Set-FixtureFile '.git/info/exclude' (($baseline + '/dist/') -join "`n")
     foreach ($i in 1..7) { Set-FixtureFile "launcher/src-tauri/icons/icon-$i.png" 'draft' }
     Set-FixtureFile 'dist/Leowenya-Setup.exe' 'old installer'
-    Set-FixtureFile 'dist/Leowenya-win64.zip' 'old zip'
+    Set-FixtureFile 'dist/Leowenya-Portable.zip' 'old zip'
     Set-FixtureFile 'dist/Leowenya-win64/README.md' 'old folder'
     $setup = Join-Path $fixture 'dist\Leowenya-Setup.exe'
-    $zip = Join-Path $fixture 'dist\Leowenya-win64.zip'
+    $zip = Join-Path $fixture 'dist\Leowenya-Portable.zip'
     # A missing installer tool must be diagnosed before checking an absent
     # binary, even in a checkout whose name contains wildcard characters.
     $oldNsis = $env:MAKENSIS
@@ -120,7 +120,7 @@ try {
     }
     if (Test-Path -LiteralPath $setup) { throw 'Stale installer survived.' }
     $sums = [IO.File]::ReadAllText((Join-Path $fixture 'dist\SHA256SUMS.txt')).Trim()
-    if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  Leowenya-win64.zip") { throw 'Incorrect sums.' }
+    if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  Leowenya-Portable.zip") { throw 'Incorrect sums.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $scripts = @($archive.Entries.FullName -like 'linux/*')
@@ -130,6 +130,8 @@ try {
         if (Compare-Object $expected $shaders) {
             throw "Unexpected packaged shaders: $shaders"
         }
+        if ($archive.Entries.FullName -notcontains 'Leowenya-portable.txt') { throw 'Portable zip is missing Leowenya-portable.txt.' }
+        if ($archive.Entries.FullName -contains 'SDL3.dll') { throw 'Lean portable zip must not bundle runtimes.' }
         $reader = [IO.StreamReader]::new($archive.GetEntry($odName).Open())
         try {
             if ($reader.ReadToEnd() -ne ('2' * 32)) { throw 'Wrong Blackwell shader in ZIP.' }

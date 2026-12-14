@@ -8,6 +8,23 @@ third-party plugin installer (`scripts/get-kerosene.ps1`), and the docs
 rewritten for this base. Earlier per-item grafts were rolled back. The notes
 below are the upstream 0.7.0 feature set this builds on.
 
+Launcher additions on this base:
+
+- New **Trainer** page for the Kerosene modifier: per-file SHA-256 status,
+  enable/disable without deleting user files (disabled files park in
+  `.leowenya-trainer-disabled\`; conflicts back up to `Kerosene-backup\`),
+  and one-click update to the pinned build. The same pinned, hash-verified
+  download path as the Runtimes page is reused, and no third-party binary
+  is added to the repository.
+- Distribution is now explicit: `Leowenya-Setup.exe` always ships the lean
+  base payload, while `Leowenya-Portable.zip` (renamed from
+  `Leowenya-win64.zip`) carries `Leowenya-portable.txt` beside
+  `Leowenya-launcher.exe`. Unzip and double-click the launcher: `Leowenya.exe`
+  is found beside it and settings/data/cache stay in the folder. The
+  launcher now honours the documented marker file. `build-release.ps1
+  -BundledPortable` additionally fills the Portable zip with the verified
+  runtime set and the trainer, stashed disabled.
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher

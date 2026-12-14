@@ -24,9 +24,9 @@ Leowenya (by **skuza**) is a high-performance standalone Windows x64 fork of `Le
 
 For a per-user Windows installation, download `Leowenya-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\Leowenya-Setup.exe` before running it. Choose a dedicated Leowenya folder.
 
-For a portable installation, download `Leowenya-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\Leowenya-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
+For a portable installation, download `Leowenya-Portable.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\Leowenya-Portable.zip`, then extract the ZIP to a writable folder outside your game directory. Double-click `Leowenya-launcher.exe` in the extracted folder: `Leowenya.exe` sits beside it, so no executable path needs configuring by hand. Builds made with `-BundledPortable` also carry the verified runtime set and the Kerosene trainer (parked disabled; enable it on the launcher's Trainer page).
 
-To keep launcher settings beside the executable, create an empty file named `Leowenya-portable.txt` next to `Leowenya-launcher.exe` before first launch. Existing saves and settings stay where they are.
+To keep launcher settings beside the executable, keep the `Leowenya-portable.txt` marker file included in the ZIP next to `Leowenya-launcher.exe` (in a Setup install, create the empty file yourself before first launch). Existing saves and settings stay where they are.
 
 New installations follow the Windows display language. Choose **Settings → Game & Paths → Launcher Language** to switch languages or return to **System Default**. This setting only changes the launcher. The game has its own text and subtitle setting.
 
@@ -250,7 +250,7 @@ To package a clean checkout, run the release script. For a local test build with
 .\scripts\build-release.ps1
 ```
 
-The script builds `Leowenya.exe` with `-C target-cpu=x86-64-v3` and bundles it with `Leowenya-launcher.exe` and the replacement shaders. It writes the portable folder, ZIP, installer and checksums under `dist\`. Use `-SkipInstaller` for a portable build. This also removes any previous installer from `dist\`. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `Leowenya.exe` with `-C target-cpu=x86-64-v3` and bundles it with `Leowenya-launcher.exe` and the replacement shaders. It writes the Portable folder and ZIP, the Setup installer and checksums under `dist\`. Use `-SkipInstaller` for a Portable-only build. This also removes any previous installer from `dist\`. Use `-BundledPortable` to fill the Portable ZIP with the verified runtime set plus the pinned Kerosene trainer (downloaded at build time and SHA-256 verified; the Setup installer always stays lean). Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
 
 ## License and credits
 

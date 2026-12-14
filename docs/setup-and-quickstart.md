@@ -72,8 +72,9 @@ then you have to point it at the executable once.
 5. **Graphics**: pick the **Series S** preset on 8 GB cards, **Series X** on
    11 GB and up, then choose an upscaler. Press **Play**.
 
-Portable settings: create an empty `Leowenya-portable.txt` beside
-`leowenya-launcher.exe` if you want the launcher's own configuration next to it
+Portable settings: the Portable ZIP already contains `Leowenya-portable.txt`
+beside `Leowenya-launcher.exe`; in a Setup install you can create the empty
+file yourself if you want the launcher's own configuration next to it
 instead of in `%APPDATA%`.
 
 ## 4. First run without the launcher

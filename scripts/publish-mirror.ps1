@@ -4,7 +4,7 @@ Copies a GitHub release of Leowenya to the git.gtahub.st mirror (Forgejo), which
 
 .DESCRIPTION
 Pushes main and all tags to https://git.gtahub.st/skuza/Leowenya, creates the release for -Tag with the
-GitHub release's title and notes (unless it exists), and uploads Leowenya-win64.zip and SHA256SUMS.txt
+GitHub release's title and notes (unless it exists), and uploads Leowenya-Portable.zip and SHA256SUMS.txt
 from -Dist. The SHA-256 of the zip is checked against SHA256SUMS.txt before anything is uploaded.
 
 The token is read from the file named by -TokenFile or from $env:GTAHUB_TOKEN. It needs the scopes
@@ -29,7 +29,7 @@ $headers = @{ Authorization = "token $token" }
 $api = "https://git.gtahub.st/api/v1/repos/$Owner/$Repo"
 $root = Split-Path -Parent $PSScriptRoot
 
-$zip = Join-Path $Dist 'Leowenya-win64.zip'
+$zip = Join-Path $Dist 'Leowenya-Portable.zip'
 $setup = Join-Path $Dist 'Leowenya-Setup.exe'
 $sums = Join-Path $Dist 'SHA256SUMS.txt'
 foreach ($f in $zip, $sums) { if (-not (Test-Path -LiteralPath $f)) { throw "Missing $f" } }

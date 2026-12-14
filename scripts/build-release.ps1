@@ -15,7 +15,13 @@ The launcher is built into <TargetDir>\launcher.
 Packages existing builds. Both must carry a build ID of the current commit, from the same run
 of this script.
 .PARAMETER SkipInstaller
-Builds only the portable package and removes any previous installer from dist.
+Builds only the Portable zip and removes any previous installer from dist.
+.PARAMETER BundledPortable
+Fills the Portable zip with the verified runtime set (scripts\get-runtimes.ps1 defaults) and the
+pinned Kerosene trainer (scripts\get-kerosene.ps1), stashed disabled in
+.leowenya-trainer-disabled\ so the Trainer page can enable it offline. Needs network access to
+the pinned downloads; the Setup installer always stays lean and is built before bundling.
+Without this switch the Portable zip is the lean base payload plus Leowenya-portable.txt.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .EXAMPLE
@@ -26,6 +32,7 @@ param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
+    [switch]$BundledPortable,
     [switch]$AllowDirty,
     [switch]$Help
 )
@@ -312,7 +319,7 @@ foreach ($source in $sources) {
 }
 
 $package = 'Leowenya-win64'
-$zipName = "$package.zip"
+$zipName = 'Leowenya-Portable.zip'
 $setupName = 'Leowenya-Setup.exe'
 $dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
@@ -320,7 +327,7 @@ $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part
 $payload = Join-Path $stage $package
 $backup = Join-Path $stage 'previous'
 
-$rootFiles = @('Leowenya.exe', 'Leowenya-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
+$rootFiles = @('Leowenya.exe', 'Leowenya-launcher.exe', 'Leowenya-portable.txt', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
     'linux' = '^((setup|run|common)\.sh|README\.md)$'
     'scripts' = '^get-runtimes\.ps1$'
@@ -352,6 +359,8 @@ if (Test-Path -LiteralPath $release) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Move '$($item.FullName)' out of the release folder before rebuilding."
         }
+        # A previous -BundledPortable folder legitimately holds runtimes and trainer files.
+        if ($BundledPortable) { continue }
         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
             foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
                 if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'nvidia-od' -and
@@ -392,51 +401,21 @@ try {
         Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
     }
 
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = Join-Path $stage $zipName
-    $entryNames = @('Leowenya.exe', 'Leowenya-launcher.exe') + @($copies.Keys) +
-        @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
-    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($entryName in $entryNames) {
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $archive, (Join-Path $payload $entryName), $entryName, [IO.Compression.CompressionLevel]::Optimal)
-        }
-    } finally {
-        $archive.Dispose()
-    }
-
-    # Check what was zipped, not only what was built: every file present, both programs this build.
-    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
-    try {
-        $entries = @{}
-        foreach ($entry in $archive.Entries) { $entries[$entry.FullName] = $entry }
-        $missing = @($entryNames | Where-Object { -not $entries.ContainsKey($_) })
-        if ($missing) { throw "The zip is missing: $($missing -join ', ')." }
-        foreach ($name in @('Leowenya.exe', 'Leowenya-launcher.exe')) {
-            $memory = New-Object IO.MemoryStream
-            $stream = $entries[$name].Open()
-            try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
-            Assert-BuildId "zipped $name" $memory.ToArray() $buildId
-        }
-    } finally {
-        $archive.Dispose()
-    }
-
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     $sumLines = New-Object System.Collections.Generic.List[string]
-    $sumLines.Add("$hash  $zipName")
+    $baseEntryNames = @('Leowenya.exe', 'Leowenya-launcher.exe') + @($copies.Keys) +
+        @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
 
+    # Setup first: the installer always ships the lean base payload, even when
+    # the Portable zip below is filled with runtimes and the trainer. The
+    # uninstaller list derives from this allowlist; user scripts and custom
+    # replacements can share the same directories and must survive uninstall.
     $setup = $null
     if ($makensis) {
         $nsi = Join-Path $PSScriptRoot 'Leowenya-setup.nsi'
         $icon = Join-Path $launcherDir 'src-tauri\icons\icon.ico'
         $setup = Join-Path $stage $setupName
-        # Derive the uninstaller from the ZIP allowlist. User scripts and
-        # custom replacements can share the same directories.
         $uninstallFiles = Join-Path $stage 'uninstall-files.nsh'
-        $deletes = foreach ($entryName in $entryNames) {
+        $deletes = foreach ($entryName in $baseEntryNames) {
             if ($entryName -notmatch '^[a-zA-Z0-9_./-]+$' -or $entryName.Contains('..')) {
                 throw "Unexpected package name: $entryName"
             }
@@ -456,6 +435,83 @@ try {
         $sumLines.Add("$setupHash  $setupName")
     }
 
+    # Portable: unzip and double-click Leowenya-launcher.exe. The marker file
+    # tells the launcher to keep its data here, beside the executables, and
+    # Leowenya.exe sits beside it, so no exe path needs configuring by hand.
+    $markerText = @'
+Leowenya portable package
+========================
+
+Double-click Leowenya-launcher.exe to run. Leowenya.exe sits beside it, so
+no executable path has to be configured by hand.
+
+This marker file (Leowenya-portable.txt) tells the launcher to keep its
+settings, data and cache in this folder (data\ and cache\) instead of
+%LOCALAPPDATA%\leowenya. Delete this file to use the per-user locations.
+
+The Kerosene trainer, when bundled, is parked in
+.leowenya-trainer-disabled\ and can be enabled from the launcher's
+Trainer page without downloading anything.
+'@
+    if ($BundledPortable) {
+        $portablePayload = Join-Path $stage 'portable'
+        Copy-Item -LiteralPath $payload -Destination $portablePayload -Recurse -Force
+        & (Join-Path $repo 'scripts\get-runtimes.ps1') -Destination $portablePayload
+        & (Join-Path $repo 'scripts\get-kerosene.ps1') -Destination $portablePayload
+        $stash = Join-Path $portablePayload '.leowenya-trainer-disabled'
+        New-Item -ItemType Directory -Path (Join-Path $stash 'mods') -Force | Out-Null
+        Move-Item -LiteralPath (Join-Path $portablePayload 'xinput1_4.dll') -Destination (Join-Path $stash 'xinput1_4.dll')
+        foreach ($name in @('ViceHook.dll', 'Kerosene.asi', 'Kerosene')) {
+            $source = Join-Path $portablePayload "mods\$name"
+            if (Test-Path -LiteralPath $source) {
+                Move-Item -LiteralPath $source -Destination (Join-Path $stash "mods\$name")
+            }
+        }
+        $modsDir = Join-Path $portablePayload 'mods'
+        if ((Test-Path -LiteralPath $modsDir) -and -not (Get-ChildItem -LiteralPath $modsDir -Force)) {
+            Remove-Item -LiteralPath $modsDir -Force
+        }
+    } else {
+        $portablePayload = $payload
+    }
+    Set-Content -LiteralPath (Join-Path $portablePayload 'Leowenya-portable.txt') -Value $markerText -Encoding ascii
+
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = Join-Path $stage $zipName
+    $portableEntryNames = @(Get-ChildItem -LiteralPath $portablePayload -Recurse -File | ForEach-Object {
+        $_.FullName.Substring($portablePayload.Length + 1).Replace('\', '/')
+    } | Sort-Object)
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($entryName in $portableEntryNames) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, (Join-Path $portablePayload $entryName), $entryName, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    # Check what was zipped, not only what was built: every file present, both programs this build.
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entries = @{}
+        foreach ($entry in $archive.Entries) { $entries[$entry.FullName] = $entry }
+        $missing = @($portableEntryNames | Where-Object { -not $entries.ContainsKey($_) })
+        if ($missing) { throw "The zip is missing: $($missing -join ', ')." }
+        foreach ($name in @('Leowenya.exe', 'Leowenya-launcher.exe')) {
+            $memory = New-Object IO.MemoryStream
+            $stream = $entries[$name].Open()
+            try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+            Assert-BuildId "zipped $name" $memory.ToArray() $buildId
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+    $sumLines.Add("$hash  $zipName")
+
     $sums = Join-Path $stage 'SHA256SUMS.txt'
     Set-Content -LiteralPath $sums -Value $sumLines -Encoding ascii
 
@@ -464,7 +520,7 @@ try {
         # A locked old installer must stop a portable-only release before the new
         # folder or zip appears. File.Delete is a no-op when no installer exists.
         if ($SkipInstaller) { [IO.File]::Delete((Join-Path $dist $setupName)) }
-        [IO.Directory]::Move($payload, $release)
+        [IO.Directory]::Move($portablePayload, $release)
     } catch {
         if (Test-Path -LiteralPath $backup) { [IO.Directory]::Move($backup, $release) }
         throw
