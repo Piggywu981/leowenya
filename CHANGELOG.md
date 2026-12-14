@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0 - 2026-12-14
+
+First Leowenya release on the Vodka v0.7.0 base: whole-tree import renamed
+larp -> leowenya, with the adapted Tauri launcher graft kept, a pinned
+third-party plugin installer (`scripts/get-kerosene.ps1`), and the docs
+rewritten for this base. Earlier per-item grafts were rolled back. The notes
+below are the upstream 0.7.0 feature set this builds on.
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher
