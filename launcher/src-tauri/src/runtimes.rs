@@ -13,8 +13,8 @@ use tauri::{AppHandle, Emitter};
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
-const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
-const MAX_MEMBER: u64 = 192 * 1024 * 1024;
+pub(crate) const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_MEMBER: u64 = 192 * 1024 * 1024;
 
 struct Member {
     name: &'static str,
@@ -320,17 +320,17 @@ pub struct Status {
 
 #[derive(Clone, Serialize)]
 struct Progress<'a> {
-    id: &'static str,
+    id: &'a str,
     message: &'a str,
     bytes: u64,
     total: Option<u64>,
 }
 
-fn progress(app: &AppHandle, package: &Package, message: &str, bytes: u64, total: Option<u64>) {
+fn progress(app: &AppHandle, id: &str, message: &str, bytes: u64, total: Option<u64>) {
     let _ = app.emit(
         "runtime-progress",
         Progress {
-            id: package.id,
+            id,
             message,
             bytes,
             total,
@@ -338,7 +338,7 @@ fn progress(app: &AppHandle, package: &Package, message: &str, bytes: u64, total
     );
 }
 
-fn hash(source: impl Read) -> Result<String> {
+pub(crate) fn hash(source: impl Read) -> Result<String> {
     let mut hash = Sha256::new();
     std::io::copy(&mut source.take(MAX_DOWNLOAD + 1), &mut hash).and_then(|bytes| {
         if bytes > MAX_DOWNLOAD {
@@ -350,7 +350,7 @@ fn hash(source: impl Read) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn verify(actual: &str, expected: &str, file: &str) -> Result<()> {
+pub(crate) fn verify(actual: &str, expected: &str, file: &str) -> Result<()> {
     ensure!(
         actual.eq_ignore_ascii_case(expected),
         "SHA-256 mismatch for {file}. Expected {expected}, received {actual}"
@@ -435,13 +435,13 @@ fn mirrored(url: &str) -> String {
     format!("{prefix}{url}")
 }
 
-fn download(
+pub(crate) fn download(
     app: &AppHandle,
     client: &Client,
-    package: &Package,
     dir: &Path,
     url: &str,
     name: &str,
+    id: &str,
 ) -> Result<NamedTempFile> {
     let mut response = client
         .get(mirrored(url))
@@ -458,7 +458,7 @@ fn download(
     let mut buffer = vec![0u8; 128 * 1024];
     let mut bytes = 0;
     let mut last = Instant::now();
-    progress(app, package, name, 0, total);
+    progress(app, id, name, 0, total);
     loop {
         let read = response.read(&mut buffer)?;
         if read == 0 {
@@ -471,11 +471,11 @@ fn download(
         );
         file.write_all(&buffer[..read])?;
         if last.elapsed() >= Duration::from_millis(100) {
-            progress(app, package, name, bytes, total);
+            progress(app, id, name, bytes, total);
             last = Instant::now();
         }
     }
-    progress(app, package, name, bytes, total);
+    progress(app, id, name, bytes, total);
     file.seek(SeekFrom::Start(0))?;
     Ok(file)
 }
@@ -552,12 +552,12 @@ fn install_one(
             let file = download(
                 app,
                 client,
-                package,
                 &dir,
                 url,
                 "Downloading official archive",
+                package.id,
             )?;
-            progress(app, package, "Verifying archive files", 0, None);
+            progress(app, package.id, "Verifying archive files", 0, None);
             extract(file, &dir, package.members, pin)?
         }
         Source::Files { base } => {
@@ -568,27 +568,31 @@ fn install_one(
                 let file = download(
                     app,
                     client,
-                    package,
                     &dir,
                     &format!("{base}/{}", member.name),
                     member.name,
+                    package.id,
                 )?;
                 staged.push((member, stage(file, &dir, member)?));
             }
             staged
         }
     };
-    progress(app, package, "Installing verified files", 0, None);
+    progress(app, package.id, "Installing verified files", 0, None);
     commit(&dir, staged)
 }
 
-pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
-    let client = Client::builder()
+pub(crate) fn http_client() -> Result<Client> {
+    Ok(Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(900))
         .user_agent("Leowenya Launcher/0.1")
-        .build()?;
+        .build()?)
+}
+
+pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
+    let client = http_client()?;
     if let Some(id) = id {
         let package = lookup(id)?;
         let current = status(root, package);
@@ -621,7 +625,7 @@ pub fn import(app: &AppHandle, root: &Path, id: &str, files: &[PathBuf]) -> Resu
             .file_name()
             .context("Missing file name")?
             .to_string_lossy();
-        progress(app, package, &format!("Verifying {display}"), 0, None);
+        progress(app, package.id, &format!("Verifying {display}"), 0, None);
         let mut source = File::open(file).with_context(|| format!("Opening {}", file.display()))?;
         let actual = hash(&mut source)?;
         source.seek(SeekFrom::Start(0))?;

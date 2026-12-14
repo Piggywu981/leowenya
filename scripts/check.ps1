@@ -43,7 +43,7 @@ try {
             '-p', 'leowenya-deflate', '-p', 'leowenya-opus',
             '-p', 'leowenya-gpu', '-p', 'leowenya-shader', '-p', 'leowenya-hle', '-p', 'leowenya-game', '-p', 'leowenya-ultrawide'
         )
-        Invoke-Check $cargo @('test', '--locked', '-p', 'Leowenya')
+        Invoke-Check $cargo @('test', '--locked', '-p', 'leowenya')
     }
 
     if ($Scope -ne 'Runtime') {

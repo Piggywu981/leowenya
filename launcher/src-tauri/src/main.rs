@@ -7,6 +7,7 @@ mod pcsetup;
 mod process;
 mod runtimes;
 mod settings;
+mod trainer;
 mod updater;
 
 use std::{
@@ -209,6 +210,67 @@ async fn import_runtime(
 }
 
 #[tauri::command]
+async fn trainer_status(app_exe: PathBuf) -> Reply<trainer::Status> {
+    async_runtime::spawn_blocking(move || {
+        let root = process::runtime_dir(&app_exe).ok();
+        trainer::status(root.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+fn trainer_operation(
+    app: &AppHandle,
+    state: &Launcher,
+    exe: &Path,
+    action: impl FnOnce(&AppHandle, &Path) -> Result<trainer::Status>,
+) -> Result<trainer::Status> {
+    let _operation = state
+        .operations
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("An installation is already in progress"))?;
+    ensure!(
+        !state.runner.busy(),
+        "Stop the current leowenya operation before changing the trainer"
+    );
+    let root = process::runtime_dir(exe)?;
+    action(app, &root)
+}
+
+#[tauri::command]
+async fn trainer_set_enabled(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    app_exe: PathBuf,
+    enabled: bool,
+) -> Reply<trainer::Status> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(trainer_operation(&app, &state, &app_exe, |app, root| {
+            trainer::set_enabled(app, root, enabled)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn trainer_update(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    app_exe: PathBuf,
+) -> Reply<trainer::Status> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(trainer_operation(&app, &state, &app_exe, |app, root| {
+            trainer::update(app, root)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn check_update() -> Reply<updater::UpdateInfo> {
     async_runtime::spawn_blocking(|| reply(updater::check()))
         .await
@@ -331,7 +393,10 @@ fn main() {
             let portable = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_owned))
-                .filter(|dir| dir.join("launcher-config.json").is_file());
+                .filter(|dir| {
+                    dir.join("Leowenya-portable.txt").is_file()
+                        || dir.join("launcher-config.json").is_file()
+                });
             let base = if let Some(dir) = portable {
                 dir
             } else if user_data.is_dir() {
@@ -373,6 +438,9 @@ fn main() {
             runtime_status,
             install_runtimes,
             import_runtime,
+            trainer_status,
+            trainer_set_enabled,
+            trainer_update,
             check_update,
             install_update,
             open_logs,

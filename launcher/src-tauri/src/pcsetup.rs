@@ -533,7 +533,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "Missing shader-replace folder next to leowenya.exe. Extract the full Leowenya-win64.zip archive (including shader-replace) into one folder.",
+            "Missing shader-replace folder next to leowenya.exe. Extract the full Leowenya-Portable.zip archive (including shader-replace) into one folder.",
         );
     };
     let audit = audit_shader_replace(&dir);
@@ -565,7 +565,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "The shader-replace folder has no Leowenya shader files. Re-extract shader-replace from Leowenya-win64.zip.",
+            "The shader-replace folder has no Leowenya shader files. Re-extract shader-replace from Leowenya-Portable.zip.",
         );
     }
     Check::new(
@@ -787,10 +787,15 @@ fn story_slots(saves: &Path) -> (usize, u64) {
 /// launchers keep beside `larp.exe` under `%LOCALAPPDATA%` (two levels), and
 /// `extra` (a folder the user picked). Leowenya's own `current` is left out.
 pub fn find_saves(current: &Path, extra: Option<&Path>) -> Vec<SaveSource> {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    find_saves_in(current, extra, local.as_deref())
+}
+
+fn find_saves_in(current: &Path, extra: Option<&Path>, local: Option<&Path>) -> Vec<SaveSource> {
     let mut candidates: Vec<(PathBuf, String)> = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+    if let Some(local) = local {
         candidates.push((local.join("larp").join("data"), "LarpCity (AppData)".into()));
-        for entry in fs::read_dir(&local).into_iter().flatten().flatten() {
+        for entry in fs::read_dir(local).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             if !(name.contains("larp") || name.contains("americas") || name.contains("gta")) {
                 continue;
@@ -927,7 +932,8 @@ mod tests {
         let own = Leowenya.join(TITLE).join("saves").join("old");
         fs::create_dir_all(&own).unwrap();
 
-        let found = find_saves(&Leowenya, Some(&larp));
+        // No AppData scan: the developer machine's real saves must not leak in.
+        let found = find_saves_in(&Leowenya, Some(&larp), None);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].slots, 1);
 

@@ -74,6 +74,8 @@ import type {
   SprintMode,
   StoredLogLine,
   Tab,
+  TrainerProgress,
+  TrainerStatus,
   UpdateInfo,
   UpdateProgress,
   Values,
@@ -87,6 +89,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
+  { id: 'Trainer', label: 'Trainer', icon: icons.trainer },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
 
@@ -143,6 +146,11 @@ let updateDismissed = false
 let packages: Package[] = []
 let runtimesChecked = false
 let runtimeRequest = 0
+let trainer: TrainerStatus | undefined
+let trainerBusy = false
+let trainerLoading = false
+let trainerProgress: TrainerProgress | undefined
+let trainerRequest = 0
 let settingsRequest = 0
 let configQueue: Promise<void> = Promise.resolve()
 let settingsQueue: Promise<void> = Promise.resolve()
@@ -676,6 +684,10 @@ function getTopbarSubtitle(): string {
         ? `${verified} / ${packages.length} verified · SHA-256`
         : 'Signed runtimes & MFG-Unlocker'
     }
+    case 'Trainer':
+      return trainer
+        ? `Kerosene ${trainer.version} · SHA-256 verified`
+        : 'Kerosene trainer · enable, disable and update';
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -2819,6 +2831,210 @@ function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccen
  * Main View Renderer
  * ============================================================================ */
 
+function renderTrainer(): string {
+  const root = larpRootDir()
+  const state = trainer?.state ?? 'unconfigured'
+  const canAct = !!config.paths.appExe && !trainerBusy && !isBusyProcess()
+  const pill =
+    state === 'on'
+      ? { dot: 'ok', text: 'Trainer On' }
+      : state === 'off'
+        ? { dot: 'warn', text: 'Trainer Off' }
+        : state === 'partial'
+          ? { dot: 'warn', text: 'Trainer Partial' }
+          : state === 'missing'
+            ? { dot: 'hollow', text: 'Trainer Not Installed' }
+            : { dot: 'hollow', text: 'Configure Leowenya.exe First' }
+
+  const rows = [
+    {
+      title: 'Trainer Loader (Kerosene)',
+      folder: '.\\',
+      detail: 'xinput1_4.dll beside Leowenya.exe loads the trainer when the game starts.',
+      present: trainer?.loaderPresent,
+      verified: trainer?.loaderVerified,
+    },
+    {
+      title: 'ViceHook Loader',
+      folder: 'mods\\',
+      detail: 'mods\\ViceHook.dll — the plugin host the trainer runs through.',
+      present: trainer?.vicehookPresent,
+      verified: trainer?.vicehookVerified,
+    },
+    {
+      title: 'Kerosene Trainer Plugin',
+      folder: 'mods\\',
+      detail: `Kerosene v${trainer?.version ?? '—'} — menu F4, clean recording F3, ghost F2, noclip F11, first person F12.`,
+      present: trainer?.asiPresent,
+      verified: trainer?.asiVerified,
+    },
+    {
+      title: 'Trainer Data (mods\\Kerosene)',
+      folder: 'mods\\Kerosene\\',
+      detail: 'Locales, locations and your settings.ini travel with the folder when the trainer is toggled.',
+      present: trainer?.modsPresent,
+      verified: trainer?.modsPresent ? true : false,
+    },
+  ]
+
+  const listHtml = config.paths.appExe
+    ? rows
+        .map(row => {
+          const status = row.verified ? 'Verified' : row.present ? 'Installed' : 'Missing'
+          const dotCls = status === 'Verified' ? 'ok' : status === 'Installed' ? 'warn' : 'hollow'
+          return `
+            <article class="runtime-row">
+              <div class="runtime-info">
+                <div class="runtime-title-line">
+                  <span class="dot ${dotCls}"></span>
+                  <h2 class="runtime-title">${esc(row.title)}</h2>
+                  <span class="runtime-folder-tag">${esc(row.folder)}</span>
+                </div>
+                <p class="runtime-detail">${esc(row.detail)}</p>
+              </div>
+              <div class="runtime-actions">
+                <span class="verify-badge" data-status="${status}">${renderRuntimeBadgeHtml(status)}</span>
+              </div>
+            </article>`
+        })
+        .join('')
+    : `<div class="empty-state">${trainerLoading ? 'Checking trainer files…' : 'Configure leowenya.exe first to manage the trainer.'}</div>`
+
+  const updateLabel =
+    state === 'missing' || !trainer
+      ? 'Install Trainer'
+      : trainer.updateAvailable
+        ? 'Update Trainer'
+        : 'Reinstall Trainer'
+
+  return `
+    <div class="runtimes-stack">
+      <section class="runtimes-header-bar">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">Kerosene Trainer</span>
+            <span class="readiness-pill">
+              <span class="dot ${pill.dot}"></span>
+              <span>${esc(pill.text)}</span>
+            </span>
+            ${trainer ? `<span class="runtime-folder-tag">v${esc(trainer.version)} pinned</span>` : ''}
+          </div>
+          <div class="runtimes-dir">
+            <span class="runtimes-dir-text" title="${esc(root || 'Not configured')}">${esc(root || 'Configure leowenya.exe to set trainer directory')}</span>
+            ${root ? `<button type="button" class="btn sm icon-only ghost" data-action="copy-runtime-dir" title="Copy trainer folder path" aria-label="Copy trainer folder path">${icons.copy}</button>` : ''}
+          </div>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn sm" data-action="refresh-trainer"${trainerLoading ? ' disabled' : ''}>
+            ${icons.refresh}<span>Recheck</span>
+          </button>
+          <button type="button" class="btn sm" data-open-runtime-folder="" ${!root ? 'disabled' : ''}>
+            ${icons.folder}<span>Open Folder</span>
+          </button>
+          ${
+            state === 'on'
+              ? `<button type="button" class="btn" data-action="trainer-disable"${canAct ? '' : ' disabled'}>${icons.stop}<span>Disable Trainer</span></button>`
+              : `<button type="button" class="btn primary" data-action="trainer-enable"${canAct ? '' : ' disabled'}>${icons.play}<span>Enable Trainer</span></button>`
+          }
+          <button type="button" class="btn primary" data-action="trainer-update"${canAct ? '' : ' disabled'}>
+            ${icons.download}<span>${updateLabel}</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" id="trainer-list" aria-label="Kerosene trainer files">
+        ${listHtml}
+        <p class="runtime-detail">Disabling keeps every file in .leowenya-trainer-disabled beside Leowenya.exe — nothing is deleted, and overwritten files are preserved under Kerosene-backup. Stop the game before toggling or updating.</p>
+        <p class="runtime-detail">Logs: mods\\ViceHookLoader.log and mods\\ViceHook.log. Settings: mods\\Kerosene\\settings.ini.</p>
+        <div class="runtime-progress-slot" id="trainer-progress-slot" hidden>
+          <div class="runtime-progress-meta">
+            <span id="trainer-progress-label"></span>
+            <span id="trainer-progress-pct"></span>
+          </div>
+          <div class="progress-track indeterminate" id="trainer-progress-track">
+            <div class="progress-fill" id="trainer-progress-fill"></div>
+          </div>
+        </div>
+      </section>
+    </div>`
+}
+
+function drawTrainerProgress(): void {
+  const slot = el('trainer-progress-slot')
+  if (!slot) return
+  const update = trainerProgress
+  slot.hidden = !(trainerBusy && update?.id === 'kerosene')
+  if (!update) return
+  const label = el('trainer-progress-label')
+  if (label) label.textContent = update.message
+  const percent = update.total ? Math.round((update.bytes / update.total) * 100) : null
+  const pct = el('trainer-progress-pct')
+  if (pct) pct.textContent = percent === null ? '' : `${percent}%`
+  const track = el('trainer-progress-track')
+  if (track) track.className = percent === null ? 'progress-track indeterminate' : 'progress-track'
+  const fill = el('trainer-progress-fill')
+  if (fill) fill.style.width = percent === null ? '' : `${percent}%`
+}
+
+async function refreshTrainer(rerender = true): Promise<void> {
+  const request = ++trainerRequest
+  trainerLoading = true
+  if (rerender && tab === 'Trainer') renderPane()
+  try {
+    const next = await invoke<TrainerStatus>('trainer_status', { appExe: config.paths.appExe })
+    if (request === trainerRequest) trainer = next
+  } catch (error) {
+    if (request === trainerRequest && rerender) setNotice(error, true)
+  } finally {
+    if (request === trainerRequest) {
+      trainerLoading = false
+      if (tab === 'Trainer') renderPane()
+      else updateChrome()
+    }
+  }
+}
+
+async function runTrainerAction(action: 'enable' | 'disable' | 'update'): Promise<void> {
+  if (trainerBusy || isBusyProcess() || !config.paths.appExe) return
+  trainerBusy = true
+  trainerRequest++
+  trainerLoading = false
+  setNotice()
+  trainerProgress = {
+    id: 'kerosene',
+    message:
+      action === 'update'
+        ? 'Updating trainer…'
+        : action === 'enable'
+          ? 'Enabling trainer…'
+          : 'Disabling trainer…',
+    bytes: 0,
+    total: null,
+  }
+  updateChrome()
+  if (tab === 'Trainer') renderPane()
+
+  try {
+    const appExe = config.paths.appExe
+    trainer =
+      action === 'update'
+        ? await invoke<TrainerStatus>('trainer_update', { appExe })
+        : await invoke<TrainerStatus>('trainer_set_enabled', { appExe, enabled: action === 'enable' })
+    if (trainer.state === 'on') setNotice('Kerosene trainer enabled. Press F4 in game for the menu.')
+    else if (trainer.state === 'off')
+      setNotice('Kerosene trainer disabled. Files are kept in .leowenya-trainer-disabled beside Leowenya.exe.')
+    else setNotice('Kerosene trainer updated.')
+  } catch (error) {
+    setNotice(error, true)
+    await refreshTrainer(false)
+  } finally {
+    trainerBusy = false
+    trainerProgress = undefined
+    if (tab === 'Trainer') renderPane()
+    else updateChrome()
+  }
+}
+
 function renderPane(): void {
   const canvas = el('canvas')
   const pane = el('pane')
@@ -2841,6 +3057,10 @@ function renderPane(): void {
     case 'Runtimes':
       pane.innerHTML = renderRuntimes()
       drawRuntimeProgress()
+      break
+    case 'Trainer':
+      pane.innerHTML = renderTrainer()
+      drawTrainerProgress()
       break
     case 'Console':
       pane.innerHTML = renderConsole()
@@ -2965,7 +3185,10 @@ async function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Prom
       packages = []
       runtimesChecked = false
       runtimeRequest++
+      trainer = undefined
+      trainerRequest++
       void refreshRuntimes(tab === 'Runtimes')
+      void refreshTrainer(tab === 'Trainer')
     }
     if (tab === 'Settings') drawSettingsTabContent()
     await refreshReady()
@@ -2992,7 +3215,7 @@ async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<void> {
 }
 
 async function launchProcess(kind: ProcessKind): Promise<void> {
-  if (isBusyProcess() || runtimeBusy) return
+  if (isBusyProcess() || runtimeBusy || trainerBusy) return
   if (kind === 'play' && !ready) return
   starting = true
   resetLiveMetrics(kind)
@@ -3512,6 +3735,7 @@ function selectTab(next: Tab, focus = false): void {
     if (canvas) canvas.scrollTop = 0
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
+    if (tab === 'Trainer' && !trainerBusy) void refreshTrainer()
     if (tab === 'Setup') void refreshSetup()
   }
   if (focus) el('tab-' + next)?.focus()
@@ -3626,6 +3850,18 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       setNotice('Copied runtime directory path.')
       break
     }
+    case 'refresh-trainer':
+      await refreshTrainer()
+      break
+    case 'trainer-enable':
+      await runTrainerAction('enable')
+      break
+    case 'trainer-disable':
+      await runTrainerAction('disable')
+      break
+    case 'trainer-update':
+      await runTrainerAction('update')
+      break
     case 'toggle-autoscroll': {
       autoScroll = !autoScroll
       if (triggerBtn) triggerBtn.setAttribute('aria-pressed', String(autoScroll))
@@ -4469,6 +4705,11 @@ async function main(): Promise<void> {
       if (tab === 'Console') appendConsoleLines(stamped)
     }),
     listen<RuntimeProgress>('runtime-progress', ({ payload }) => {
+      if (payload.id === 'kerosene') {
+        trainerProgress = payload
+        if (tab === 'Trainer') drawTrainerProgress()
+        return
+      }
       runtimeProgress = payload
       updateTopbarLiveChip()
       if (tab === 'Runtimes') drawRuntimeProgress()
