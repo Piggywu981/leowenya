@@ -100,7 +100,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#141413',
       'accent-fg': '#fdfdfc',
       ok: '#3f6b4b',
-      warn: '#8f6c2e',
+      warn: '#7e5b20',
       danger: '#943d3d',
     },
   },
@@ -124,7 +124,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       'accent-fg': '#18181b',
       ok: '#7ea68d',
       warn: '#c2a46e',
-      danger: '#c2787c',
+      danger: '#c67d81',
     },
   },
   {
@@ -146,7 +146,7 @@ export const PALETTE_PRESETS: PalettePreset[] = [
       accent: '#1a1a1a',
       'accent-fg': '#f5f5f3',
       ok: '#386144',
-      warn: '#876428',
+      warn: '#755318',
       danger: '#8c3838',
     },
   },
@@ -271,5 +271,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* Leowenya Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* VODKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }
