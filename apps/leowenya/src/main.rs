@@ -74,13 +74,13 @@ fn tune_allocator() {
 /// The build's identity (`build.rs` `build_id`), kept in the executable as
 /// `VODKA-BUILD-ID:<id>;` for the release script to check and logged at start.
 #[used]
-static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("LEOWENYA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("Leowenya-BUILD-ID:", env!("LEOWENYA_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
     name = "leowenya",
     version,
-    about = "VODKA — Run an Xbox Series title natively on Windows"
+    about = "Leowenya — Run an Xbox Series title natively on Windows"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -266,7 +266,7 @@ fn main() -> Result<()> {
         target_feature = "sse4.2",
         target_feature = "cmpxchg16b",
     ))]
-    std::hint::black_box("VODKA-CPU:x86-64-v3;");
+    std::hint::black_box("Leowenya-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
     tracing::info!(build = std::hint::black_box(BUILD_ID), "leowenya build");
     leowenya_tracy::thread_name("leowenya-main");

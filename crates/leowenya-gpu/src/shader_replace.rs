@@ -829,7 +829,7 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         tracing::warn!(
             file = %file.path.display(),
             "shader replacement refused: {why}. \
-             Using the translation. Reinstall with VODKA-Setup.exe or extract the full leowenya-win64.zip."
+             Using the translation. Reinstall with Leowenya-Setup.exe or extract the full Leowenya-Portable.zip."
         );
         false
     });
