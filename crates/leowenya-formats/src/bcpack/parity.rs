@@ -56,9 +56,11 @@ impl Pair {
 #[test]
 fn cache_identity_matches_the_reference() {
     // Both decoders include the same files. Catch accidental edits to either.
+    // The first pin tracks this fork's renamed frozen source (the upstream
+    // pin differs only by the larp -> leowenya renames).
     assert_eq!(
         IDENTITY.map(fnv),
-        [0x8a76_a2c6_6aab_6db1, 0x4808_7033_15ea_e4f0]
+        [0x1dee_3f46_cfed_0409, 0x4808_7033_15ea_e4f0]
     );
     assert_eq!(IDENTITY, reference::IDENTITY);
     assert_eq!(old_bc7_reading(), reference::old_bc7_reading());
