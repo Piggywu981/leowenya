@@ -677,6 +677,19 @@ async function syncWindowMaxState(): Promise<void> {
   }
 }
 
+// Rail footer links (Fluxer community + Ko-fi) are commented out until the
+// fork has its own Fluxer server and Ko-fi page; restore the block inside
+// .rail-footer in mountShell to bring them back:
+//   <div class="rail-links">
+//     <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="${tx('Join the Leowenya server on Fluxer')}">
+//       <span class="rail-link-icon">${icons.fluxer}</span>
+//       <span class="rail-link-text"><strong>${tx('Join Fluxer')}</strong><small>${tx('Leowenya community')}</small></span>
+//     </button>
+//     <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support Leowenya on Ko-fi')}">
+//       <span class="rail-link-icon">${icons.kofi}</span>
+//       <span class="rail-link-text"><strong>${tx('Support Leowenya')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
+//     </button>
+//   </div>
 function mountShell(): void {
   state.tab = normalizeTab(state.tab)
   app.innerHTML = `
@@ -710,16 +723,6 @@ function mountShell(): void {
             ).join('')}
           </nav>
           <div class="rail-footer">
-            <div class="rail-links">
-              <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="${tx('Join the Leowenya server on Fluxer')}">
-                <span class="rail-link-icon">${icons.fluxer}</span>
-                <span class="rail-link-text"><strong>${tx('Join Fluxer')}</strong><small>${tx('Leowenya community')}</small></span>
-              </button>
-              <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support Leowenya on Ko-fi')}">
-                <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>${tx('Support Leowenya')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
-              </button>
-            </div>
             ${updateMenu()}
           </div>
         </aside>
