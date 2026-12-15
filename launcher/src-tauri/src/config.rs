@@ -240,7 +240,44 @@ impl Config {
         }
     }
 
+    /// Copy the pre-sync fork config (`app.leowenya.launcher` beside the
+    /// current base) when this base has none yet, renaming the old
+    /// `paths.appExe` key to `leowenyaExe`. Returns true when a config
+    /// was written. Never overwrites an existing config.
+    fn migrate_legacy_config(base: &Path) -> Result<bool> {
+        let target = base.join("launcher-config.json");
+        if target.is_file() {
+            return Ok(false);
+        }
+        let legacy = base
+            .with_file_name("app.leowenya.launcher")
+            .join("launcher-config.json");
+        if !legacy.is_file() {
+            return Ok(false);
+        }
+        let bytes = fs::read(&legacy)
+            .with_context(|| format!("Opening {}", legacy.display()))?;
+        let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let mut value: serde_json::Value = serde_json::from_slice(json)
+            .with_context(|| format!("Reading {}", legacy.display()))?;
+        if let Some(paths) = value.get_mut("paths").and_then(|paths| paths.as_object_mut()) {
+            if let Some(app_exe) = paths.remove("appExe") {
+                paths.entry("leowenyaExe").or_insert(app_exe);
+            }
+        }
+        let mut out = serde_json::to_vec_pretty(&value)?;
+        out.push(b'\n');
+        settings::atomic_write(&target, &out)?;
+        Ok(true)
+    }
+
     pub fn load(base: &Path) -> Result<Self> {
+        if Self::read_saved(base)?.is_none() {
+            // First run under the v0.7.5 identifier: carry the pre-sync
+            // fork's saved config (app.leowenya.launcher, `appExe` key)
+            // over instead of starting from empty defaults.
+            let _ = Self::migrate_legacy_config(base);
+        }
         match Self::read_saved(base)? {
             Some(mut config) => {
                 #[cfg(target_os = "linux")]
@@ -726,5 +763,29 @@ mod tests {
             None,
             "an unset directory never resolves against the working directory"
         );
+    }
+
+    #[test]
+    fn legacy_fork_config_migrates_on_first_load() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("app.skuza.leowenya");
+        let legacy_dir = root.path().join("app.leowenya.launcher");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(
+            legacy_dir.join("launcher-config.json"),
+            r#"{"paths": {"gameDir": "G:\\game", "appExe": "C:\\core\\leowenya.exe"}}"#,
+        )
+        .unwrap();
+
+        assert!(Config::migrate_legacy_config(&base).unwrap());
+        let migrated =
+            fs::read_to_string(base.join("launcher-config.json")).unwrap();
+        assert!(migrated.contains("\"leowenyaExe\""), "{migrated}");
+        assert!(!migrated.contains("\"appExe\""), "{migrated}");
+        // A second call never overwrites the migrated config.
+        assert!(!Config::migrate_legacy_config(&base).unwrap());
+
+        let loaded = Config::load(&base).unwrap();
+        assert_eq!(loaded.paths.game_dir, PathBuf::from(r"G:\game"));
     }
 }
