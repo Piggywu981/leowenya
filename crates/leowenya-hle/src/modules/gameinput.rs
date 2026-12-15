@@ -1472,7 +1472,7 @@ fn kind(index: usize) -> u32 {
 impl Device {
     fn new(index: usize) -> Device {
         let mut id = [0; 32];
-        id[..4].copy_from_slice(b"leowenya");
+        id[..4].copy_from_slice(&b"leowenya"[..4]);
         id[31] = index as u8 + 1;
         let info = DeviceInfo {
             size: size_of::<DeviceInfo>() as u32,
