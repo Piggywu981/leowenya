@@ -44,6 +44,7 @@ import {
   refreshRuntimes,
   runRuntimeAction,
 } from './pages/system'
+import { drawTrainerProgress } from './pages/trainer'
 import {
   CORE_TOKEN_KEYS,
   applyThemeToDocument,
@@ -488,6 +489,12 @@ async function main(): Promise<void> {
       appendLogs(payload, formatTimestamp())
     }),
     listen<RuntimeProgress>('runtime-progress', ({ payload }) => {
+      if (payload.id === 'kerosene') {
+        state.trainerProgress = payload
+        updateTopbarLiveChip()
+        if (state.tab === 'Trainer') drawTrainerProgress()
+        return
+      }
       state.runtimeProgress = payload
       updateTopbarLiveChip()
       if (state.tab === 'System') drawRuntimeProgress()

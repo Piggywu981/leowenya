@@ -19,6 +19,8 @@ import {
   type SettingsTab,
   type SetupCheck,
   type Tab,
+  type TrainerProgress,
+  type TrainerStatus,
   type UpdateInfo,
   type UpdateProgress,
   type Values,
@@ -52,6 +54,11 @@ class LauncherState {
   packages: Package[] = []
   runtimesChecked = false
   runtimeRequest = 0
+  trainer: TrainerStatus | undefined
+  trainerBusy = false
+  trainerLoading = false
+  trainerProgress: TrainerProgress | undefined
+  trainerRequest = 0
   settingsRequest = 0
   cacheEdit: CacheEdit | undefined
   cacheWrite: { value: string; done: Promise<void> } | undefined

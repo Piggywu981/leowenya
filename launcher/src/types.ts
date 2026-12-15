@@ -15,7 +15,7 @@ export type Language =
   | 'tr'
   | 'ja'
   | 'ko'
-export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Logs'
+export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Trainer' | 'Logs'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
 export type SettingsTab = 'graphics' | 'upscaling' | 'quality' | 'effects' | 'keybinds' | 'controller' | 'game' | 'folders' | 'advanced' | 'experimental'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
@@ -206,6 +206,22 @@ export interface RuntimeProgress {
   bytes: number
   total: number | null
 }
+
+export interface TrainerStatus {
+  state: string
+  version: string
+  root: string | null
+  loaderPresent: boolean
+  loaderVerified: boolean
+  vicehookPresent: boolean
+  vicehookVerified: boolean
+  asiPresent: boolean
+  asiVerified: boolean
+  modsPresent: boolean
+  updateAvailable: boolean
+}
+
+export type TrainerProgress = RuntimeProgress
 
 export interface PathCheckState {
   version?: string

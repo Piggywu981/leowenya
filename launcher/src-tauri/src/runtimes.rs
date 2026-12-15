@@ -13,8 +13,8 @@ use tauri::{AppHandle, Emitter};
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
-const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
-const MAX_MEMBER: u64 = 192 * 1024 * 1024;
+pub(crate) const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_MEMBER: u64 = 192 * 1024 * 1024;
 const NR_DLL: &str = "nvngx_dlssnr.dll";
 // Only the pinned NR archive and its two known DLLs need higher limits.
 const NR_ARCHIVE_SIZE: u64 = 745_405_590;
@@ -422,17 +422,17 @@ impl Status {
 
 #[derive(Clone, Serialize)]
 struct Progress<'a> {
-    id: &'static str,
+    id: &'a str,
     message: &'a str,
     bytes: u64,
     total: Option<u64>,
 }
 
-fn progress(app: &AppHandle, package: &Package, message: &str, bytes: u64, total: Option<u64>) {
+fn progress(app: &AppHandle, id: &str, message: &str, bytes: u64, total: Option<u64>) {
     let _ = app.emit(
         "runtime-progress",
         Progress {
-            id: package.id,
+            id,
             message,
             bytes,
             total,
@@ -440,14 +440,35 @@ fn progress(app: &AppHandle, package: &Package, message: &str, bytes: u64, total
     );
 }
 
-fn hash(source: impl Read, limit: u64) -> Result<String> {
+// GitHub release downloads are slow or blocked for some players. Route them
+// through the same mirror the release scripts use by default; every file is
+// still SHA-256 verified after download, so the mirror cannot alter content.
+// Set LEOWENYA_GITHUB_MIRROR=off (or "direct") to fetch from github.com.
+fn mirrored(url: &str) -> String {
+    let mirror = std::env::var("LEOWENYA_GITHUB_MIRROR").unwrap_or_default();
+    if mirror.eq_ignore_ascii_case("off") || mirror.eq_ignore_ascii_case("direct") {
+        return url.to_owned();
+    }
+    let base = if mirror.is_empty() {
+        "https://gh-proxy.com".to_owned()
+    } else {
+        mirror.trim_end_matches('/').to_owned()
+    };
+    if url.starts_with("https://github.com/") {
+        format!("{base}/{url}")
+    } else {
+        url.to_owned()
+    }
+}
+
+pub(crate) fn hash(source: impl Read, limit: u64) -> Result<String> {
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut source.take(limit + 1), &mut hash)?;
     ensure!(bytes <= limit, "File exceeds the download limit");
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn verify(actual: &str, expected: &str, file: &str) -> Result<()> {
+pub(crate) fn verify(actual: &str, expected: &str, file: &str) -> Result<()> {
     ensure!(
         actual.eq_ignore_ascii_case(expected),
         "SHA-256 mismatch for {file}. Expected {expected}, received {actual}"
@@ -542,24 +563,25 @@ fn transfer_problem(error: &(dyn std::error::Error + 'static)) -> String {
     if connection { "Connection failed." } else { "Network request failed." }.into()
 }
 
-fn download(
+pub(crate) fn download(
     app: &AppHandle,
     client: &Client,
-    package: &Package,
+    id: &str,
+    title: &str,
+    limit: u64,
     dir: &Path,
     url: &str,
     name: &str,
 ) -> Result<NamedTempFile> {
     let problem = |error: &(dyn std::error::Error + 'static)| {
-        anyhow::anyhow!("Could not download {}. {}", package.title, transfer_problem(error))
+        anyhow::anyhow!("Could not download {}. {}", title, transfer_problem(error))
     };
     let mut response = client
-        .get(url)
+        .get(mirrored(url))
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|error| problem(&error))?;
     let total = response.content_length();
-    let limit = package.download_limit();
     ensure!(
         total.is_none_or(|bytes| bytes <= limit),
         "{name} exceeds the download size limit"
@@ -568,7 +590,7 @@ fn download(
     let mut buffer = vec![0u8; 128 * 1024];
     let mut bytes = 0;
     let mut last = Instant::now();
-    progress(app, package, name, 0, total);
+    progress(app, id, name, 0, total);
     loop {
         let read = response.read(&mut buffer).map_err(|error| problem(&error))?;
         if read == 0 {
@@ -578,11 +600,11 @@ fn download(
         ensure!(bytes <= limit, "{name} exceeds the download size limit");
         file.write_all(&buffer[..read])?;
         if last.elapsed() >= Duration::from_millis(100) {
-            progress(app, package, name, bytes, total);
+            progress(app, id, name, bytes, total);
             last = Instant::now();
         }
     }
-    progress(app, package, name, bytes, total);
+    progress(app, id, name, bytes, total);
     file.seek(SeekFrom::Start(0))?;
     Ok(file)
 }
@@ -726,7 +748,9 @@ fn install_one(
             let file = download(
                 app,
                 client,
-                package,
+                package.id,
+                package.title,
+                package.download_limit(),
                 &dir,
                 url,
                 if package.is_nr() {
@@ -735,7 +759,7 @@ fn install_one(
                     "Downloading official archive"
                 },
             )?;
-            progress(app, package, "Verifying archive files", 0, None);
+            progress(app, package.id, "Verifying archive files", 0, None);
             extract(file, &dir, package)?
         }
         Source::Files { base } => {
@@ -746,7 +770,9 @@ fn install_one(
                 let file = download(
                     app,
                     client,
-                    package,
+                    package.id,
+                    package.title,
+                    package.download_limit(),
                     &dir,
                     &format!("{base}/{}", member.name),
                     member.name,
@@ -756,7 +782,7 @@ fn install_one(
             staged
         }
     };
-    progress(app, package, "Installing verified files", 0, None);
+    progress(app, package.id, "Installing verified files", 0, None);
     commit(&dir, staged)
 }
 
@@ -766,14 +792,18 @@ fn bulk_packages() -> impl Iterator<Item = &'static Package> {
         .filter(|p| !p.is_nr() && crate::platform::runtime_allowed(p.id))
 }
 
-pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
-    if let Some(id) = id { lookup(id)?; }
-    let client = Client::builder()
+pub(crate) fn http_client() -> Result<Client> {
+    Ok(Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(900))
-        .user_agent("LARP Launcher/0.1")
-        .build()?;
+        .user_agent("Leowenya Launcher/0.1")
+        .build()?)
+}
+
+pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
+    if let Some(id) = id { lookup(id)?; }
+    let client = http_client()?;
     if let Some(id) = id {
         let package = lookup(id)?;
         let current = status(root, package);
@@ -805,7 +835,7 @@ pub fn import(app: &AppHandle, root: &Path, id: &str, files: &[PathBuf]) -> Resu
             .file_name()
             .context("Missing file name")?
             .to_string_lossy();
-        progress(app, package, &format!("Verifying {display}"), 0, None);
+        progress(app, package.id, &format!("Verifying {display}"), 0, None);
         let mut source = File::open(file).with_context(|| format!("Opening {}", file.display()))?;
         let actual = hash(&mut source, package.download_limit())?;
         source.seek(SeekFrom::Start(0))?;

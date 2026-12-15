@@ -30,6 +30,7 @@ import {
   runSetupAction,
   systemPage,
 } from './pages/system'
+import { refreshTrainer, runTrainerAction, trainerPage } from './pages/trainer'
 import {
   CORE_TOKEN_KEYS,
   PALETTE_PRESETS,
@@ -69,6 +70,7 @@ const pages: Record<Tab, { label: string; icon: string; page: Page }> = {
   Saves: { label: 'Saves', icon: icons.folder, page: savesPage },
   Mods: { label: 'Mods', icon: icons.mods, page: modsPage },
   System: { label: 'System', icon: icons.setup, page: systemPage },
+  Trainer: { label: 'Trainer', icon: icons.trainer, page: trainerPage },
   Logs: { label: 'Logs', icon: icons.console, page: logsPage },
 }
 
@@ -84,6 +86,8 @@ function getTopbarSubtitle(): string {
       return playHeading()[1]
     case 'System':
       return ''
+    case 'Trainer':
+      return t('Kerosene trainer (F4 in game).')
     case 'Settings':
       // Launcher writes load at startup; only the in-game F10 menu applies changes live.
       return state.process?.active && state.process.kind === 'play' ? t('Changes here apply the next time you start the game. Press F10 in game to change settings now.') : ''
@@ -340,7 +344,7 @@ function renderPane(): void {
 }
 
 async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
-  if (isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.updateInstalling) return
+  if (isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.trainerBusy || state.updateInstalling) return
   if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
   if (kind === 'profile' && state.boot?.platform?.profile === false) return
   if (!pathsReady(kind, state.pathStates)) return
@@ -402,6 +406,7 @@ function normalizeTab(value: string): Tab {
     case 'Saves':
     case 'Mods':
     case 'System':
+    case 'Trainer':
     case 'Logs': return value
     default: return 'Play'
   }
@@ -421,6 +426,7 @@ function selectTab(destination: string, focus = false): void {
       void refreshPcChecks().then(updateSystemBadge)
       if (!state.runtimeBusy) void refreshRuntimes()
     }
+    if (state.tab === 'Trainer' && !state.trainerBusy) void refreshTrainer()
     if (state.tab === 'Saves') void refreshSaveSources()
     if (state.tab === 'Mods') void refreshMods()
   }
@@ -563,6 +569,18 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'refresh-runtimes':
       await refreshRuntimes()
+      break
+    case 'refresh-trainer':
+      await refreshTrainer()
+      break
+    case 'trainer-enable':
+      await runTrainerAction('enable')
+      break
+    case 'trainer-disable':
+      await runTrainerAction('disable')
+      break
+    case 'trainer-update':
+      await runTrainerAction('update')
       break
     case 'copy-runtime-dir': {
       const dir = leowenyaRootDir()

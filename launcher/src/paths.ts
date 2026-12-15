@@ -6,6 +6,7 @@ import { updateFactsBar } from './pages/play'
 import { refreshSaveSources } from './pages/saves'
 import { drawSettingsTabContent, flushPendingWrites } from './pages/settings'
 import { refreshRuntimes } from './pages/system'
+import { refreshTrainer } from './pages/trainer'
 import { refreshSettings, saveConfig } from './persistence'
 import { el, pathIndicator } from './render'
 import { state, type CacheEdit } from './state'
@@ -191,6 +192,9 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.runtimesChecked = false
       state.runtimeRequest++
       void refreshRuntimes(state.tab === 'System')
+      state.trainer = undefined
+      state.trainerRequest++
+      if (state.tab === 'Trainer') void refreshTrainer()
     }
     if (state.tab === 'Settings' && !edit) drawSettingsTabContent()
     await refreshReady()

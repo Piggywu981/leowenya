@@ -16,6 +16,7 @@ mod runtimes;
 mod save_import;
 mod settings;
 mod shortcut;
+mod trainer;
 mod updater;
 mod window_state;
 
@@ -416,12 +417,76 @@ fn runtime_operation(
     drop(settings);
     ensure!(
         !state.runner.busy(),
-        "Stop the current LARP operation before installing runtimes"
+        "Stop the current Leowenya operation before installing runtimes"
     );
     let root = process::runtime_dir(exe)?;
     let _installation = instance::lock_install(&root)?;
     action(&root)?;
     Ok(runtimes::list(Some(&root)))
+}
+
+fn trainer_operation(
+    state: &Launcher,
+    exe: &Path,
+    action: impl FnOnce(&Path) -> Result<trainer::Status>,
+) -> Result<trainer::Status> {
+    let (_operation, settings) = begin_operation(state, "An installation is already in progress")
+        .map_err(anyhow::Error::msg)?;
+    drop(settings);
+    ensure!(
+        !state.runner.busy(),
+        "Stop the current Leowenya operation before changing the trainer"
+    );
+    let root = process::runtime_dir(exe)?;
+    let _installation = instance::lock_install(&root)?;
+    action(&root)
+}
+
+#[tauri::command]
+async fn trainer_status(leowenya_exe: PathBuf) -> Reply<trainer::Status> {
+    async_runtime::spawn_blocking(move || {
+        let root = platform::validate_runtime(&leowenya_exe)
+            .and_then(|_| process::runtime_dir(&leowenya_exe))
+            .ok();
+        trainer::status(root.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn trainer_set_enabled(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    leowenya_exe: PathBuf,
+    enabled: bool,
+) -> Reply<trainer::Status> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(trainer_operation(&state, &leowenya_exe, |root| {
+            platform::validate_runtime(&leowenya_exe)?;
+            trainer::set_enabled(&app, root, enabled)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn trainer_update(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    leowenya_exe: PathBuf,
+) -> Reply<trainer::Status> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(trainer_operation(&state, &leowenya_exe, |root| {
+            platform::validate_runtime(&leowenya_exe)?;
+            trainer::update(&app, root)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -717,6 +782,9 @@ fn main() {
             first_run::resolve_game_path,
             install_runtimes,
             import_runtime,
+            trainer_status,
+            trainer_set_enabled,
+            trainer_update,
             check_update,
             previous_releases,
             install_update,
@@ -765,7 +833,9 @@ fn release_only_reuses_an_existing_legacy_configuration() {
 }
 
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("leowenya-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file()
+        || dir.join("Leowenya-portable.txt").is_file()
+        || dir.join("leowenya-portable.txt").is_file()
 }
 
 #[test]
