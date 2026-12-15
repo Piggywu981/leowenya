@@ -173,6 +173,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast-bcpack"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36114b8e8d6cb7ce2321b4374279e3d2f4160b83ddd597f693a46bfa581bd75f"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -222,7 +228,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "leowenya"
-version = "0.1.0"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -262,6 +268,9 @@ dependencies = [
 [[package]]
 name = "leowenya-formats"
 version = "0.1.0"
+dependencies = [
+ "fast-bcpack",
+]
 
 [[package]]
 name = "leowenya-game"

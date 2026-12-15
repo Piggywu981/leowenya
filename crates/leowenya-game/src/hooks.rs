@@ -17,7 +17,7 @@ pub struct Function {
 }
 
 /// Streamed buffers on the card as pieces of the layer's buffers
-/// (`leowenya_gpu` `pieces`, `apps/Leowenya` `pieces.rs`): the title functions
+/// (`leowenya_gpu` `pieces`, `apps/leowenya` `pieces.rs`): the title functions
 /// that give a buffer object its GPU address or read one, replaced whole
 /// (each with its first instructions, compared before the replacement's
 /// jump is written over them), the loads of +0x18 as a GPU address
@@ -394,7 +394,7 @@ pub struct UpscalerMode {
 
 /// The textures the card writes and the title's CPU reads by address
 /// (`leowenya_gpu` `copyback::buffers`): the title functions
-/// `apps/Leowenya` `copyback.rs` replaces whole (each with its first
+/// `apps/leowenya` `copyback.rs` replaces whole (each with its first
 /// instructions, compared before the replacement's jump is written), the
 /// query step's call it retargets, the title functions and globals the
 /// replacements use, and the points where the diagnostics check judges the
@@ -592,6 +592,10 @@ pub struct MipCounts {
     /// (n = class word +4 bits 24-26); then 0 when the slot's +10 word is
     /// nonzero and the class has n >= 2 (or n == 1 with more than one
     /// level entry): one job per texture. One caller, the same @0x144F9A4C8.
+    /// This leaf only reads the job at +0x90, +0x70 and +0x74 (u32), never
+    /// retaining it. The comparisons at RVAs 0xFCF7C, 0xFCF89 and 0xFCF96
+    /// read the limits set by 0x3BDD9B0. The adaptive hook depends on this
+    /// exact read set and lifetime. Recheck both for any new build.
     pub eligible: Function,
     /// `tex_stream_budget_lower_caps(&saved, shortfall, lo, hi) -> u32`:
     /// lowers the lowest-priority owners' caps one band until the
@@ -1124,7 +1128,7 @@ pub struct RecordPool {
 
 /// TEMPORARY (phone audio): the title's speech functions, detoured in a
 /// diagnostics build to log each line played and each change of a speech
-/// sound's prepare result (`apps/Leowenya` `hooks.rs` `speech`).
+/// sound's prepare result (`apps/leowenya` `hooks.rs` `speech`).
 #[derive(Debug, Clone, Copy)]
 pub struct Speech {
     /// `aud_speech_line_play_q(line, params) -> byte`: `line+48` points at
@@ -1139,7 +1143,7 @@ pub struct Speech {
     pub prepare_with_dsp: Function,
 }
 
-/// The title's fence wait and its default comparison helper (`larpcity/Leowenya#4477`).
+/// The title's fence wait and its default comparison helper (`larpcity/larp#4477`).
 #[derive(Debug, Clone, Copy)]
 pub struct FenceWait {
     pub wait: Function,
@@ -1153,7 +1157,7 @@ pub struct FenceWait {
 /// which leaves the title silent. When `*force_stereo` (`title+0x9AE_A534`,
 /// `u8`) is non-zero the initializer forces stereo format selection.
 /// Detoured by `leowenya_hle::spatial_fallback` to diagnose COM failures and fall
-/// back to a working spatial endpoint (ported from larpcity/Leowenya v1.3.0, #3179).
+/// back to a working spatial endpoint (ported from larpcity/larp v1.3.0, #3179).
 #[derive(Debug, Clone, Copy)]
 pub struct SpatialAudioInit {
     /// `aud_spatial_init_q(this, device, headphones, device_changed, config) -> u32`
@@ -1236,7 +1240,7 @@ pub struct Hooks {
     /// A leaf, and the one place every streamed texture's band is chosen:
     /// its five callers are the entity, sized, type-2 and drawable request
     /// paths, which cap the result by the view afterwards.
-    /// Replaced whole (`apps/Leowenya` `hooks.rs`
+    /// Replaced whole (`apps/leowenya` `hooks.rs`
     /// `stream_band`).
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
@@ -1250,7 +1254,7 @@ pub struct Hooks {
     /// Send the mixer's zero-output branch through the stream manager's lock release.
     pub audio_mix_unlock: Option<Load>,
     pub first_person: Option<FirstPerson>,
-    /// From SAS CNF Leowenya LAUNCHER 1.4.2 (SASKOMANDO, GPL-3.0, 3c3ed03; via larpcity/Leowenya #3362):
+    /// From SAS CNF LARP LAUNCHER 1.4.2 (SASKOMANDO, GPL-3.0, 3c3ed03; via larpcity/larp #3362):
     /// the jump to where the title turns the last frame's camera towards
     /// this one when the turn between them is above a rate (~330 deg/s)
     /// times the frame's time. Motion vectors are derived from that clamped
@@ -1272,7 +1276,7 @@ pub struct Hooks {
     /// earlier is followed by a new one. With 100h the constants lie on
     /// 256 bytes, which a constant buffer view on the PC must.
     pub constant_alignments: &'static [usize],
-    /// The aim and speed vignette's two blocks (`apps/Leowenya` `hooks.rs` `aim_vignette`).
+    /// The aim and speed vignette's two blocks (`apps/leowenya` `hooks.rs` `aim_vignette`).
     pub aim_vignette: Option<AimVignette>,
     pub population: Option<Population>,
 }
@@ -1977,7 +1981,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         prepare_sound: Function { rva: 0x2A9_B810, entry: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54], rip_relative: &[] },
         prepare_with_dsp: Function { rva: 0x2A9_C100, entry: &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53], rip_relative: &[] },
     }),
-    // Ported from larpcity/Leowenya v1.3.0 (#3179), same build.
+    // Ported from larpcity/larp v1.3.0 (#3179), same build.
     spatial_audio_init: Some(SpatialAudioInit {
         // push rbp; push r15; push r14; push r13; push r12; push rsi; push rdi; push rbx.
         init: Function {
@@ -1987,7 +1991,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         },
         force_stereo_rva: 0x9AE_A534,
     }),
-    // SlyWater (Leowenya #930), from larpcity/Leowenya #211. After taking the lock
+    // SlyWater (leowenya #930), from larpcity/larp #211. After taking the lock
     // at +0x4B40, the mixer tests [rdi+0x52C]. The original JE skips the
     // unlock. The normal exit passes the same manager in RCX to +0x4D9DAB0.
     audio_mix_unlock: Some(Load {
@@ -2193,8 +2197,8 @@ pub struct FirstPerson {
     pub view_mode_at: usize,
 }
 
-/// Dynamic weather progression and seasonal schedule fixes (`apps/Leowenya`
-/// `weather.rs`). Ported from sov87/leowenya-weather-fix & LarpCity PR #3715
+/// Dynamic weather progression and seasonal schedule fixes (`apps/leowenya`
+/// `weather.rs`). Ported from sov87/leowenya-weather-fix & LeowenyaCity PR #3715
 /// (maxdoorman, GPL-3.0-or-later).
 #[derive(Debug, Clone, Copy)]
 pub struct Weather {
@@ -2214,7 +2218,7 @@ pub struct Weather {
     pub story_stages: [(u32, u32, u32); 5],
 }
 
-/// Title functions called by `apps/Leowenya/src/weather.rs`, by offset in the image.
+/// Title functions called by `apps/leowenya/src/weather.rs`, by offset in the image.
 #[derive(Debug, Clone, Copy)]
 pub struct WeatherCalls {
     pub lock_mutex: usize,
@@ -2236,7 +2240,7 @@ pub struct WeatherCalls {
     pub days_since_year: usize,
 }
 
-/// Title globals read or updated by `apps/Leowenya/src/weather.rs`, by offset in the image.
+/// Title globals read or updated by `apps/leowenya/src/weather.rs`, by offset in the image.
 #[derive(Debug, Clone, Copy)]
 pub struct WeatherGlobals {
     pub story_cond_slots: usize,
@@ -2271,7 +2275,7 @@ pub struct WeatherGlobals {
     pub active_season_idx: usize,
 }
 
-/// The darker vignette when aiming or moving fast (the `aim_vignette` option, `apps/Leowenya`
+/// The darker vignette when aiming or moving fast (the `aim_vignette` option, `apps/leowenya`
 /// `hooks.rs` `aim_vignette`). title+0x49_6970 applies the exposure spot meter's modifiers by
 /// the camera's state: `SPOTMETER_aiming` when aiming and `SPOTMETER_fast` (or
 /// `_vignettefix`) when moving fast. Each brings a black vignette and moves the spot the

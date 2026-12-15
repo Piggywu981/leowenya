@@ -12,7 +12,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Leowenya version
+      label: VODKA version
       description: Include the release tag or build ID. On Windows, check the bottom of the launcher sidebar.
       placeholder: v0.6.3
     validations:
@@ -109,8 +109,8 @@ body:
       description: |
         **Drag and drop the files into this box** (zip them if GitHub refuses a file):
         - Windows: `launcher.log` from **Console → Open Logs Folder**
-        - Linux: attach terminal output from the affected run. Append `> Leowenya.log 2>&1` to your launch command to save it.
-        - For crashes, attach `7952987A/crashes.log` from your data folder. See Game & Paths on Windows. On Linux the default is `~/.local/share/Leowenya/data`.
+        - Linux: choose **Log → Save log** in the Linux launcher. For the full terminal output, append `> leowenya.log 2>&1` to the `linux/run.sh` command.
+        - For crashes, attach `7952987A/crashes.log` from your data folder. See Game & Paths on Windows. On Linux the default is `~/.local/share/leowenya/data`.
       placeholder: Drop launcher.log and crashes.log here
     validations:
       required: true
@@ -120,7 +120,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I'm on the latest Leowenya version.
+        - label: I'm on the latest VODKA version.
           required: true
         - label: On Windows, I reviewed PC Setup.
           required: false

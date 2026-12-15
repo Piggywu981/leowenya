@@ -26,6 +26,8 @@ leowenya-deflate = { path = "crates/leowenya-deflate" }
 leowenya-opus = { path = "crates/leowenya-opus" }
 
 # External crates
+# BCPack, AVX2 with scalar fallback (MIT OR Apache-2.0). Verify cache parity before updating.
+fast-bcpack = "=0.2.0"
 anyhow = "1.0.104"
 thiserror = "2.0.21"
 clap = { version = "4.6.9", features = ["derive"] }
@@ -73,15 +75,16 @@ opt-level = 2
 debug = "line-tables-only"
 # Whole-program Fat LTO across crates (`leowenya-hle` <-> `leowenya-gpu` hot path).
 lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
-# feature (`cargo build --profile diag -p Leowenya --features diagnostics`),
+# feature (`cargo build --profile diag -p leowenya --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
 
 # The profiling build: release code generation plus the `tracy` feature
-# (`cargo build --profile tracy -p Leowenya --features tracy`), in its own
+# (`cargo build --profile tracy -p leowenya --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"

@@ -1,4 +1,4 @@
-//! `Leowenya`: the command-line front end.
+//! `leowenya`: the command-line front end.
 //!
 //! Every command reads the user's own files and writes only to stdout or to
 //! the user's cache directory (outside the repository).
@@ -13,6 +13,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod rain;
 mod run;
 mod shader;
 mod subrender;
@@ -71,15 +72,15 @@ fn tune_allocator() {
 }
 
 /// The build's identity (`build.rs` `build_id`), kept in the executable as
-/// `Leowenya-BUILD-ID:<id>;` for the release script to check and logged at start.
+/// `VODKA-BUILD-ID:<id>;` for the release script to check and logged at start.
 #[used]
-static BUILD_ID: &str = concat!("Leowenya-BUILD-ID:", env!("LEOWENYA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("LEOWENYA_BUILD_ID"), ";");
 
 #[derive(Parser)]
 #[command(
-    name = "Leowenya",
+    name = "leowenya",
     version,
-    about = "Leowenya — Run an Xbox Series title natively on Windows"
+    about = "VODKA — Run an Xbox Series title natively on Windows"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -88,6 +89,36 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Replay a private descriptor table trace on the CPU with the title closed.
+    #[cfg(feature = "replay")]
+    ReplayTables {
+        /// Complete .vkt captured with LEOWENYA_TABLE_REPLAY_CAPTURE.
+        capture: PathBuf,
+        /// New directory for the verification report and timing samples.
+        #[arg(long)]
+        out: PathBuf,
+        /// Even number of four-slot control blocks, from 2 through 64.
+        #[arg(long, default_value_t = 12)]
+        iterations: u32,
+        /// Number of worker threads across independent recorded lanes.
+        #[arg(long, default_value_t = 1)]
+        workers: usize,
+    },
+    /// Replay one private HDR sharpening capture without starting the title.
+    #[cfg(feature = "replay")]
+    Replay {
+        /// A complete .vkr captured with LEOWENYA_REPLAY_CAPTURE.
+        capture: PathBuf,
+        /// New directory for raw samples, metadata and HLSL.
+        #[arg(long)]
+        out: PathBuf,
+        /// Trusted local compute DXIL. Defaults to the tiled version of the same shader.
+        #[arg(long)]
+        candidate: Option<PathBuf>,
+        /// Even number of ABBA/BAAB blocks in each of A/A and A/B.
+        #[arg(long, default_value_t = 24)]
+        blocks: u32,
+    },
     /// Summarise one PE image: headers, sections, imports, TLS, build id.
     Inspect {
         file: PathBuf,
@@ -148,7 +179,7 @@ enum Command {
         jobs: Option<usize>,
     },
     /// Pre-warm the gameplay disk shader cache (`LEOWENYA_CACHE_DIR/shaders`)
-    /// using the exact same host device limits and cache key as `Leowenya run`.
+    /// using the exact same host device limits and cache key as `leowenya run`.
     PrepareShaders {
         paths: Vec<PathBuf>,
         /// Also warm host D3D12 pipelines for each translated shader (alias for full).
@@ -235,13 +266,23 @@ fn main() -> Result<()> {
         target_feature = "sse4.2",
         target_feature = "cmpxchg16b",
     ))]
-    std::hint::black_box("Leowenya-CPU:x86-64-v3;");
+    std::hint::black_box("VODKA-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
-    tracing::info!(build = std::hint::black_box(BUILD_ID), "Leowenya build");
+    tracing::info!(build = std::hint::black_box(BUILD_ID), "leowenya build");
     leowenya_tracy::thread_name("leowenya-main");
     leowenya_tracy::wait_for_profiler();
     let cli = Cli::parse();
     match cli.command {
+        #[cfg(feature = "replay")]
+        Command::ReplayTables { capture, out, iterations, workers } => {
+            leowenya_gpu::tablefill::replay::run(&capture, &out, iterations, workers)
+                .map_err(anyhow::Error::msg)
+        }
+        #[cfg(feature = "replay")]
+        Command::Replay { capture, out, candidate, blocks } => {
+            leowenya_gpu::sharpen::replay::run(&capture, &out, candidate.as_deref(), blocks)
+                .map_err(anyhow::Error::msg)
+        }
         Command::Inspect {
             file,
             imports,
@@ -297,7 +338,7 @@ fn main() -> Result<()> {
             card_budget,
             title_args,
         } => {
-            // Mods load before the title is mapped and started, as LarpCity's do.
+            // Mods load before the title is mapped and started, as LeowenyaCity's do.
             if execute {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
@@ -345,17 +386,17 @@ mod tests {
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {
         for name in ["nvprofile", "nv-profile"] {
-            let cli = Cli::try_parse_from(["Leowenya", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cli = Cli::try_parse_from(["leowenya", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(matches!(cli.command, Command::Nvprofile), "{name}");
-            let help = Cli::try_parse_from(["Leowenya", name, "--help"]).err().expect("subcommand help");
+            let help = Cli::try_parse_from(["leowenya", name, "--help"]).err().expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
         }
-        assert!(Cli::try_parse_from(["Leowenya", "nv_profile"]).is_err());
+        assert!(Cli::try_parse_from(["leowenya", "nv_profile"]).is_err());
     }
 
     #[test]
     fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["Leowenya", "--help"]).err().expect("top-level help");
+        let help = Cli::try_parse_from(["leowenya", "--help"]).err().expect("top-level help");
         assert_eq!(help.kind(), ErrorKind::DisplayHelp);
         let text = help.to_string();
         assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");

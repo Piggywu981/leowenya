@@ -26,7 +26,7 @@
 //!   `NvAPI_DRS_SetSetting` to a user without them with
 //!   `NVAPI_INVALID_USER_PRIVILEGE` (-137, `nvapi_lite_common.h`), and the
 //!   game is not started as administrator. So the steps are also the
-//!   command `Leowenya nvprofile` ([`command`]), whose exit code says whether
+//!   command `leowenya nvprofile` ([`command`]), whose exit code says whether
 //!   it needs those rights; the Windows package's `configure.cmd` runs it
 //!   as the user and, where it says so, again as administrator (one prompt
 //!   of Windows'), before the game is ever started. At each start the game
@@ -58,7 +58,7 @@ const SETTING: u32 = 0x001A_BC0F;
 const BIT: u32 = 0x4000_0000;
 
 /// The profile a program with none is put into.
-const PROFILE: &str = "Leowenya";
+const PROFILE: &str = "leowenya";
 
 /// `NvAPI_Status` values with a meaning here.
 const SETTING_NOT_FOUND: i32 = -160;
@@ -344,6 +344,11 @@ pub enum Outcome {
 /// Has the bit in this program's profile (the module's comment), saying
 /// what was found or done.
 pub fn ensure() -> Outcome {
+    // GPU unit tests can create a real host. Keep the test executable out
+    // of the driver's settings database (hodenbaer #1496, 15fe5a33).
+    if cfg!(test) {
+        return Outcome::NotHere("driver profile changes disabled in GPU tests".to_owned());
+    }
     if crate::host::on_wine() {
         return Outcome::NotHere("under Wine, whose driver has no settings database".to_owned());
     }
@@ -356,6 +361,11 @@ pub fn ensure() -> Outcome {
         Ok(done) => Outcome::Written(done),
         Err(Refused { why, status }) => Outcome::Refused { why, needs_administrator: status == INVALID_USER_PRIVILEGE },
     }
+}
+
+#[test]
+fn gpu_tests_leave_the_driver_profile_alone() {
+    assert!(matches!(ensure(), Outcome::NotHere(why) if why == "driver profile changes disabled in GPU tests"));
 }
 
 /// Before the host device is made: the setting is in this program's driver
@@ -381,7 +391,7 @@ pub(crate) fn apply() {
             bit = format_args!("{BIT:#010x}"),
             why,
             "NVIDIA driver profile: the shader heap setting is not set, and writing it needs administrator rights: \
-             run `Leowenya nvprofile` as administrator once (the package's configure.cmd does, with one prompt), or set \
+             run `leowenya nvprofile` as administrator once (the package's configure.cmd does, with one prompt), or set \
              it by hand in this program's profile (NVIDIA Profile Inspector)"
         ),
         Outcome::Refused { why, needs_administrator: false } => tracing::warn!(
@@ -394,7 +404,7 @@ pub(crate) fn apply() {
     }
 }
 
-/// `Leowenya nvprofile`: [`ensure`], said in one line on standard output. The
+/// `leowenya nvprofile`: [`ensure`], said in one line on standard output. The
 /// exit code: 0 the setting is set (now or before), 1 a step failed, 2 the
 /// write needs administrator rights, 3 nothing to do here (no NVIDIA
 /// driver settings).

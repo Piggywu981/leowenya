@@ -28,6 +28,10 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     // Vodka base (2026-12-13): C glue we compile (d3d12ma/seh_guard.c) and the
     // maintainer scripts that came with the tree.
     "c", "mjs", "nsi",
+    // Promoted-binding sidecars for replacement shaders under shaders/replace/
+    // (Vodka v0.7.2+): small text tables (<1 KiB) naming the pooled CBV/SRV/
+    // UAV descriptors a translated shader actually references.
+    "cbvs", "srvs", "tsrvs", "tuavs",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -43,7 +47,7 @@ const ALLOWED_NAMES: &[&str] = &[
 /// Paths explicitly exempted, with a reason. Keep this empty if at all possible.
 const EXCEPTIONS: &[(&str, &str)] = &[
     (
-        "crates/leowenya-formats/src/bcpack-tables.bin",
+        "crates/leowenya-formats/src/bcpack/bcpack-tables.bin",
         "the BCPack format's constant tables: nothing decodes without them and they cannot be derived (docs/asset-policy.md)",
     ),
     (

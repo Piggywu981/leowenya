@@ -36,6 +36,10 @@ struct At {
 
 static AT: OnceLock<At> = OnceLock::new();
 
+pub fn installed() -> bool {
+    AT.get().is_some()
+}
+
 fn at() -> &'static At {
     AT.get().expect("weather hooks installed before title runs")
 }
@@ -948,6 +952,8 @@ extern "system" fn hook_update_dynamic() {
     let orig: extern "system" fn() =
         unsafe { std::mem::transmute(ORIG_UPDATE_DYNAMIC.load(Ordering::Acquire)) };
     orig();
+    // SAFETY: still on the title thread, immediately after its dynamic update.
+    unsafe { crate::rain::tick() };
 
     unsafe {
         if !weather_tables_ready(t) {
@@ -1102,7 +1108,7 @@ fn env_enabled() -> bool {
 /// Atomically places the 1 byte patch + 10 detours; if ANY site fails to patch
 /// or detour, rolls back every previously placed site and clears its original
 /// trampoline pointer so the title is never left half-patched (review fix on
-/// LarpCity PR #3715).
+/// LeowenyaCity PR #3715).
 fn install_all_atomic<FPatch, FDetour, FRestore>(
     w: Weather,
     base: usize,
