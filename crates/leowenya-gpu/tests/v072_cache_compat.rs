@@ -99,7 +99,7 @@ fn translation_inputs() {
     pin(
         "translator",
         leowenya_shader::sources().iter().copied().chain([SHADER]),
-        "aba1603635fa847a1d9eab5da26648e0e869f393133aea6599a73d11b53b8bba",
+        "c0032727d04aa3c4238b23460df7259e164820fb292294a10b27ea54bf99a347",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/leowenya-shader/src/emit");
@@ -115,7 +115,7 @@ fn translation_inputs() {
     pin(
         "per-program rules",
         rules,
-        "898772a691410a2ce5cb5b6f1a71c9db34112bf012cab12c413baccec665b071",
+        "cd66ff0e745ab02a7b93033ac1530de6d5bc3fbf0dd20d31172a448378ea778f",
     );
 }
 
@@ -144,7 +144,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "094189f202fbbfdb46989bfc2d258dd5c6ed4f1ef308f6432bfe4c5120dbb3f1",
+        "040ea6a2dd98f4ada09c8067603a0aeffb2e13bf590e6deec08a8932c0c6c7d5",
     );
     pin(
         "pipeline keys",
@@ -171,14 +171,14 @@ fn pipeline_keys() {
             section(HOST, "fn build(", "let make = |desc:"),
             section(HOST, "fn code_bytes", "\n#[cfg(test)]"),
         ],
-        "2db24ab6b9c578f2bef43044a744bf9f8885f3d6af634f52947f96402f68a82c",
+        "8fdead444f8c57cccd68a453e9161243b28a7e227abab79c5bfeca2231f4356a",
     );
     // Include the conversion both to and from sampler words, as well as
     // the ordered table and the places appended to the serialized root.
     pin(
         "static sampler encoding",
         [section(SAMPLERS, "type Words =", "\n#[cfg(test)]")],
-        "f99588b336a0e6b8f8b66db2048ef456994e962af844fb600fd60c07dd059fa1",
+        "9952a22d2a7dca545c935eb772eabc67b83b0304e016b65a853c2d7cd215828b",
     );
     // Identical keys still miss if the host bucket or payload format moves.
     pin(
@@ -220,7 +220,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "051bc2259ba6bf6cc606f3bbad8df2905b516d62534e83bbc5e7d14d047ce944",
+        "e46c202821cd65712b3496a2ed24f6ca708bea717cbee5df9fa0b4ebc0db2b9f",
     );
 }
 
@@ -228,20 +228,25 @@ fn replacement_inputs() {
 // checksum tool, with file names passed as data, never as shell code.
 fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
     #[cfg(windows)]
-    let output = Command::new("powershell.exe")
-        .current_dir(dir)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            r#"$ErrorActionPreference = 'Stop'
+    let output = {
+        // Prefer pwsh: Windows PowerShell 5.1 in a constrained session may
+        // not load the Utility module that provides Get-FileHash.
+        let script = r#"$ErrorActionPreference = 'Stop'
             foreach ($name in $env:LEOWENYA_HASH_FILES.Split('|')) {
                 (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
-        ])
-        .env("LEOWENYA_HASH_FILES", names.join("|"))
-        .output()
-        .unwrap();
+            }"#;
+        let run = |shell: &str| {
+            Command::new(shell)
+                .current_dir(dir)
+                .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                .env("LEOWENYA_HASH_FILES", names.join("|"))
+                .output()
+        };
+        match run("pwsh") {
+            Ok(out) => out,
+            Err(_) => run("powershell.exe").unwrap(),
+        }
+    };
     #[cfg(not(windows))]
     let output = Command::new("sha256sum")
         .current_dir(dir)
