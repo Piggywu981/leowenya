@@ -1,0 +1,10 @@
+# Shader replacement text notes are hashed by the v0.7.2 cache-compat
+# pins (crates/leowenya-gpu/tests/v072_cache_compat.rs) over their exact
+# bytes; the pins are LF hashes, so keep these files LF on every checkout
+# regardless of core.autocrlf.
+shaders/replace/*.views text eol=lf
+shaders/replace/*.interface text eol=lf
+shaders/replace/*.cbvs text eol=lf
+shaders/replace/*.srvs text eol=lf
+shaders/replace/*.tsrvs text eol=lf
+shaders/replace/*.tuavs text eol=lf
