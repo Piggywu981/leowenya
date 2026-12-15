@@ -4,7 +4,7 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.1.0 (this tree)** | Vodka **v0.7.0** (`skuza-oss/vodka` `ad61e45`) imported wholesale and renamed `larp`→`leowenya`, plus the Tauri launcher under `launcher/`. |
+| **v0.1.0 (this tree)** | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page, mirror downloads, stubbed self-update, Setup/Portable split). |
 | — | The earlier DelusionFix/CNF per-item graft line on top of the 2026-12-10 base is **retired**: it is kept only as the git tag `backup/pre-rollback-20261213`. It is not the base of this tree and none of its commits are included. |
 
 The rename covers the package names (`leowenya-*`), the binary

@@ -29,10 +29,10 @@ export const pathFields: PathFieldMeta[] = [
   },
   {
     key: 'leowenyaExe',
-    label: 'VODKA core',
-    shortLabel: 'VODKA core',
+    label: 'Leowenya core',
+    shortLabel: 'Leowenya core',
     ext: 'exe',
-    help: 'Path to the VODKA core',
+    help: 'Path to the Leowenya core',
   },
   {
     key: 'dataDir',

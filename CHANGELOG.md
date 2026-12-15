@@ -2,11 +2,11 @@
 
 ## 0.1.0 - 2026-12-14
 
-First Leowenya release on the Vodka v0.7.0 base: whole-tree import renamed
-larp -> leowenya, with the adapted Tauri launcher graft kept, a pinned
-third-party plugin installer (`scripts/get-kerosene.ps1`), and the docs
-rewritten for this base. Earlier per-item grafts were rolled back. The notes
-below are the upstream 0.7.0 feature set this builds on.
+First Leowenya release on the Vodka v0.7.5 base: whole-tree import renamed
+larp -> leowenya, with the upstream v0.7.5 launcher architecture adopted, a
+pinned third-party plugin installer (`scripts/get-kerosene.ps1`), and the
+docs rewritten for this base. Earlier per-item grafts were rolled back. The
+notes below are the upstream feature set this builds on.
 
 Launcher additions on this base:
 
@@ -24,6 +24,19 @@ Launcher additions on this base:
   launcher now honours the documented marker file. `build-release.ps1
   -BundledPortable` additionally fills the Portable zip with the verified
   runtime set and the trainer, stashed disabled.
+- Compatibility layer synced from Vodka v0.7.0 to v0.7.5 and renamed to
+  leowenya throughout (functional `VODKA` strings included): zero-rebuild
+  pipeline work, Frame Warp runtime support, and shader replacement
+  sidecars (`.cbvs`/`.srvs`/`.tsrvs`/`.tuavs`) now ship with the promoted
+  shaders and are carried by the packaging. **This sync invalidates
+  existing user shader caches.**
+- Launcher adopted the upstream v0.7.5 architecture (pages/modules split,
+  unified Linux support); the fork's Trainer page, GitHub mirror downloads,
+  stubbed self-update and Setup/Portable split were re-applied on top of
+  it. All 13 language packs are complete, including the Trainer strings.
+- Packaging gains the optional Linux tarball (`-WithLinux`), the DLSS
+  LateWarp runtime component in `get-runtimes.ps1`, sums-driven mirror
+  asset validation, and v0.7.2 cache-compatibility gates in `check.ps1`.
 
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 

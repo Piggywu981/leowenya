@@ -99,7 +99,7 @@ pub(crate) fn check_shader_replace(config: &Config, root: &Path) -> Check {
             if crate::platform::WRAPPED {
                 "Missing shader-replace folder. Extract the complete Linux archive or select a shader folder."
             } else {
-                "Missing shader-replace folder next to leowenya.exe. Extract the full leowenya-win64.zip archive (including shader-replace) into one folder."
+                "Missing shader-replace folder next to leowenya.exe. Extract the full Leowenya-Portable.zip archive (including shader-replace) into one folder."
             },
         );
     };

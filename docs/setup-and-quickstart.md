@@ -3,7 +3,7 @@
 This page is the short path from "I have a copy of the title" to "the launcher
 starts it". The upstream README has the long version with the benchmark numbers;
 this page only says what to do, in order, on the base this fork actually ships
-(Vodka v0.7.0, `ad61e45`).
+(Vodka v0.7.5, `926b76c`).
 
 ## 1. What you need
 

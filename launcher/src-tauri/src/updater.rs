@@ -392,7 +392,7 @@ fn download_verified_zip(
     let mut response = client
         .get(asset_url)
         .send()
-        .context(format!("Downloading {ASSET_NAME}"))?;
+        .context("Downloading Leowenya-Portable.zip")?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",

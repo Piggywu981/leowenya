@@ -2,16 +2,19 @@
 
 leowenya is a tuned larp-family build: an Xbox Series compatibility layer that
 runs a title natively on Windows from files the user supplies. Base:
-Vodka v0.7.0 (`skuza-oss/vodka` `ad61e45`), wholesale-imported and renamed
-larp->leowenya on 2026-12-13; the earlier DelusionFix/CNF per-item grafts were
+Vodka v0.7.5 (`skuza-oss/vodka` `926b76c`), wholesale-imported and renamed
+larp->leowenya (imported 2026-12-13 at v0.7.0, synced to v0.7.5 on
+2026-12-15); the earlier DelusionFix/CNF per-item grafts were
 rolled back (`backup/pre-rollback-20261213`). The Tauri launcher under
-`launcher/` is the earlier adapted graft, kept as-is. Origin note in README.
+`launcher/` follows the upstream v0.7.5 architecture, with the fork's
+Trainer page, mirror downloads, updater stub and Setup/Portable split
+re-applied on top. Origin note in README.
 
 ## 1. Layout
 
 - `apps/leowenya/` — the `leowenya` binary (`run`, `translate`, `inspect`, …).
 - `crates/leowenya-{core,pe,loader,hle,gpu,shader,formats,pipeline,game,tracy,deflate,opus,ultrawide}/`
-- `shaders/replace/` — our replacement shaders (`.hlsl` + `.views`/`.interface` notes).
+- `shaders/replace/` — our replacement shaders (`.hlsl` + `.views`/`.interface` notes, plus `.cbvs`/`.srvs`/`.tsrvs`/`.tuavs` sidecars).
 - `xtask/` — asset-policy checker (`cargo xtask policy`).
 - Env prefix is `LEOWENYA_`; user data lives outside the repo
   (`%LOCALAPPDATA%\leowenya\{cache,data}`, overridable).

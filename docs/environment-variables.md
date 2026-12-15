@@ -1,6 +1,6 @@
 # Environment variables, `settings.ini` and the command line
 
-Everything on this page was checked against the v0.7.0 base (`leowenya.exe`) on
+Everything on this page was checked against the v0.7.5 base (`leowenya.exe`) on
 the machine that runs the title. Names that the launcher writes itself are
 marked **launcher**, names a person normally sets by hand are marked **manual**.
 
@@ -153,9 +153,13 @@ leowenya nvprofile            (alias: nv-profile)
 
 ## 7. Everything else
 
-The layer reads a few dozen more `LEOWENYA_*` names that are internal tuning
-knobs rather than user options (frame pacing, capture, streaming budgets,
-shader-compiler experiments). List them on your own tree instead of trusting a
+The layer reads over a hundred more `LEOWENYA_*` names that are internal
+tuning knobs rather than user options (frame pacing, capture, streaming
+budgets, shader-compiler experiments; the v0.7.5 sync alone added roughly
+120, including the `LEOWENYA_FRAME_WARP_*`, `LEOWENYA_PROMOTE_*` sidecar,
+`LEOWENYA_SUBRENDER_*`/`LEOWENYA_LIGHTING_*` scheduling and
+`LEOWENYA_REPLAY_*` diagnostic families — all default to the behaviour the
+layer ships with). List them on your own tree instead of trusting a
 hand-written table:
 
 ```powershell
