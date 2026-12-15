@@ -2,7 +2,7 @@
 # Shared by run.sh and setup.sh. Adapted from XiRIseven's #204 and LeowenyaCity.
 # shellcheck shell=bash
 
-die() { printf 'VODKA: %s\n' "$*" >&2; exit 1; }
+die() { printf 'Leowenya: %s\n' "$*" >&2; exit 1; }
 
 linux_path() {
     local path
@@ -59,7 +59,7 @@ layout() {
     for candidate in "$bin"/[dD]3[dD][cC][oO][mM][pP][iI][lL][eE][rR]_47.[dD][lL][lL]; do
         [[ -e $candidate || -L $candidate ]] || continue
         [[ ! -e $compiler || $compiler -ef $candidate ]] ||
-            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean VODKA folder."
+            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean Leowenya folder."
         compiler=$candidate
     done
     compiler_sha=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
@@ -111,7 +111,7 @@ find_proton() {
         linux_path "$experimental"
     elif [[ -n $best || -n $unversioned ]]; then
         candidate=${best:-$unversioned}
-        printf 'VODKA: Using %s. Prefer GE-Proton 11-16 or later, or Proton Experimental.\n' "${candidate##*/}" >&2
+        printf 'Leowenya: Using %s. Prefer GE-Proton 11-16 or later, or Proton Experimental.\n' "${candidate##*/}" >&2
         linux_path "$candidate"
     else
         die 'Install GE-Proton or Proton Experimental and set PROTONPATH to its directory.'
@@ -190,7 +190,7 @@ preflight() {
     done
     runner_paths
     if ! matches_hash "$compiler" "$compiler_sha"; then
-        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean VODKA folder."
+        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean Leowenya folder."
         matches_hash "$WINEPREFIX/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             matches_hash "$WINEPREFIX/pfx/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             die 'Missing Microsoft shader compiler. Run bash linux/setup.sh --install-compiler.'

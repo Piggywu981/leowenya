@@ -66,6 +66,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "launcher/src-tauri/icons/icon.ico",
         "the launcher's window/taskbar icon; no image data beyond the icon itself",
     ),
+    (
+        "launcher/src-tauri/icons/icon.png",
+        "the launcher's source icon; no image data beyond the icon itself",
+    ),
 ];
 
 /// Signatures of formats that must never be committed.

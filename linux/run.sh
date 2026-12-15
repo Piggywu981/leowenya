@@ -90,11 +90,11 @@ fi
 # Check before linux_path resolves links. A redirected log must not
 # truncate an unrelated file or block launch on a pipe.
 if [[ ${LEOWENYA_LOG_FILE:-} == /* && ( -L $LEOWENYA_LOG_FILE || ( -e $LEOWENYA_LOG_FILE && ! -f $LEOWENYA_LOG_FILE ) ) ]]; then
-    printf 'Skipping non-regular VODKA log: %s\n' "$LEOWENYA_LOG_FILE" >&2
+    printf 'Skipping non-regular Leowenya log: %s\n' "$LEOWENYA_LOG_FILE" >&2
     export LEOWENYA_LOG_FILE=
 fi
 if ((!print_env)) && [[ -n ${LEOWENYA_LOG_FILE:-} ]]; then
-    printf 'VODKA log: %s\n' "$LEOWENYA_LOG_FILE" >&2
+    printf 'Leowenya log: %s\n' "$LEOWENYA_LOG_FILE" >&2
 fi
 # Match the desktop launcher's FSR search order for direct and legacy launches.
 # An explicit override (including an empty value) always wins.

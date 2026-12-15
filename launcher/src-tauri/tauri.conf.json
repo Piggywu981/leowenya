@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VODKA",
+  "productName": "Leowenya",
   "version": "0.1.0",
   "identifier": "app.skuza.leowenya",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [{
       "label": "main",
       "create": false,
-      "title": "VODKA",
+      "title": "Leowenya",
       "decorations": false,
       "width": 1040,
       "height": 700,

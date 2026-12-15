@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repack a staged VODKA Windows portable release for x86-64 Linux."""
+"""Repack a staged Leowenya Windows portable release for x86-64 Linux."""
 
 import argparse
 import gzip
@@ -40,13 +40,13 @@ def checked(path: Path, *, directory: bool = False) -> Path:
     return path
 
 
-BUILD = re.compile(rb"VODKA-BUILD-ID:([^;\x00]{1,96});")
-SOURCE = re.compile(rb"VODKA-SOURCE:([^;\x00]{1,128});")
+BUILD = re.compile(rb"Leowenya-BUILD-ID:([^;\x00]{1,96});")
+SOURCE = re.compile(rb"Leowenya-SOURCE:([^;\x00]{1,128});")
 
 
 def check_identity(blob: bytes, build_id: str) -> None:
     if set(BUILD.findall(blob)) != {build_id.encode("ascii")}:
-        raise ValueError("Missing or mismatched VODKA build ID")
+        raise ValueError("Missing or mismatched Leowenya build ID")
 
 
 def native_digest(blob: bytes, sha256: str, commit: str, version: str, build_id: str) -> None:
