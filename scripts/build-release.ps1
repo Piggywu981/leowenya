@@ -22,6 +22,12 @@ pinned Kerosene trainer (scripts\get-kerosene.ps1), stashed disabled in
 .leowenya-trainer-disabled\ so the Trainer page can enable it offline. Needs network access to
 the pinned downloads; the Setup installer always stays lean and is built before bundling.
 Without this switch the Portable zip is the lean base payload plus Leowenya-portable.txt.
+.PARAMETER FullPortable
+Implies BundledPortable and fills the Portable zip with EVERY runtime: all get-runtimes
+components (including optional DLSSRR, DLSSLATEWARP and DLSSINT8) plus the two DLSS 5 neural
+rendering DLLs from the pinned dlss-unlocked NR archive (signed RTX 50 build into dlss\, unsigned
+openNR into dlss-nr-compat\, never on the NGX search path). The result is a large
+unzip-and-run zip; the Setup installer still stays lean.
 .PARAMETER WithLinux
 Also package Leowenya-linux-x86_64.tar.gz for Wine or Proton using Python 3.10+ on PATH.
 Omitting this switch removes any previous Linux archive from dist.
@@ -43,6 +49,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
     [switch]$BundledPortable,
+    [switch]$FullPortable,
     [switch]$WithLinux,
     [string]$LinuxLauncher,
     [string]$LinuxLauncherSha256,
@@ -406,7 +413,7 @@ if (Test-Path -LiteralPath $release) {
             throw "Move '$($item.FullName)' out of the release folder before rebuilding."
         }
         # A previous -BundledPortable folder legitimately holds runtimes and trainer files.
-        if ($BundledPortable) { continue }
+        if ($BundledPortable -or $FullPortable) { continue }
         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
             foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
                 if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'nvidia-od' -and
@@ -511,11 +518,64 @@ The Kerosene trainer, when bundled, is parked in
 .leowenya-trainer-disabled\ and can be enabled from the launcher's
 Trainer page without downloading anything.
 '@
-    if ($BundledPortable) {
+    if ($BundledPortable -or $FullPortable) {
         $portablePayload = Join-Path $stage 'portable'
         Copy-Item -LiteralPath $payload -Destination $portablePayload -Recurse -Force
-        & (Join-Path $repo 'scripts\get-runtimes.ps1') -Destination $portablePayload
+        if ($FullPortable) {
+            & (Join-Path $repo 'scripts\get-runtimes.ps1') -Destination $portablePayload `
+                -Components D3D12,DLSS,DLSSRR,DLSSLATEWARP,DLSSINT8,Streamline,MFG,FSR,XeSS,SDL3
+        } else {
+            & (Join-Path $repo 'scripts\get-runtimes.ps1') -Destination $portablePayload
+        }
         & (Join-Path $repo 'scripts\get-kerosene.ps1') -Destination $portablePayload
+        if ($FullPortable) {
+            # DLSS 5 neural rendering runtimes are launcher packages, not get-runtimes
+            # components. Fetch the pinned archive and place only the two hash-pinned
+            # DLLs: the NVIDIA-signed RTX 50 build into dlss\, the unsigned openNR
+            # FP16 build into dlss-nr-compat\ (never on the NGX search path).
+            $nrName = 'dlss-unlocked-standalone-NR-v0.10.11.zip'
+            $nrUrl = "https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/$nrName"
+            $nrPin = 'CCDAEED76F8A1CF4247909B11635B79AA23A727012A7BAF867C8B4796F7488E4'
+            $nrMirror = $env:LEOWENYA_GITHUB_MIRROR
+            if ($nrMirror -and $nrMirror -ne 'off' -and $nrMirror -ne 'direct') {
+                $nrUrl = $nrMirror.TrimEnd('/') + '/' + $nrUrl
+            }
+            $nrZip = Join-Path $env:TEMP $nrName
+            $nrHash = $null
+            if (Test-Path -LiteralPath $nrZip) {
+                $nrHash = (Get-FileHash -LiteralPath $nrZip -Algorithm SHA256).Hash
+            }
+            if ($nrHash -ne $nrPin) {
+                if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                    & curl.exe -L --fail --retry 3 -o $nrZip $nrUrl
+                    if ($LASTEXITCODE -ne 0) { throw "NR archive download failed (curl exit $LASTEXITCODE)." }
+                } else {
+                    Invoke-WebRequest -Uri $nrUrl -OutFile $nrZip
+                }
+                $nrHash = (Get-FileHash -LiteralPath $nrZip -Algorithm SHA256).Hash
+                if ($nrHash -ne $nrPin) { throw "NR archive SHA-256 mismatch (got $nrHash). Nothing was installed." }
+            }
+            $nrTargets = @(
+                @{ Entry = 'OptiScaler/streamline/nvngx_dlssnr.dll'; Dir = 'dlss'; Sha256 = '2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F' },
+                @{ Entry = 'nvngx_dlssnr.dll'; Dir = 'dlss-nr-compat'; Sha256 = 'CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED' }
+            )
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $nrArchive = [IO.Compression.ZipFile]::OpenRead($nrZip)
+            try {
+                foreach ($target in $nrTargets) {
+                    $entry = $nrArchive.Entries | Where-Object { $_.FullName -eq $target.Entry } | Select-Object -First 1
+                    if (-not $entry) { throw "NR archive is missing $($target.Entry)." }
+                    $destDir = Join-Path $portablePayload $target.Dir
+                    New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                    $dest = Join-Path $destDir 'nvngx_dlssnr.dll'
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+                    $fileHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+                    if ($fileHash -ne $target.Sha256) { throw "NR member $($target.Entry) SHA-256 mismatch (got $fileHash)." }
+                }
+            } finally {
+                $nrArchive.Dispose()
+            }
+        }
         $stash = Join-Path $portablePayload '.leowenya-trainer-disabled'
         New-Item -ItemType Directory -Path (Join-Path $stash 'mods') -Force | Out-Null
         Move-Item -LiteralPath (Join-Path $portablePayload 'xinput1_4.dll') -Destination (Join-Path $stash 'xinput1_4.dll')
