@@ -1541,5 +1541,20 @@ export default {
   "Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.": "無効化するとトレーナーファイルは leowenya.exe の横の .leowenya-trainer-disabled/ に退避されるだけです。有効化で元に戻ります。削除されるものはありません。",
   "In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.": "ゲーム内で F4 を押すとトレーナーメニューが開きます。ログ: mods/ViceHookLoader.log と mods/ViceHook.log。",
   "Copy runtime path": "ランタイムパスをコピー",
-  "Kerosene trainer (F4 in game).": "Kerosene トレーナー (ゲーム内は F4)。"
+  "Kerosene trainer (F4 in game).": "Kerosene トレーナー (ゲーム内は F4)。",
+  "Trainer settings": "トレーナー設定",
+  "Install the trainer before editing its settings.": "設定を編集する前にトレーナーをインストールしてください。",
+  "Menu key": "メニューキー",
+  "Clean key": "クリーンキー",
+  "Ghost key": "ゴーストキー",
+  "Noclip key": "ノークリップキー",
+  "First-person key": "一人称キー",
+  "Trainer language": "トレーナー言語",
+  "Remember options": "オプションを記憶",
+  "Show hints": "ヒントを表示",
+  "Pricedown headings": "Pricedown フォント見出し",
+  "Experimental features": "実験的な機能",
+  "Update check": "アップデートを確認",
+  "Kerosene reads settings.ini while the game is closed; changes here save immediately.": "Kerosene はゲームを閉じているときに settings.ini を読み込みます。ここでの変更は即座に保存されます。",
+  "Trainer settings saved.": "トレーナー設定を保存しました。"
 } satisfies Record<string, string>

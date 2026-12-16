@@ -108,7 +108,7 @@ For command-line use, `LEOWENYA_MODS_DIR` adds a search folder and `LEOWENYA_NO_
 
 ### Trainer (Kerosene)
 
-The launcher's **Trainer** page manages the third-party [Kerosene](https://github.com/ACDevkit/Kerosene) trainer (pinned v0.11.1-alpha, SHA-256 verified): check its state, enable or disable it, or reinstall the pinned build in one click. Disabling only parks the loader and `mods\` plugins in `.leowenya-trainer-disabled\` beside `Leowenya.exe`; nothing is deleted and your trainer settings stay put. In the released Portable ZIP the trainer ships parked off. With it enabled, press **F4** in game for the menu (preset: `F3` clean, `F2` ghost, `F11` noclip, `F12` first-person). Logs land in `mods\ViceHookLoader.log` and `mods\ViceHook.log`.
+The launcher's **Trainer** page manages the third-party [Kerosene](https://github.com/ACDevkit/Kerosene) trainer (pinned v0.12.1-alpha, SHA-256 verified): check its state, enable or disable it, update or reinstall the pinned build in one click, and edit the trainer's own `settings.ini` (hotkeys, language, remember-options, hints, headings, experimental features, update check) right in the page. When an older trainer is installed the button becomes **Update Trainer**, which swaps in the verified pinned files and keeps your settings. Disabling only parks the loader and `mods\` plugins in `.leowenya-trainer-disabled\` beside `Leowenya.exe`; nothing is deleted and your trainer settings stay put. In the released Portable ZIP the trainer ships parked off. With it enabled, press **F4** in game for the menu (preset: `F3` clean, `F2` ghost, `F11` noclip, `F12` first-person). Logs land in `mods\ViceHookLoader.log` and `mods\ViceHook.log`.
 
 ### Ultrawide (built-in VI-Ultrawide)
 

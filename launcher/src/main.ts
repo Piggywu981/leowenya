@@ -44,7 +44,7 @@ import {
   refreshRuntimes,
   runRuntimeAction,
 } from './pages/system'
-import { drawTrainerProgress } from './pages/trainer'
+import { drawTrainerProgress, saveTrainerSetting } from './pages/trainer'
 import {
   CORE_TOKEN_KEYS,
   applyThemeToDocument,
@@ -88,6 +88,7 @@ import {
   type ProcessKind,
   type RuntimeProgress,
   type SettingsTab,
+  type TrainerSettingsValues,
   type UpdateProgress,
 } from './types'
 import { navigationIndex } from './ui'
@@ -203,7 +204,13 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (state.updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
-    if (target.dataset.runnerField) {
+    if (target.dataset.trainerInput !== undefined) {
+      void saveTrainerSetting(target.dataset.trainerInput as keyof TrainerSettingsValues, target.value)
+    } else if (target.dataset.trainerSelect !== undefined) {
+      void saveTrainerSetting(target.dataset.trainerSelect as keyof TrainerSettingsValues, target.value)
+    } else if (target.dataset.trainerToggle !== undefined && target instanceof HTMLInputElement) {
+      void saveTrainerSetting(target.dataset.trainerToggle as keyof TrainerSettingsValues, target.checked)
+    } else if (target.dataset.runnerField) {
       void editRunner(target.dataset.runnerField, target.value).catch(error => setNotice(error, true))
     } else if (target.dataset.mod && target instanceof HTMLInputElement) {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))

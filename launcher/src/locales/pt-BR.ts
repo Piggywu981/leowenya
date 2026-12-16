@@ -1379,5 +1379,20 @@ export default {
   "Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.": "Desativar apenas coloca os arquivos do trainer em .leowenya-trainer-disabled/ ao lado do leowenya.exe; ativar os move de volta. Nada é excluído.",
   "In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.": "No jogo, pressione F4 para o menu do trainer. Logs: mods/ViceHookLoader.log e mods/ViceHook.log.",
   "Copy runtime path": "Copiar caminho de execução",
-  "Kerosene trainer (F4 in game).": "Trainer Kerosene (F4 no jogo)."
+  "Kerosene trainer (F4 in game).": "Trainer Kerosene (F4 no jogo).",
+  "Trainer settings": "Configurações do trainer",
+  "Install the trainer before editing its settings.": "Instale o trainer antes de editar suas configurações.",
+  "Menu key": "Tecla de menu",
+  "Clean key": "Tecla de limpeza",
+  "Ghost key": "Tecla fantasma",
+  "Noclip key": "Tecla de noclip",
+  "First-person key": "Tecla de primeira pessoa",
+  "Trainer language": "Idioma do trainer",
+  "Remember options": "Lembrar opções",
+  "Show hints": "Mostrar dicas",
+  "Pricedown headings": "Títulos em Pricedown",
+  "Experimental features": "Recursos experimentais",
+  "Update check": "Verificar atualizações",
+  "Kerosene reads settings.ini while the game is closed; changes here save immediately.": "O Kerosene lê o settings.ini com o jogo fechado; as alterações aqui são salvas imediatamente.",
+  "Trainer settings saved.": "Configurações do trainer salvas."
 } satisfies Record<string, string>

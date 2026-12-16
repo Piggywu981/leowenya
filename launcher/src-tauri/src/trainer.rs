@@ -14,24 +14,25 @@
 //! the directory, and unrelated mods are never touched.
 
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use zip::ZipArchive;
 
-pub const VERSION: &str = "0.11.1-alpha";
-const ARCHIVE_NAME: &str = "Kerosene-0.11.1-alpha-larp.zip";
+pub const VERSION: &str = "0.12.1-alpha";
+const ARCHIVE_NAME: &str = "Kerosene-0.12.1-alpha-larp.zip";
 const ARCHIVE_URL: &str =
-    "https://github.com/ACDevkit/Kerosene/releases/download/v0.11.1-alpha/Kerosene-0.11.1-alpha-larp.zip";
-const ARCHIVE_SHA256: &str = "8E30717AECF466633BC9CA058170E75A6CB30553D0585643BA00C863B0623D9C";
-const LOADER_SHA256: &str = "40AA36F965A753429716F4A5EBE98B74E1DBCBC49E5C87528A86412BC851C19E";
-const VICEHOOK_SHA256: &str = "4FA021162840195C2D236ED8D4B51EF4C15EBC7535C9CC59BFA8D952B17E207D";
-const ASI_SHA256: &str = "82D0867D6CDCD1159420A314413D791EF3D80D7FD8646936187B7720DDDF3C96";
+    "https://github.com/ACDevkit/Kerosene/releases/download/v0.12.1-alpha/Kerosene-0.12.1-alpha-larp.zip";
+const ARCHIVE_SHA256: &str = "C37936F81447FEDCF4291DF5C6453EF8808C725DB894169F2A0861D62D47B806";
+const LOADER_SHA256: &str = "A186B0F93585A7C9A2561207BD9F362127DD94F3E9DC6BA9B7FCC0B34F196089";
+const VICEHOOK_SHA256: &str = "F9925EE7590E8D06F4D4E8A0E1EA7922A268B86B993008E852DF206A63CD406B";
+const ASI_SHA256: &str = "890F474DED258485E4139F3BFD365BCB40F4C0C8F64C4BE839FADC48B7EEB65A";
 
 pub const DISABLED_DIR: &str = ".leowenya-trainer-disabled";
 const BACKUP_DIR: &str = "Kerosene-backup";
@@ -441,6 +442,309 @@ pub fn update(app: &AppHandle, root: &Path) -> Result<Status> {
     download_install(app, root, target_enabled, &pins)
 }
 
+/// Keys of `mods\Kerosene\settings.ini` that the launcher lets the user edit.
+const HOTKEY_FIELDS: [(&str, &str); 5] = [
+    ("menu_key", "Menu key"),
+    ("clean_key", "Clean key"),
+    ("ghost_key", "Ghost key"),
+    ("noclip_key", "Noclip key"),
+    ("first_person_key", "First-person key"),
+];
+
+const BOOL_FIELDS: [(&str, &str); 5] = [
+    ("remember_options", "Remember options"),
+    ("show_hints", "Show hints"),
+    ("pricedown_headings", "Pricedown headings"),
+    ("experimental", "Experimental features"),
+    ("update_check", "Update check"),
+];
+
+const LANGUAGE_KEY: &str = "language";
+const DEFAULT_LANGUAGE: &str = "en-US";
+const FALLBACK_LANGUAGES: [&str; 9] = [
+    "de-DE", "en-US", "es-MX", "fr-FR", "pl-PL", "pt-BR", "ru-RU", "tr-TR", "zh-CN",
+];
+
+/// Editable subset of Kerosene's `settings.ini`, mirroring the trainer menu.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsValues {
+    pub menu_key: String,
+    pub clean_key: String,
+    pub ghost_key: String,
+    pub noclip_key: String,
+    pub first_person_key: String,
+    pub language: String,
+    pub remember_options: bool,
+    pub show_hints: bool,
+    pub pricedown_headings: bool,
+    pub experimental: bool,
+    pub update_check: bool,
+}
+
+impl Default for SettingsValues {
+    fn default() -> Self {
+        Self {
+            menu_key: "F4".into(),
+            clean_key: "F3".into(),
+            ghost_key: "F2".into(),
+            noclip_key: "F11".into(),
+            first_person_key: "F12".into(),
+            language: DEFAULT_LANGUAGE.into(),
+            remember_options: true,
+            show_hints: true,
+            pricedown_headings: true,
+            experimental: true,
+            update_check: true,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    /// Active `settings.ini` (beside the enabled trainer, else in the stash),
+    /// or None when no trainer files are installed yet.
+    pub path: Option<String>,
+    pub exists: bool,
+    /// Languages found under `locales\` plus the current value, sorted.
+    pub languages: Vec<String>,
+    pub values: SettingsValues,
+}
+
+/// The active `mods\Kerosene\settings.ini`: the enabled install wins, then the
+/// parked copy inside the stash. Never creates a file.
+fn settings_file(root: &Path) -> Option<PathBuf> {
+    [
+        root.join("mods").join("Kerosene").join("settings.ini"),
+        root.join(DISABLED_DIR).join("mods").join("Kerosene").join("settings.ini"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+}
+
+fn ini_lookup<'a>(text: &'a str, wanted: &str) -> Option<&'a str> {
+    for raw in text.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case(wanted)
+        {
+            return Some(value.trim());
+        }
+    }
+    None
+}
+
+fn ini_bool(text: &str, key: &str, fallback: bool) -> bool {
+    match ini_lookup(text, key).map(str::to_ascii_lowercase).as_deref() {
+        Some("1" | "true" | "yes" | "on") => true,
+        Some("0" | "false" | "no" | "off") => false,
+        _ => fallback,
+    }
+}
+
+fn read_values(text: &str) -> SettingsValues {
+    let mut values = SettingsValues::default();
+    for ((key, _), slot) in HOTKEY_FIELDS.iter().zip([
+        &mut values.menu_key,
+        &mut values.clean_key,
+        &mut values.ghost_key,
+        &mut values.noclip_key,
+        &mut values.first_person_key,
+    ]) {
+        if let Some(value) = ini_lookup(text, key)
+            && !value.is_empty()
+        {
+            *slot = value.to_string();
+        }
+    }
+    if let Some(value) = ini_lookup(text, LANGUAGE_KEY)
+        && !value.is_empty()
+    {
+        values.language = value.to_string();
+    }
+    values.remember_options = ini_bool(text, "remember_options", values.remember_options);
+    values.show_hints = ini_bool(text, "show_hints", values.show_hints);
+    values.pricedown_headings = ini_bool(text, "pricedown_headings", values.pricedown_headings);
+    values.experimental = ini_bool(text, "experimental", values.experimental);
+    values.update_check = ini_bool(text, "update_check", values.update_check);
+    values
+}
+
+/// Language names available in the trainer's `locales\*.ini` catalogs.
+fn available_languages(root: &Path, current: &str) -> Vec<String> {
+    let mut languages = BTreeSet::new();
+    for base in [root.to_path_buf(), root.join(DISABLED_DIR)] {
+        if let Ok(entries) = fs::read_dir(base.join("mods").join("Kerosene").join("locales")) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("ini")
+                    && let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
+                {
+                    languages.insert(stem.to_string());
+                }
+            }
+        }
+    }
+    if languages.is_empty() {
+        languages.extend(FALLBACK_LANGUAGES.into_iter().map(str::to_string));
+    }
+    if !current.is_empty() {
+        languages.insert(current.to_string());
+    }
+    languages.into_iter().collect()
+}
+
+fn languages_for(root: Option<&Path>, current: &str) -> Vec<String> {
+    match root {
+        Some(root) => available_languages(root, current),
+        None => {
+            let mut languages: BTreeSet<String> =
+                FALLBACK_LANGUAGES.into_iter().map(str::to_string).collect();
+            if !current.is_empty() {
+                languages.insert(current.to_string());
+            }
+            languages.into_iter().collect()
+        }
+    }
+}
+
+fn with_path(root: Option<&Path>, path: Option<PathBuf>, values: SettingsValues) -> Settings {
+    let languages = languages_for(root, &values.language);
+    let exists = path.is_some();
+    Settings {
+        path: path.map(|path| path.display().to_string()),
+        exists,
+        languages,
+        values,
+    }
+}
+
+pub fn settings(root: Option<&Path>) -> Settings {
+    match root.and_then(settings_file) {
+        Some(path) => {
+            let values = fs::read_to_string(&path)
+                .map(|text| read_values(&text))
+                .unwrap_or_default();
+            with_path(root, Some(path), values)
+        }
+        None => with_path(root, None, SettingsValues::default()),
+    }
+}
+
+fn normalize_hotkey(value: &str, name: &str) -> Result<String> {
+    let key = value.trim().to_string();
+    let printable = (1..=32).contains(&key.len())
+        && key.chars().all(|c| matches!(c, ' '..='~'))
+        && !key.contains('=')
+        && !key.contains('|');
+    ensure!(printable, "Enter a single key name such as F4 or J for {name}");
+    Ok(key)
+}
+
+fn normalize(mut values: SettingsValues) -> Result<SettingsValues> {
+    let hotkey = |value: String, name: &str| normalize_hotkey(&value, name);
+    values.menu_key = hotkey(values.menu_key, "Menu key")?;
+    values.clean_key = hotkey(values.clean_key, "Clean key")?;
+    values.ghost_key = hotkey(values.ghost_key, "Ghost key")?;
+    values.noclip_key = hotkey(values.noclip_key, "Noclip key")?;
+    values.first_person_key = hotkey(values.first_person_key, "First-person key")?;
+    values.language = values.language.trim().to_string();
+    ensure!(
+        !values.language.is_empty()
+            && values.language.len() <= 24
+            && values.language.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "Choose a valid trainer language code."
+    );
+    Ok(values)
+}
+
+fn rewrite_line(line: &str, key: &str, value: &str) -> String {
+    let body = line.strip_suffix('\n').unwrap_or(line);
+    let (body, ending) = match (body.strip_suffix('\r'), line.ends_with('\n')) {
+        (Some(body), true) => (body, "\r\n"),
+        (Some(body), false) => (body, "\r"),
+        (None, true) => (body, "\n"),
+        (None, false) => (body, ""),
+    };
+    let trimmed = body.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+        return line.to_string();
+    }
+    match trimmed.split_once('=') {
+        Some((existing, _)) if existing.trim().eq_ignore_ascii_case(key) => {
+            format!("{key}={value}{ending}")
+        }
+        _ => line.to_string(),
+    }
+}
+
+/// Rewrite only the keys the launcher edits, keeping comments, blank lines,
+/// unknown keys, line endings and any BOM of the existing file. Missing keys
+/// are appended in Kerosene's `key=value` form.
+pub fn apply_settings(text: &str, values: &SettingsValues) -> String {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut fields: Vec<(&str, String)> = HOTKEY_FIELDS
+        .iter()
+        .map(|(key, _)| *key)
+        .zip([
+            &values.menu_key,
+            &values.clean_key,
+            &values.ghost_key,
+            &values.noclip_key,
+            &values.first_person_key,
+        ])
+        .map(|(key, value)| (key, value.clone()))
+        .collect();
+    fields.push((LANGUAGE_KEY, values.language.clone()));
+    fields.extend(
+        BOOL_FIELDS
+            .iter()
+            .map(|(key, _)| *key)
+            .zip([
+                values.remember_options,
+                values.show_hints,
+                values.pricedown_headings,
+                values.experimental,
+                values.update_check,
+            ])
+            .map(|(key, value)| (key, if value { "1" } else { "0" }.to_string())),
+    );
+    let mut updated = text.to_string();
+    for (key, value) in &fields {
+        updated = updated
+            .split_inclusive('\n')
+            .map(|line| rewrite_line(line, key, value))
+            .collect::<String>();
+    }
+    for (key, value) in fields {
+        if ini_lookup(&updated, key).is_none() {
+            if !updated.is_empty() && !updated.ends_with('\n') {
+                updated.push_str(newline);
+            }
+            updated.push_str(&format!("{key}={value}{newline}"));
+        }
+    }
+    updated
+}
+
+/// Save the editable settings through `mods\Kerosene\settings.ini`, refusing
+/// values Kerosene itself would not accept and leaving the file untouched on
+/// any validation failure.
+pub fn save_settings(root: &Path, values: SettingsValues) -> Result<Settings> {
+    let file = settings_file(root).context("Install the Kerosene trainer before editing its settings")?;
+    let values = normalize(values)?;
+    let original = fs::read_to_string(&file).with_context(|| format!("Could not read {}", file.display()))?;
+    let updated = apply_settings(&original, &values);
+    if updated != original {
+        crate::settings::atomic_write(&file, updated.as_bytes())?;
+    }
+    Ok(settings(Some(root)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,5 +982,185 @@ mod tests {
         let pins = test_pins(b"loader", b"vice", b"asi", "0000000000000000000000000000000000000000000000000000000000000000");
         assert!(install_from_archive(&archive_path, &root, &root, &pins).is_err());
         assert!(!root.join("xinput1_4.dll").exists());
+    }
+
+    #[test]
+    fn settings_without_a_trainer_report_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let none = trainer_settings_view(None);
+        assert!(!none.exists);
+        assert!(none.path.is_none());
+        assert_eq!(none.values, SettingsValues::default());
+        assert_eq!(none.values.menu_key, "F4");
+        assert_eq!(none.values.first_person_key, "F12");
+        assert_eq!(none.values.language, "en-US");
+        let empty = trainer_settings_view(Some(temp.path()));
+        assert!(!empty.exists);
+        assert_eq!(empty.values, SettingsValues::default());
+        assert_eq!(empty.languages, FALLBACK_LANGUAGES.map(str::to_string).to_vec());
+    }
+
+    #[test]
+    fn settings_read_ini_values_and_locale_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let kerosene = root.join("mods").join("Kerosene");
+        fs::create_dir_all(kerosene.join("locales")).unwrap();
+        for locale in ["en-US", "de-DE", "zh-CN"] {
+            fs::write(kerosene.join("locales").join(format!("{locale}.ini")), "[x]\n").unwrap();
+        }
+        fs::write(
+            kerosene.join("settings.ini"),
+            "# kero\nmenu_key=G\nclean_key = F9\nghost_key=F2\nghost_pad=none\nnoclip_key=none\nfirst_person_key=V\nlanguage=zh-CN\nremember_options=0\nshow_hints=false\npricedown_headings=1\nexperimental=off\nupdate_check=no\n",
+        )
+        .unwrap();
+        let view = trainer_settings_view(Some(root));
+        assert!(view.exists);
+        assert_eq!(view.path.as_deref(), Some(kerosene.join("settings.ini").display().to_string().as_str()));
+        assert_eq!(view.values.menu_key, "G");
+        assert_eq!(view.values.clean_key, "F9");
+        assert_eq!(view.values.ghost_key, "F2");
+        assert_eq!(view.values.noclip_key, "none");
+        assert_eq!(view.values.first_person_key, "V");
+        assert_eq!(view.values.language, "zh-CN");
+        assert!(!view.values.remember_options);
+        assert!(!view.values.show_hints);
+        assert!(view.values.pricedown_headings);
+        assert!(!view.values.experimental);
+        assert!(!view.values.update_check);
+        assert_eq!(view.languages, vec!["de-DE", "en-US", "zh-CN"]);
+    }
+
+    #[test]
+    fn save_settings_rewrites_only_editable_keys_and_keeps_crlf() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let kerosene = root.join("mods").join("Kerosene");
+        fs::create_dir_all(kerosene.join("locales")).unwrap();
+        fs::write(kerosene.join("locales").join("fr-FR.ini"), "[x]\n").unwrap();
+        let original = "\u{feff}# Kerosene settings\r\n# keep me\r\nmenu_key=G\r\naccent=5\r\n; unknown note\r\naddon_job_cap=8\r\nlanguage=zh-CN\r\nshow_hints=1\r\nkeybind.1=F4|none|0|1|main|row\r\n";
+        fs::write(kerosene.join("settings.ini"), original).unwrap();
+        let mut values = SettingsValues::default();
+        values.menu_key = " F8 ".into();
+        values.noclip_key = "End".into();
+        values.language = "fr-FR".into();
+        values.show_hints = false;
+        values.experimental = false;
+        let saved = save_settings(root, values.clone()).unwrap();
+        assert_eq!(saved.values.menu_key, "F8");
+        assert_eq!(saved.values.language, "fr-FR");
+        assert!(saved.languages.contains(&"fr-FR".to_string()));
+        let updated = fs::read_to_string(kerosene.join("settings.ini")).unwrap();
+        assert!(updated.starts_with("\u{feff}# Kerosene settings\r\n# keep me\r\n"));
+        for kept in [
+            "accent=5\r\n",
+            "; unknown note\r\n",
+            "addon_job_cap=8\r\n",
+            "keybind.1=F4|none|0|1|main|row\r\n",
+        ] {
+            assert!(updated.contains(kept), "missing {kept:?} in {updated:?}");
+        }
+        assert!(updated.contains("menu_key=F8\r\n"));
+        assert!(updated.contains("noclip_key=End\r\n"));
+        assert!(updated.contains("language=fr-FR\r\n"));
+        assert!(updated.contains("show_hints=0\r\n"));
+        assert!(updated.contains("experimental=0\r\n"));
+        assert!(updated.contains("clean_key=F3\r\n"));
+        assert!(updated.contains("first_person_key=F12\r\n"));
+        assert!(updated.contains("update_check=1\r\n"));
+        assert!(!updated.replace("\r\n", "").contains('\n'), "lone LF introduced");
+        // Setting the same values again is a no-op byte for byte.
+        save_settings(root, saved.values.clone()).unwrap();
+        assert_eq!(fs::read_to_string(kerosene.join("settings.ini")).unwrap(), updated);
+        assert_eq!(read_values(&updated), saved.values);
+    }
+
+    #[test]
+    fn save_settings_appends_missing_keys_with_the_file_newline() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let kerosene = root.join("mods").join("Kerosene");
+        fs::create_dir_all(&kerosene).unwrap();
+        fs::write(kerosene.join("settings.ini"), "menu_key=F4\naccent=5").unwrap();
+        save_settings(root, SettingsValues::default()).unwrap();
+        let updated = fs::read_to_string(kerosene.join("settings.ini")).unwrap();
+        assert!(updated.starts_with("menu_key=F4\naccent=5\nclean_key=F3\n"));
+        for (key, _) in HOTKEY_FIELDS.iter().chain(BOOL_FIELDS.iter()) {
+            assert_eq!(updated.matches(&format!("{key}=")).count(), 1, "{key}");
+        }
+        assert_eq!(updated.matches("language=").count(), 1);
+        assert!(!updated.contains('\r'));
+    }
+
+    #[test]
+    fn save_settings_rejects_bad_values_without_touching_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let kerosene = root.join("mods").join("Kerosene");
+        fs::create_dir_all(&kerosene).unwrap();
+        let file = kerosene.join("settings.ini");
+        let original = b"menu_key=F4\r\naccent=5\r\n".to_vec();
+        fs::write(&file, &original).unwrap();
+        let mut bad_key = SettingsValues::default();
+        bad_key.menu_key = "F4|F5".into();
+        let error = save_settings(root, bad_key).unwrap_err().to_string();
+        assert!(error.contains("Menu key"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), original);
+        let mut bad_language = SettingsValues::default();
+        bad_language.language = "fr FR".into();
+        assert!(save_settings(root, bad_language).unwrap_err().to_string().contains("language"));
+        let mut empty_language = SettingsValues::default();
+        empty_language.language = "  ".into();
+        assert!(save_settings(root, empty_language).is_err());
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
+
+    #[test]
+    fn save_settings_refuses_when_no_trainer_is_installed() {
+        let temp = tempfile::tempdir().unwrap();
+        let error = save_settings(temp.path(), SettingsValues::default()).unwrap_err().to_string();
+        assert!(error.contains("Install the Kerosene trainer"), "{error}");
+        assert!(!temp.path().join("mods").exists());
+    }
+
+    #[test]
+    fn save_settings_edits_the_parked_copy_while_disabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let stash = root.join(DISABLED_DIR).join("mods").join("Kerosene");
+        fs::create_dir_all(&stash).unwrap();
+        fs::write(stash.join("settings.ini"), "menu_key=F4\naccent=7\n").unwrap();
+        let mut values = SettingsValues::default();
+        values.ghost_key = "B".into();
+        let saved = save_settings(root, values).unwrap();
+        assert!(saved.exists);
+        assert_eq!(saved.values.ghost_key, "B");
+        assert!(saved.path.as_deref().unwrap().contains(DISABLED_DIR));
+        let parked = fs::read_to_string(stash.join("settings.ini")).unwrap();
+        assert!(parked.contains("ghost_key=B\n"));
+        assert!(parked.contains("accent=7\n"));
+        assert!(!root.join("mods").join("Kerosene").join("settings.ini").exists());
+    }
+
+    #[test]
+    fn enabled_settings_win_over_a_parked_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let stash = root.join(DISABLED_DIR).join("mods").join("Kerosene");
+        let live = root.join("mods").join("Kerosene");
+        fs::create_dir_all(&stash).unwrap();
+        fs::create_dir_all(&live).unwrap();
+        fs::write(stash.join("settings.ini"), "menu_key=B\n").unwrap();
+        fs::write(live.join("settings.ini"), "menu_key=H\n").unwrap();
+        let view = trainer_settings_view(Some(root));
+        assert_eq!(view.values.menu_key, "H");
+        assert!(view.path.as_deref().unwrap().contains("mods"));
+        assert!(!view.path.as_deref().unwrap().contains(DISABLED_DIR));
+    }
+
+    /// Small wrapper keeping the tests readable: `settings(None)` is the
+    /// launcher's unconfigured state, `settings(Some(root))` the game root.
+    fn trainer_settings_view(root: Option<&Path>) -> Settings {
+        settings(root)
     }
 }

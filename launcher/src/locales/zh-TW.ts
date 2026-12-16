@@ -1616,5 +1616,20 @@ export default {
   "Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.": "關閉時僅將修改器檔案停放到 leowenya.exe 旁的 .leowenya-trainer-disabled/；開啟時移回。不會刪除任何檔案。",
   "In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.": "遊戲內按 F4 開啟修改器選單。日誌：mods/ViceHookLoader.log 和 mods/ViceHook.log。",
   "Copy runtime path": "複製執行階段路徑",
-  "Kerosene trainer (F4 in game).": "Kerosene 修改器（遊戲內按 F4）。"
+  "Kerosene trainer (F4 in game).": "Kerosene 修改器（遊戲內按 F4）。",
+  "Trainer settings": "修改器設定",
+  "Install the trainer before editing its settings.": "請先安裝修改器，再編輯其設定。",
+  "Menu key": "選單熱鍵",
+  "Clean key": "清理熱鍵",
+  "Ghost key": "幽靈熱鍵",
+  "Noclip key": "穿牆熱鍵",
+  "First-person key": "第一人稱熱鍵",
+  "Trainer language": "修改器語言",
+  "Remember options": "記住選項",
+  "Show hints": "顯示提示",
+  "Pricedown headings": "Pricedown 字體標題",
+  "Experimental features": "實驗性功能",
+  "Update check": "檢查更新",
+  "Kerosene reads settings.ini while the game is closed; changes here save immediately.": "遊戲關閉時 Kerosene 才會讀取 settings.ini；此處的修改會立即儲存。",
+  "Trainer settings saved.": "修改器設定已儲存。"
 } satisfies Record<string, string>

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Trainer: Kerosene pin moves to v0.12.1-alpha (archive, loader, ViceHook
+  and Kerosene.asi SHA-256 pins updated in the launcher and
+  `scripts/get-kerosene.ps1`). An older installed trainer now shows
+  **Update Trainer** and is upgraded in place, settings kept.
+- Trainer page: new **Trainer settings** card editing the trainer's
+  `mods\Kerosene\settings.ini` (menu/clean/ghost/noclip/first-person keys,
+  language, remember options, hints, Pricedown headings, experimental
+  features, update check). Unknown keys, comments and line endings are kept;
+  the parked copy is edited while the trainer is disabled. New launcher
+  commands `trainer_settings` / `trainer_save_settings`.
+
 ## 0.2.0 - 2026-12-16
 
 First tagged fork release (Leowenya by Piggywu981), on the v0.7.5 sync

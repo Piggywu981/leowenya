@@ -87,10 +87,10 @@ if ($Uninstall) {
     return
 }
 
-# Pinned official release: https://github.com/ACDevkit/Kerosene/releases/tag/v0.11.1-alpha
-$version = '0.11.1-alpha'
+# Pinned official release: https://github.com/ACDevkit/Kerosene/releases/tag/v0.12.1-alpha
+$version = '0.12.1-alpha'
 $archiveName = "Kerosene-$version-larp.zip"
-$archiveSha256 = '8E30717AECF466633BC9CA058170E75A6CB30553D0585643BA00C863B0623D9C'
+$archiveSha256 = 'C37936F81447FEDCF4291DF5C6453EF8808C725DB894169F2A0861D62D47B806'
 $url = "https://github.com/ACDevkit/Kerosene/releases/download/v$version/$archiveName"
 $mirror = $env:LEOWENYA_GITHUB_MIRROR
 if ($mirror -and $mirror -ne 'off') {

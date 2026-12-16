@@ -193,6 +193,8 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.runtimeRequest++
       void refreshRuntimes(state.tab === 'System')
       state.trainer = undefined
+      state.trainerSettings = undefined
+      state.trainerSettingsBusy = false
       state.trainerRequest++
       if (state.tab === 'Trainer') void refreshTrainer()
     }

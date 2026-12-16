@@ -223,6 +223,28 @@ export interface TrainerStatus {
 
 export type TrainerProgress = RuntimeProgress
 
+/** Editable subset of Kerosene's `mods\Kerosene\settings.ini`. */
+export interface TrainerSettingsValues {
+  menuKey: string
+  cleanKey: string
+  ghostKey: string
+  noclipKey: string
+  firstPersonKey: string
+  language: string
+  rememberOptions: boolean
+  showHints: boolean
+  pricedownHeadings: boolean
+  experimental: boolean
+  updateCheck: boolean
+}
+
+export interface TrainerSettings {
+  path: string | null
+  exists: boolean
+  languages: string[]
+  values: TrainerSettingsValues
+}
+
 export interface PathCheckState {
   version?: string
   state: 'ok' | 'missing' | 'optional' | 'error'

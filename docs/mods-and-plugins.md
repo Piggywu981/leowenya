@@ -30,15 +30,26 @@ are loaded directly as a fallback.
 .\scripts\get-kerosene.ps1
 ```
 
-The script pins Kerosene **0.11.1-alpha** (the `larp` build, which covers Vodka
+The script pins Kerosene **0.12.1-alpha** (the `larp` build, which covers Vodka
 and its forks), downloads
-`Kerosene-0.11.1-alpha-larp.zip` from the official GitHub release, verifies the
-SHA-256 (`8E30717A…3D9C`), and installs into `target\release` by default —
+`Kerosene-0.12.1-alpha-larp.zip` from the official GitHub release, verifies the
+SHA-256 (`C37936F8…7806`), and installs into `target\release` by default —
 `-Destination` points it at any folder containing `leowenya.exe`. Set
 `LEOWENYA_GITHUB_MIRROR` to a mirror prefix (or `off`) to download through the
 same mirror the launcher uses. It refuses to run while the game is open, and
 anything it replaces is first copied to `Kerosene-backup\<timestamp>\` beside
 the executable.
+
+The launcher's **Trainer** page carries the same pin for the archive and the
+three extracted members (loader, `ViceHook.dll`, `Kerosene.asi`). With an
+older trainer installed its button reads **Update Trainer** and replaces the
+verified files in place, keeping `settings.ini`. The page also edits the
+trainer's `mods\Kerosene\settings.ini` directly while the game is closed:
+`menu_key`, `clean_key`, `ghost_key`, `noclip_key`, `first_person_key`,
+`language`, `remember_options`, `show_hints`, `pricedown_headings`,
+`experimental` and `update_check`. Every other key, comment and line ending is
+kept; when the trainer is parked off, the parked copy in
+`.leowenya-trainer-disabled\` is the one edited.
 
 Resulting layout:
 

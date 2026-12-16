@@ -2858,3 +2858,27 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 .kb-sens-control .input.num {
   width: 108px;
 }
+
+/* Trainer page: action row and settings.ini editor */
+.trainer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.trainer-settings .card-head {
+  padding-inline: 2px;
+}
+
+.trainer-key-input {
+  width: 136px;
+  text-align: center;
+  direction: ltr;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.trainer-settings .select-wrap {
+  min-width: 150px;
+}

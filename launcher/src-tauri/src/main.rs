@@ -425,11 +425,11 @@ fn runtime_operation(
     Ok(runtimes::list(Some(&root)))
 }
 
-fn trainer_operation(
+fn trainer_operation<T>(
     state: &Launcher,
     exe: &Path,
-    action: impl FnOnce(&Path) -> Result<trainer::Status>,
-) -> Result<trainer::Status> {
+    action: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     let (_operation, settings) = begin_operation(state, "An installation is already in progress")
         .map_err(anyhow::Error::msg)?;
     drop(settings);
@@ -483,6 +483,37 @@ async fn trainer_update(
         reply(trainer_operation(&state, &leowenya_exe, |root| {
             platform::validate_runtime(&leowenya_exe)?;
             trainer::update(&app, root)
+        }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Read-only view of `mods\Kerosene\settings.ini` (active copy, else the one
+/// parked in the disabled stash). No install lock: nothing is written.
+#[tauri::command]
+async fn trainer_settings(leowenya_exe: PathBuf) -> Reply<trainer::Settings> {
+    async_runtime::spawn_blocking(move || {
+        let root = platform::validate_runtime(&leowenya_exe)
+            .and_then(|_| process::runtime_dir(&leowenya_exe))
+            .ok();
+        reply(Ok(trainer::settings(root.as_deref())))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn trainer_save_settings(
+    state: State<'_, Launcher>,
+    leowenya_exe: PathBuf,
+    values: trainer::SettingsValues,
+) -> Reply<trainer::Settings> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply(trainer_operation(&state, &leowenya_exe, |root| {
+            platform::validate_runtime(&leowenya_exe)?;
+            trainer::save_settings(root, values)
         }))
     })
     .await
@@ -781,10 +812,12 @@ fn main() {
             runtimes::open_runtime_folder,
             first_run::resolve_game_path,
             install_runtimes,
-            import_runtime,
-            trainer_status,
-            trainer_set_enabled,
-            trainer_update,
+    import_runtime,
+    trainer_status,
+    trainer_set_enabled,
+    trainer_update,
+    trainer_settings,
+    trainer_save_settings,
             check_update,
             previous_releases,
             install_update,

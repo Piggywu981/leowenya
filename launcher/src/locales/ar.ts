@@ -1379,5 +1379,20 @@ export default {
   "Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.": "يؤدي التعطيل فقط إلى نقل ملفات المدرب إلى .leowenya-trainer-disabled/ بجانب leowenya.exe؛ والتفعيل يعيدها. لا يُحذف شيء.",
   "In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.": "في اللعبة، اضغط F4 لفتح قائمة المدرب. السجلات: mods/ViceHookLoader.log وmods/ViceHook.log.",
   "Copy runtime path": "نسخ مسار وقت التشغيل",
-  "Kerosene trainer (F4 in game).": "مدرب Kerosene (F4 داخل اللعبة)."
+  "Kerosene trainer (F4 in game).": "مدرب Kerosene (F4 داخل اللعبة).",
+  "Trainer settings": "إعدادات المدرب",
+  "Install the trainer before editing its settings.": "ثبّت المدرب قبل تحرير إعداداته.",
+  "Menu key": "مفتاح القائمة",
+  "Clean key": "مفتاح التنظيف",
+  "Ghost key": "مفتاح الشبح",
+  "Noclip key": "مفتاح النوكليب",
+  "First-person key": "مفتاح منظور الشخص الأول",
+  "Trainer language": "لغة المدرب",
+  "Remember options": "تذكّر الخيارات",
+  "Show hints": "إظهار التلميحات",
+  "Pricedown headings": "عناوين بخط Pricedown",
+  "Experimental features": "ميزات تجريبية",
+  "Update check": "التحقق من التحديثات",
+  "Kerosene reads settings.ini while the game is closed; changes here save immediately.": "يقرأ Kerosene ملف settings.ini أثناء إغلاق اللعبة؛ التغييرات هنا تُحفظ فورًا.",
+  "Trainer settings saved.": "تم حفظ إعدادات المدرب."
 } satisfies Record<string, string>

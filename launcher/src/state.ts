@@ -20,6 +20,7 @@ import {
   type SetupCheck,
   type Tab,
   type TrainerProgress,
+  type TrainerSettings,
   type TrainerStatus,
   type UpdateInfo,
   type UpdateProgress,
@@ -59,6 +60,8 @@ class LauncherState {
   trainerLoading = false
   trainerProgress: TrainerProgress | undefined
   trainerRequest = 0
+  trainerSettings: TrainerSettings | undefined
+  trainerSettingsBusy = false
   settingsRequest = 0
   cacheEdit: CacheEdit | undefined
   cacheWrite: { value: string; done: Promise<void> } | undefined

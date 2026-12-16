@@ -3,7 +3,7 @@ import { setNotice } from '../feedback'
 import { t } from '../i18n'
 import { el, formatBytes, isBusyProcess, leowenyaRootDir, tx } from '../render'
 import { state } from '../state'
-import { type TrainerStatus } from '../types'
+import { type TrainerSettings, type TrainerSettingsValues, type TrainerStatus } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
@@ -53,10 +53,77 @@ function fileRow(title: string, detail: string, present: boolean, verified: bool
     </article>`
 }
 
+/** Editable subset of `mods/Kerosene/settings.ini` (the trainer's own menu). */
+function renderSettings(): string {
+  const settings = state.trainerSettings
+  if (!settings?.exists) {
+    return `
+      <section class="card trainer-settings" aria-labelledby="trainer-settings-heading">
+        <div class="card-head"><h2 class="card-title" id="trainer-settings-heading">${tx('Trainer settings')}</h2></div>
+        <p class="runtime-files-note">${tx('Install the trainer before editing its settings.')}</p>
+      </section>`
+  }
+  const locked = state.trainerBusy || state.trainerLoading || state.trainerSettingsBusy || isBusyProcess() || !leowenyaRootDir()
+  const disabled = locked ? ' disabled' : ''
+  const keyRow = (field: keyof TrainerSettingsValues, label: string, value: string): string => `
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-label-row"><label class="setting-label" for="trainer-setting-${field}">${esc(label)}</label></div>
+      </div>
+      <div class="setting-control-cell">
+        <input type="text" class="input trainer-key-input" id="trainer-setting-${field}" data-trainer-input="${field}" value="${esc(value)}" maxlength="32" spellcheck="false" autocomplete="off"${disabled}>
+      </div>
+    </div>`
+  const toggleRow = (field: keyof TrainerSettingsValues, label: string, checked: boolean): string => `
+    <div class="setting-row">
+      <div class="setting-info">
+        <div class="setting-label-row"><span class="setting-label" id="trainer-setting-${field}-label">${esc(label)}</span></div>
+      </div>
+      <div class="setting-control-cell">
+        <span class="switch">
+          <input type="checkbox" role="switch" id="trainer-setting-${field}" data-trainer-toggle="${field}" aria-labelledby="trainer-setting-${field}-label"${checked ? ' checked' : ''}${disabled}>
+          <span class="switch-track" aria-hidden="true"></span>
+        </span>
+      </div>
+    </div>`
+  const v = settings.values
+  const languageOptions = settings.languages
+    .map(code => `<option value="${esc(code)}"${code === v.language ? ' selected' : ''}>${esc(code)}</option>`)
+    .join('')
+  return `
+      <section class="card trainer-settings" id="trainer-settings" aria-labelledby="trainer-settings-heading">
+        <div class="card-head"><h2 class="card-title" id="trainer-settings-heading">${tx('Trainer settings')}</h2></div>
+        <div class="flat-rows inset">
+          ${keyRow('menuKey', tx('Menu key'), v.menuKey)}
+          ${keyRow('cleanKey', tx('Clean key'), v.cleanKey)}
+          ${keyRow('ghostKey', tx('Ghost key'), v.ghostKey)}
+          ${keyRow('noclipKey', tx('Noclip key'), v.noclipKey)}
+          ${keyRow('firstPersonKey', tx('First-person key'), v.firstPersonKey)}
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label-row"><label class="setting-label" for="trainer-setting-language">${tx('Trainer language')}</label></div>
+            </div>
+            <div class="setting-control-cell">
+              <div class="select-wrap">
+                <select id="trainer-setting-language" class="select-native" data-trainer-select="language"${disabled}>${languageOptions}</select>
+                <span class="select-chevron">${icons.chevron}</span>
+              </div>
+            </div>
+          </div>
+          ${toggleRow('rememberOptions', tx('Remember options'), v.rememberOptions)}
+          ${toggleRow('showHints', tx('Show hints'), v.showHints)}
+          ${toggleRow('pricedownHeadings', tx('Pricedown headings'), v.pricedownHeadings)}
+          ${toggleRow('experimental', tx('Experimental features'), v.experimental)}
+          ${toggleRow('updateCheck', tx('Update check'), v.updateCheck)}
+        </div>
+        <p class="runtime-files-note">${tx('Kerosene reads settings.ini while the game is closed; changes here save immediately.')}</p>
+      </section>`
+}
+
 function renderTrainer(): string {
   const root = leowenyaRootDir()
   const tr = state.trainer
-  const busy = state.trainerBusy || state.trainerLoading || isBusyProcess() || !root
+  const busy = state.trainerBusy || state.trainerLoading || state.trainerSettingsBusy || isBusyProcess() || !root
   const installed = !!tr && (tr.loaderPresent || tr.vicehookPresent || tr.asiPresent)
   const updateLabel = !installed ? tx('Install Trainer') : tr?.updateAvailable ? tx('Update Trainer') : tx('Reinstall Trainer')
   const versionLine = tr ? `Kerosene ${esc(tr.version)}${tr.root ? ` · ${esc(tr.root)}` : ''}` : ''
@@ -98,13 +165,16 @@ function renderTrainer(): string {
       </div>
       <p class="runtime-files-note">${tx('Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.')}</p>
       <p class="runtime-files-note">${tx('In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.')}</p>
+      ${renderSettings()}
     </div>`
 }
 
 function drawTrainerProgress(): void {
   const slot = el('trainer-progress-slot')
   const recheck = el<HTMLButtonElement>('trainer-recheck')
-  if (recheck) recheck.disabled = state.trainerBusy || state.trainerLoading || !leowenyaRootDir()
+  if (recheck) {
+    recheck.disabled = state.trainerBusy || state.trainerLoading || state.trainerSettingsBusy || !leowenyaRootDir()
+  }
   if (!slot) return
   const update = state.trainerProgress
   if (state.trainerBusy && update?.id === 'kerosene') {
@@ -132,12 +202,20 @@ function drawTrainerProgress(): void {
 }
 
 async function refreshTrainer(rerender = true): Promise<void> {
+  if (state.trainerSettingsBusy) return
   const request = ++state.trainerRequest
   state.trainerLoading = true
   if (rerender && state.tab === 'Trainer') views.renderPane()
   try {
-    const next = await invoke<TrainerStatus>('trainer_status', { leowenyaExe: state.config.paths.leowenyaExe })
-    if (request === state.trainerRequest) state.trainer = next
+    const leowenyaExe = state.config.paths.leowenyaExe
+    const [next, settings] = await Promise.all([
+      invoke<TrainerStatus>('trainer_status', { leowenyaExe }),
+      invoke<TrainerSettings>('trainer_settings', { leowenyaExe }).catch(() => undefined),
+    ])
+    if (request === state.trainerRequest) {
+      state.trainer = next
+      if (settings) state.trainerSettings = settings
+    }
   } catch (error) {
     if (request === state.trainerRequest && rerender) setNotice(error, true)
   } finally {
@@ -149,8 +227,30 @@ async function refreshTrainer(rerender = true): Promise<void> {
   }
 }
 
+async function saveTrainerSetting(field: keyof TrainerSettingsValues, value: string | boolean): Promise<void> {
+  const settings = state.trainerSettings
+  const leowenyaExe = state.config.paths.leowenyaExe
+  if (!settings?.exists || state.trainerSettingsBusy || state.trainerBusy || state.trainerLoading
+    || isBusyProcess() || !leowenyaExe) return
+  state.trainerSettingsBusy = true
+  if (state.tab === 'Trainer') views.renderPane()
+  try {
+    const next = await invoke<TrainerSettings>('trainer_save_settings', {
+      leowenyaExe,
+      values: { ...settings.values, [field]: value },
+    })
+    state.trainerSettings = next
+    setNotice(t('Trainer settings saved.'))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    state.trainerSettingsBusy = false
+    if (state.tab === 'Trainer') views.renderPane()
+  }
+}
+
 async function runTrainerAction(action: TrainerAction): Promise<void> {
-  if (state.trainerBusy || isBusyProcess() || !state.config.paths.leowenyaExe) return
+  if (state.trainerBusy || state.trainerLoading || state.trainerSettingsBusy || isBusyProcess() || !state.config.paths.leowenyaExe) return
   const leowenyaExe = state.config.paths.leowenyaExe
   state.trainerBusy = true
   setNotice()
@@ -165,12 +265,24 @@ async function runTrainerAction(action: TrainerAction): Promise<void> {
     setNotice(t(action === 'enable' ? 'Trainer enabled.' : action === 'disable' ? 'Trainer disabled.' : 'Trainer updated.'))
   } catch (error) {
     setNotice(error, true)
-    await refreshTrainer(false)
   } finally {
     state.trainerBusy = false
     state.trainerProgress = undefined
-    if (state.tab === 'Trainer') views.renderPane()
-    else views.updateChrome()
+    state.trainerLoading = true
+    try {
+      const [next, settings] = await Promise.all([
+        invoke<TrainerStatus>('trainer_status', { leowenyaExe }),
+        invoke<TrainerSettings>('trainer_settings', { leowenyaExe }).catch(() => undefined),
+      ])
+      state.trainer = next
+      if (settings) state.trainerSettings = settings
+    } catch {
+      // Keep the last known status; the notice already reports the failure.
+    } finally {
+      state.trainerLoading = false
+      if (state.tab === 'Trainer') views.renderPane()
+      else views.updateChrome()
+    }
   }
 }
 
@@ -186,4 +298,4 @@ const trainerPage: Page = {
   },
 }
 
-export { drawTrainerProgress, refreshTrainer, runTrainerAction, trainerPage }
+export { drawTrainerProgress, refreshTrainer, runTrainerAction, saveTrainerSetting, trainerPage }
