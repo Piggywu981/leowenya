@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.0 - 2026-12-16
+
+First tagged fork release (Leowenya by Piggywu981), on the v0.7.5 sync
+merged to main. Highlights since 0.1.0:
+
+- Self-update wired to this repository's GitHub releases
+  (`Piggywu981/leowenya`): the updater checks the latest release, verifies
+  `Leowenya-Portable.zip` against `SHA256SUMS.txt`, and installs in place
+  preserving user files; rollback to older paired releases (v0.1.0 onward)
+  is available from the launcher.
+- Distributions are split clearly: `Leowenya-Setup.exe` (lean installer)
+  and `Leowenya-Portable.zip` (unzip and run).
+  `scripts\build-release.ps1 -FullPortable` bundles every runtime (all
+  `get-runtimes.ps1` components including DLSS Ray Reconstruction, Frame
+  Warp and DLSS INT8, plus both DLSS 5 neural-rendering DLLs) for a
+  foolproof portable zip.
+- Pre-sync fork configs migrate on first run (the old
+  `app.leowenya.launcher` location and the `appExe` key).
+- The Fluxer/Ko-fi rail links stay hidden until the accounts exist.
+- Shader sidecars (`.cbvs`/`.srvs`/`.tsrvs`/`.tuavs`) ship with the
+  replacement shaders and are covered by the v072 cache-compatibility
+  gates. Note: the v0.7.5 shader sync invalidated existing user shader
+  caches (already seen in 0.1.0); caches rebuild on first run.
+
 ## 0.1.0 - 2026-12-14
 
 First Leowenya release on the Vodka v0.7.5 base: whole-tree import renamed

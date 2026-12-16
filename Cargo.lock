@@ -228,7 +228,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "leowenya"
-version = "0.7.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -260,21 +260,21 @@ dependencies = [
 
 [[package]]
 name = "leowenya-deflate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "leowenya-formats"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fast-bcpack",
 ]
 
 [[package]]
 name = "leowenya-game"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "leowenya-core",
  "leowenya-formats",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-gpu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-hle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "leowenya-core",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-loader"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -342,14 +342,14 @@ dependencies = [
 
 [[package]]
 name = "leowenya-opus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "leowenya-pe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "object",
  "thiserror",
@@ -357,7 +357,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-pipeline"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-shader"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "leowenya-tracy",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-tracy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "leowenya-ultrawide"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "miniz_oxide",
 ]
@@ -956,7 +956,7 @@ checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
