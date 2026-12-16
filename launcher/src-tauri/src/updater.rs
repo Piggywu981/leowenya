@@ -74,7 +74,9 @@ pub const ASSET_NAME: &str = "Leowenya-Portable.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
+// The full portable (-FullPortable) is ~693 MiB; the cap must cover it or
+// self-update rejects the release asset before downloading.
+const MAX_RELEASE_ZIP: u64 = 1024 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
