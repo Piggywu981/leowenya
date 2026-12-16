@@ -1509,7 +1509,7 @@ export default {
   "and": "和",
   "asks for admin": "需要系統管理員權限",
   "borderless": "無邊框",
-  "by skuza": "作者：skuza",
+  "by Piggywu981": "作者：Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "關閉瀏覽器和覆蓋層（Discord、GeForce Experience、RivaTuner）",
   "crouches,": "下蹲、",
   "for smooth 60+ FPS on AMD and Intel GPUs.": "即可在 AMD 與 Intel 顯示卡上獲得流暢的 60+ FPS。",

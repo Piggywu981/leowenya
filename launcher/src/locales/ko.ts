@@ -1493,7 +1493,7 @@ export default {
   "Zinc": "징크 (Zinc)",
   "asks for admin": "관리자 권한 필요",
   "borderless": "테두리 없음",
-  "by skuza": "제작자 skuza",
+  "by Piggywu981": "제작자 Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "브라우저 및 오버레이(Discord, GeForce Experience, RivaTuner) 종료",
   "full": "최고",
   "game ": "게임 ",

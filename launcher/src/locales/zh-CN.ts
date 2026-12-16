@@ -1477,7 +1477,7 @@ export default {
   "Zinc": "锌灰",
   "asks for admin": "需要管理员权限",
   "borderless": "无边框",
-  "by skuza": "作者：skuza",
+  "by Piggywu981": "作者：Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "关闭浏览器和叠加层（Discord、GeForce Experience、RivaTuner）",
   "full": "完整",
   "game ": "游戏",

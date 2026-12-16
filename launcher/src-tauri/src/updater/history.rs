@@ -2,8 +2,8 @@
 use super::*;
 use serde::de::DeserializeOwned;
 
-// v0.4.15 introduced the shared launcher/core build stamp.
-const FIRST_PAIRED_BUILD: &str = "0.4.15";
+// v0.1.0 is the first fork release with the shared launcher/core build stamp.
+const FIRST_PAIRED_BUILD: &str = "0.1.0";
 
 fn stable(tag: &str) -> Option<SemVer> {
     let version = parse_semver(tag)?;
@@ -11,10 +11,14 @@ fn stable(tag: &str) -> Option<SemVer> {
 }
 
 fn rollback_version(tag: &str) -> Result<SemVer> {
-    let version = stable(tag).context("Choose a stable release tag such as v0.6.2")?;
+    rollback_version_for(tag, CURRENT_VERSION)
+}
+
+fn rollback_version_for(tag: &str, current: &str) -> Result<SemVer> {
+    let version = stable(tag).context("Choose a stable release tag such as v0.1.1")?;
     ensure!(
         version >= parse_semver(FIRST_PAIRED_BUILD).unwrap()
-            && version < parse_semver(CURRENT_VERSION).context("Invalid launcher version")?,
+            && version < parse_semver(current).context("Invalid launcher version")?,
         "Choose an older Leowenya release from v{FIRST_PAIRED_BUILD} onward"
     );
     Ok(version)
@@ -136,9 +140,13 @@ pub(super) fn rollback(tag: &str) -> Result<UpdateInfo> {
 }
 
 fn eligible(source: Source, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
+    eligible_for(source, releases, CURRENT_VERSION)
+}
+
+fn eligible_for(source: Source, releases: Vec<GitHubRelease>, current: &str) -> Vec<UpdateInfo> {
     let mut versions = std::collections::BTreeMap::new();
     for release in releases {
-        if let Ok(version) = rollback_version(&release.tag_name)
+        if let Ok(version) = rollback_version_for(&release.tag_name, current)
             && let Ok(info) = info(source, release, None)
         {
             versions.entry(version).or_insert(info);
@@ -156,8 +164,11 @@ fn list(source: Source) -> Result<Vec<UpdateInfo>> {
 }
 
 pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
-    // See updater::check(): this fork does not self-update from release hosts.
-    Ok(Vec::new())
+    list(Source::GitHub).or_else(|github| {
+        list(Source::Mirror).map_err(|mirror| {
+            anyhow!("Could not list releases. GitHub: {github:#}. Mirror: {mirror:#}")
+        })
+    })
 }
 
 // The checksum authenticates the ZIP against the release metadata. Check the
@@ -241,10 +252,7 @@ mod tests {
         }
     }
 
-    // The upstream rollback-window tests (accepts_only_canonical_paired_older_versions,
-    // history_excludes_..., launcher_must_match_tag_and_core_stamp) assumed the
-    // upstream 0.7.x version line; this fork stubs self-update (see updater::check),
-    // so only the version-independent release-shape tests remain.
+
 
     #[test]
     fn mirror_must_match_requested_tag_and_all_urls() {
@@ -275,11 +283,35 @@ mod tests {
     }
 
     #[test]
+    fn accepts_only_canonical_paired_older_versions() {
+        for tag in ["v0.1.0", "v0.1.1"] {
+            assert!(rollback_version_for(tag, "0.1.2").is_ok(), "{tag}");
+        }
+        for tag in ["v0.0.9", "v0.1.2", "v0.2.0", "0.1.1", "v0.1", "v0.1.1-beta"] {
+            assert!(rollback_version_for(tag, "0.1.2").is_err(), "{tag}");
+        }
+    }
+
+    #[test]
+    fn history_excludes_newer_current_draft_and_duplicate_versions() {
+        let mut fixtures = ["v0.1.2", "v0.2.0", "v0.1.1", "v0.1.0", "v0.1.1"]
+            .map(|tag| fixture(Source::GitHub, tag))
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mut draft = fixture(Source::GitHub, "v0.1.1");
+        draft.draft = true;
+        fixtures.push(draft);
+        let history = eligible_for(Source::GitHub, fixtures, "0.1.2");
+        let versions: Vec<&str> = history.iter().map(|i| i.latest_version.as_str()).collect();
+        assert_eq!(versions, ["0.1.1", "0.1.0"]);
+    }
+
+    #[test]
     fn missing_or_null_title_and_notes_use_the_release_tag() {
         for nullable in [false, true] {
             let mut json = serde_json::json!({
                 "tag_name":"v0.5.0", "draft":false, "prerelease":false,
-                "html_url":"https://github.com/skuza-oss/Leowenya/releases/tag/v0.5.0"
+                "html_url":"https://github.com/Piggywu981/leowenya/releases/tag/v0.5.0"
             });
             if nullable {
                 json["name"] = serde_json::Value::Null;

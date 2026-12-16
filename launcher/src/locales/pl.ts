@@ -1283,7 +1283,7 @@ export default {
   "Zinc": "Cynk",
   "asks for admin": "wymaga zgody administratora",
   "borderless": "bez ramek",
-  "by skuza": "autor: skuza",
+  "by Piggywu981": "autor: Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "zamknij przeglądarki i nakładki (Discord, GeForce Experience, RivaTuner)",
   "full": "pełna",
   "lower Texture Detail (-1 or -2)": "zmniejsz szczegółowość tekstur (-1 lub -2)",

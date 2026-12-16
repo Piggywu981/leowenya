@@ -1283,7 +1283,7 @@ export default {
   "Zinc": "Çinko",
   "asks for admin": "yönetici izni ister",
   "borderless": "kenarlıksız",
-  "by skuza": "skuza tarafından",
+  "by Piggywu981": "Piggywu981 tarafından",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "tarayıcıları ve oyun içi katmanları (Discord, GeForce Experience, RivaTuner) kapatın",
   "full": "tam",
   "lower Texture Detail (-1 or -2)": "doku ayrıntısını düşürün (-1 veya -2)",

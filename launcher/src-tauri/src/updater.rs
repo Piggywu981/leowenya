@@ -21,7 +21,7 @@ mod history;
 mod install;
 pub use history::previous_releases;
 
-pub const REPO: &str = "skuza-oss/Leowenya";
+pub const REPO: &str = "Piggywu981/leowenya";
 
 /// Read the release stamp without executing the configured runtime.
 pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
@@ -58,15 +58,15 @@ impl Source {
 
     fn api(self) -> &'static str {
         match self {
-            Source::GitHub => "https://api.github.com/repos/skuza-oss/Leowenya/releases",
-            Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/Leowenya/releases",
+            Source::GitHub => "https://api.github.com/repos/Piggywu981/leowenya/releases",
+            Source::Mirror => "https://git.gtahub.st/api/v1/repos/Piggywu981/leowenya/releases",
         }
     }
 
     fn page(self) -> String {
         match self {
             Source::GitHub => format!("https://github.com/{REPO}/releases"),
-            Source::Mirror => "https://git.gtahub.st/skuza/Leowenya/releases".to_owned(),
+            Source::Mirror => "https://git.gtahub.st/Piggywu981/leowenya/releases".to_owned(),
         }
     }
 }
@@ -304,24 +304,14 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 /// The latest release, from GitHub or, when GitHub fails, from the mirror.
 pub fn check() -> Result<UpdateInfo> {
-    // Self-update is not wired for this fork: releases ship as Setup/Portable
-    // packages (scripts/build-release.ps1), so never fetch upstream Leowenya
-    // releases into a Leowenya install. Report the running version only.
-    Ok(UpdateInfo {
-        current_version: CURRENT_VERSION.to_owned(),
-        latest_version: CURRENT_VERSION.to_owned(),
-        update_available: false,
-        release_name: CURRENT_VERSION.to_owned(),
-        release_url: String::new(),
-        notes: String::new(),
-        asset_url: None,
-        asset_size: None,
-        checksums_url: None,
-        source: "local".to_owned(),
-    })
+    match check_source(Source::GitHub) {
+        Ok(info) => Ok(info),
+        Err(github) => check_source(Source::Mirror).map_err(|mirror| {
+            anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
+        }),
+    }
 }
 
-#[allow(dead_code)]
 fn check_source(source: Source) -> Result<UpdateInfo> {
     history::release(source, None)
 }
@@ -757,10 +747,7 @@ impl UpdateTarget<'_> {
 
 /// Resolve the selected tag again. Only the official release hosts determine what to install.
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, version: Option<&str>) -> Result<UpdateInfo> {
-    // See check(): this fork does not self-update from release hosts.
-    if version.is_some() {
-        bail!("Launcher updates are not configured for this build");
-    }
+
     let mut info = match version {
         Some(tag) => history::rollback(tag)?,
         None => check()?,
@@ -1446,12 +1433,12 @@ mod tests {
     #[test]
     fn allowed_github_hosts_rejects_untrusted_urls() {
         assert!(allowed_update_url(
-            "https://github.com/skuza-oss/Leowenya/releases/download/v0.2.0/leowenya-win64.zip"
+            "https://github.com/Piggywu981/leowenya/releases/download/v0.2.0/Leowenya-Portable.zip"
         ));
         assert!(allowed_update_url(
             "https://objects.githubusercontent.com/abc/leowenya-win64.zip"
         ));
-        assert!(!allowed_update_url("http://github.com/skuza-oss/Leowenya"));
+        assert!(!allowed_update_url("http://github.com/Piggywu981/leowenya"));
         assert!(allowed_update_url(
             "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
         ));

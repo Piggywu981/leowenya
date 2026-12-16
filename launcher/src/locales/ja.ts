@@ -1227,7 +1227,7 @@ export default {
   "Zinc": "ジンク",
   "asks for admin": "管理者権限が必要",
   "borderless": "ボーダーレス",
-  "by skuza": "by skuza",
+  "by Piggywu981": "by Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "ブラウザーやオーバーレイ (Discord、GeForce Experience、RivaTuner) を閉じる",
   "full": "完全",
   "game ": "ゲーム ",

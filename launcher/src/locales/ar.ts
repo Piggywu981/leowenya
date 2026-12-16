@@ -1283,7 +1283,7 @@ export default {
   "Zinc": "زنك",
   "asks for admin": "يتطلب موافقة المسؤول",
   "borderless": "بلا حدود",
-  "by skuza": "من تطوير skuza",
+  "by Piggywu981": "من تطوير Piggywu981",
   "close browsers and overlays (Discord, GeForce Experience, RivaTuner)": "أغلق المتصفحات وبرامج العرض فوق اللعبة (Discord وGeForce Experience وRivaTuner)",
   "full": "كامل",
   "lower Texture Detail (-1 or -2)": "اخفض تفاصيل الخامات إلى ‎-1 أو ‎-2",
