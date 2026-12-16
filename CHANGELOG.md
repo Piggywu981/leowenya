@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-12-16
 
 - Trainer: Kerosene pin moves to v0.12.1-alpha (archive, loader, ViceHook
   and Kerosene.asi SHA-256 pins updated in the launcher and
@@ -12,6 +12,8 @@
   features, update check). Unknown keys, comments and line endings are kept;
   the parked copy is edited while the trainer is disabled. New launcher
   commands `trainer_settings` / `trainer_save_settings`.
+- Docs: README and `docs/mods-and-plugins.md` cover the 0.2.1 launcher,
+  the Kerosene v0.12.1-alpha pin, Update Trainer and the settings editor.
 
 ## 0.2.0 - 2026-12-16
 
