@@ -1,16 +1,13 @@
 # Leowenya
 
-**[💬 Join Leowenya on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
-
-Leowenya (by **skuza**) is a high-performance standalone Windows x64 fork of `Leowenya`, an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
+Leowenya (by **Piggywu981**) is a high-performance standalone Windows x64 fork of `Leowenya` (synced to Vodka v0.7.5), an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup. Releases are published on GitHub; the launcher can check them for updates and install in place.
 
 **This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
 
 ## Community & support
 
-- Chat, help and news: [Leowenya on Fluxer](https://fluxer.gg/KWtkSeP9)
-- Support development: [Ko-fi](https://ko-fi.com/skuza)
-- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/skuza/Leowenya](https://git.gtahub.st/skuza/Leowenya)
+- Downloads: [GitHub Releases](https://github.com/Piggywu981/leowenya/releases) (`Leowenya-Setup.exe`, `Leowenya-Portable.zip`, `SHA256SUMS.txt`)
+- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/Piggywu981/leowenya](https://git.gtahub.st/Piggywu981/leowenya)
 
 ## Requirements
 
@@ -18,13 +15,13 @@ Leowenya (by **skuza**) is a high-performance standalone Windows x64 fork of `Le
 - On supported Radeon RX 6000 and 7000 cards, the launcher and game enable the car glass shader by default. If the driver crashes while preparing this shader, set `LEOWENYA_AMD_GLASS_PREPASS=0` before starting the launcher. The shader stays off by default on RX 9000 and unrecognized Radeon devices.
 - Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2. For experimental Linux support, see the [Linux guide](linux/README.md).
 - A Direct3D 12 GPU and driver with enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 for direct descriptor indexing, and support for 32-lane waves. Hardware ray tracing requires DXR. The benchmark below used an RTX 3070 and the Series S preset. Other GPUs, drivers, and the Series X preset may behave differently. [Direct3D 12 descriptor indexing requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability).
-- On Windows, Microsoft Direct3D 12 Agility SDK 1.620.2 beside the executable. The downloader also offers DLSS, FidelityFX, Streamline, and SDL3 for the features you use.
+- On Windows, Microsoft Direct3D 12 Agility SDK 1.620.2 beside the executable. The downloader also offers DLSS (including Ray Reconstruction and DLSS 5 neural rendering), FidelityFX, Intel XeSS, Streamline, and SDL3 for the features you use.
 
 ## Quick start
 
 For a per-user Windows installation, download `Leowenya-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\Leowenya-Setup.exe` before running it. Choose a dedicated Leowenya folder.
 
-For a portable installation, download `Leowenya-Portable.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\Leowenya-Portable.zip`, then extract the ZIP to a writable folder outside your game directory. Double-click `Leowenya-launcher.exe` in the extracted folder: `Leowenya.exe` sits beside it, so no executable path needs configuring by hand. Builds made with `-BundledPortable` also carry the verified runtime set and the Kerosene trainer (parked disabled; enable it on the launcher's Trainer page).
+For a portable installation, download `Leowenya-Portable.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\Leowenya-Portable.zip`, then extract the ZIP to a writable folder outside your game directory. Double-click `Leowenya-launcher.exe` in the extracted folder: `Leowenya.exe` sits beside it, so no executable path needs configuring by hand. The released Portable ZIP already carries the full verified runtime set — every component, including DLSS 5 neural rendering — plus the Kerosene trainer (parked disabled; enable it on the launcher's Trainer page), so a fresh extraction runs with nothing to download first.
 
 To keep launcher settings beside the executable, keep the `Leowenya-portable.txt` marker file included in the ZIP next to `Leowenya-launcher.exe` (in a Setup install, create the empty file yourself before first launch). Existing saves and settings stay where they are.
 
@@ -42,7 +39,7 @@ Keep `Leowenya-launcher.exe` beside `Leowenya.exe`. Start on **Play**, choose yo
 
 To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro Movies** before starting the game.
 
-**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the Leowenya launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
+**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.1.0 onward, then confirm **Install and restart**. This replaces the launcher and core together while your runtimes, game files, saves, settings and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release: it looks at this repository's GitHub Releases, verifies the download against `SHA256SUMS.txt`, and installs in place.
 
 ### First-person camera
 
@@ -54,10 +51,10 @@ Use a portable ZIP that includes the `linux` directory. Follow the [Linux guide]
 
 ### Command line
 
-Open PowerShell in the extracted folder. This example downloads the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.
+Open PowerShell in the extracted folder. This example downloads the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, Intel XeSS, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.
 
 ```powershell
-.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
+.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,XeSS,SDL3
 $env:LEOWENYA_DLSS_PATH = Join-Path $PWD.Path 'dlss'
 $env:LEOWENYA_STREAMLINE_DIR = Join-Path $PWD.Path 'streamline'
 $env:LEOWENYA_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
@@ -108,6 +105,10 @@ Close the game before switching mods on or off. The next launch uses the enabled
 **Native mods** and **VISE** are separate. Disabling native mods leaves VISE active. If VISE is installed, manage its loader, plugins and scripts in its own section. Luau scripts need `vise-luau.asi`. The launcher leaves conflicting files alone.
 
 For command-line use, `LEOWENYA_MODS_DIR` adds a search folder and `LEOWENYA_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
+
+### Trainer (Kerosene)
+
+The launcher's **Trainer** page manages the third-party [Kerosene](https://github.com/ACDevkit/Kerosene) trainer (pinned v0.11.1-alpha, SHA-256 verified): check its state, enable or disable it, or reinstall the pinned build in one click. Disabling only parks the loader and `mods\` plugins in `.leowenya-trainer-disabled\` beside `Leowenya.exe`; nothing is deleted and your trainer settings stay put. In the released Portable ZIP the trainer ships parked off. With it enabled, press **F4** in game for the menu (preset: `F3` clean, `F2` ghost, `F11` noclip, `F12` first-person). Logs land in `mods\ViceHookLoader.log` and `mods\ViceHook.log`.
 
 ### Ultrawide (built-in VI-Ultrawide)
 
@@ -250,7 +251,7 @@ To package a clean checkout, run the release script. For a local test build with
 .\scripts\build-release.ps1
 ```
 
-The script builds `Leowenya.exe` with `-C target-cpu=x86-64-v3` and bundles it with `Leowenya-launcher.exe` and the replacement shaders. It writes the Portable folder and ZIP, the Setup installer and checksums under `dist\`. Use `-SkipInstaller` for a Portable-only build. This also removes any previous installer from `dist\`. Use `-BundledPortable` to fill the Portable ZIP with the verified runtime set plus the pinned Kerosene trainer (downloaded at build time and SHA-256 verified; the Setup installer always stays lean). Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `Leowenya.exe` with `-C target-cpu=x86-64-v3` and bundles it with `Leowenya-launcher.exe` and the replacement shaders. It writes the Portable folder and ZIP, the Setup installer and checksums under `dist\`. Use `-SkipInstaller` for a Portable-only build. This also removes any previous installer from `dist\`. Use `-BundledPortable` to fill the Portable ZIP with the verified runtime set plus the pinned Kerosene trainer (downloaded at build time and SHA-256 verified; the Setup installer always stays lean). Use `-FullPortable` for the foolproof bundle: every runtime component plus the DLSS 5 neural-rendering DLLs. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
 
 ## License and credits
 
