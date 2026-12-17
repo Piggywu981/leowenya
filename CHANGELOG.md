@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.2 - 2026-12-17
+
+- Core: synced from Vodka v0.7.5 (`926b76c`) to v0.7.7 (`6a4f304`) and renamed
+  `larp`→`leowenya`. Brings the v0.7.6 driving texture-streaming/freeze fix,
+  CPU prep and frame-pacing overhaul, HDR picture sliders, Auto Perf Alerts
+  (F11) and the live `Limiter:` advisor, descriptor/heap-hardening work, and
+  the v0.7.7 GPU memory/RT slab rework, Photo Mode PNG capture, shareable
+  settings profiles and GPU-specific shader-cache scaffolding.
+- Launcher: upstream v0.7.7 launcher (settings profiles, VRAM fit guide and
+  budget advisor, expanded diagnostics, contract tests) with the fork's
+  Trainer page, Trainer settings editor, Kerosene v0.12.1-alpha pin,
+  fork-branded strings, mirror downloads and self-update
+  (`Piggywu981/leowenya`, 1 GiB Portable cap) re-applied.
+- Asset policy: the 14 MB precomputed GPU-specific shader digest table is not
+  committed (game-derived, tied to upstream `LARP_*` profile signatures); the
+  build falls back to source keys. New upstream CI helper scripts and
+  `VOUCHED.td` are allowlisted in `xtask` policy.
+- Shader tree changed: existing user shader caches are invalidated and one
+  translation pass is expected on first launch.
+- Docs: README, AGENTS.md, `docs/releases.md` and
+  `docs/setup-and-quickstart.md` now name the v0.7.7 base.
+
 ## 0.2.1 - 2026-12-16
 
 - Trainer: Kerosene pin moves to v0.12.1-alpha (archive, loader, ViceHook

@@ -4,7 +4,8 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.2.1 (this tree)** | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
+| **v0.2.2 (this tree)** | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. |
+| v0.2.1 | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
 | — | The earlier DelusionFix/CNF per-item graft line on top of the 2026-12-10 base is **retired**: it is kept only as the git tag `backup/pre-rollback-20261213`. It is not the base of this tree and none of its commits are included. |
 
 The rename covers the package names (`leowenya-*`), the binary
@@ -29,6 +30,23 @@ case-insensitive, so saves written before the swap are still found.
   saves.
 - **Shader cache**: a new `leowenya.exe` invalidates it automatically; a cache
   built by the retired tree is never reused.
+
+## Compatibility notes for v0.2.2 (Vodka v0.7.7)
+
+- **Upgrade from v0.2.1**: keep the shader cache and allow one shader
+  translation pass plus a startup manifest refresh. v0.7.7 changed VSH5
+  translations, water replacements, pixel-discard cleanup and Radeon
+  translation; compatible driver PSO blobs stay reusable.
+- **GPU-specific shader-cache table**: upstream ships a 14 MB precomputed
+  digest table built from game shaders. The fork does not commit it (asset
+  policy); the build falls back to source keys, which is functionally
+  equivalent but translates instead of skipping unchanged outputs.
+- **Frame Warp (Reflex 2)** stays off by default; the v0.7.6/v0.7.7 pacing and
+  stability fixes apply to the normal frame-generation paths.
+- **Launcher**: settings profiles are new; existing settings load as the
+  active profile. The Trainer page, settings editor and Kerosene v0.12.1-alpha
+  pin are unchanged. Launcher config stays under
+  `%APPDATA%\app.leowenya.launcher`.
 
 ## Updating
 
