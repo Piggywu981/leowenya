@@ -27,7 +27,7 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "ts", "css", "html",
     // Vodka base (2026-12-13): C glue we compile (d3d12ma/seh_guard.c) and the
     // maintainer scripts that came with the tree.
-    "c", "mjs", "nsi",
+    "c", "mjs", "cjs", "nsi",
     // Promoted-binding sidecars for replacement shaders under shaders/replace/
     // (Vodka v0.7.2+): small text tables (<1 KiB) naming the pooled CBV/SRV/
     // UAV descriptors a translated shader actually references.
@@ -39,6 +39,8 @@ const ALLOWED_NAMES: &[&str] = &[
     ".editorconfig",
     ".leowenya-root",
     "pre-commit",
+    // Vodka v0.7.7 CI: the trusted-login list for offline policy fixtures (115-byte comment-only text).
+    "VOUCHED.td",
     "LICENSE",
     "LICENSE-MIT",
     "LICENSE-APACHE",

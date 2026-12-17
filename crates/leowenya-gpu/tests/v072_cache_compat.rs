@@ -99,7 +99,7 @@ fn translation_inputs() {
     pin(
         "translator",
         leowenya_shader::sources().iter().copied().chain([SHADER]),
-        "c0032727d04aa3c4238b23460df7259e164820fb292294a10b27ea54bf99a347",
+        "9276c8a3eceae5f957084190f6d84ed326903df19188330baadf8fd422ad7776",
     );
     // Per-program rules are deliberately excluded from sources().
     let src = repo().join("crates/leowenya-shader/src/emit");
@@ -144,7 +144,7 @@ fn pipeline_keys() {
                 "fn folder()",
             ),
         ],
-        "040ea6a2dd98f4ada09c8067603a0aeffb2e13bf590e6deec08a8932c0c6c7d5",
+        "74b6ebf251e8a249ad7b621ddde0ece4f9d08af882215e4333b249f44880f925",
     );
     pin(
         "pipeline keys",
@@ -171,7 +171,7 @@ fn pipeline_keys() {
             section(HOST, "fn build(", "let make = |desc:"),
             section(HOST, "fn code_bytes", "\n#[cfg(test)]"),
         ],
-        "8fdead444f8c57cccd68a453e9161243b28a7e227abab79c5bfeca2231f4356a",
+        "4b8a0df6b55df1d715ac1b65572619ea5933a079ff9ea3f24f61d7b5a69a1f74",
     );
     // Include the conversion both to and from sampler words, as well as
     // the ordered table and the places appended to the serialized root.
@@ -220,7 +220,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "e46c202821cd65712b3496a2ed24f6ca708bea717cbee5df9fa0b4ebc0db2b9f",
+        "e11b7d379e483fdc2ca7802cdafa9419e6c9bece611f4541e429296faadbccdd",
     );
 }
 
@@ -287,7 +287,7 @@ fn shipped_replacements() {
             (name, digest)
         })
         .collect();
-    assert_eq!(expected.len(), 182);
+    assert_eq!(expected.len(), 183);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -416,6 +416,7 @@ b2af581eab02508304eabc62a4c6bec7fe66b8edcdeff373d18f0fc84768ebba  693d1d787d4a22
 3110bc3c3d0a6b2a78599f0fd0a476da24417e9f7ddd08ca7890d584210d67e1  693d1d787d4a22eb.compute.views
 d0305be8ead7c4813b31f897ba68a8594c5b0b6cc293130a592129c20d152b22  6d7fe7745ab9c6d8.compute.dxil
 0becc4dda929ecae4474756eab4eb6f1490df9c5512cf67afcd3956db236ac05  6d7fe7745ab9c6d8.compute.views
+d13c5620d3c2fcf21b903e8f0fff7253c2f7dfd8bf0160bf2c9c369579517bc7  6f225b641c5b0708.compute.dxil
 91efa433d6c6d4f8dfdc64f6d43cd6a56503f08f5541b543999d259eb94216af  7c1419b5888b6d38.compute.dxil
 c341207ffe65247deaa85313a78d1cf6e4488c2266a4f272d92c9baf75942cf5  7c649c422f6208e4.pixel.dxil
 61bd3a8fbd572d082781e20b4ed1093b86ae7437498a90fa2b0ea1354e81b639  7ec122fc9eedf367.compute.dxil

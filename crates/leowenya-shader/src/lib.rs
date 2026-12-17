@@ -89,6 +89,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/host.rs"),
         include_str!("emit/interphigh.rs"),
         include_str!("emit/intersect.rs"),
+        include_str!("emit/key.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/meshcounts.rs"),
@@ -126,7 +127,7 @@ pub fn sources() -> &'static [&'static str] {
 /// `shader_cache` takes them from the settings and keys only the programs they change
 /// ([`emit::with_postfx_strips`]). Both caches include the effective
 /// [`emit::shader_opt`] mask directly, so `LEOWENYA_AMD_FAST_FP` changes their
-/// keys only through that mask.
+/// keys through the raw override as well as the effective mask.
 pub const SWITCHES: &[&str] = &[
     "LEOWENYA_ABI_WIDE_LOADS",
     "LEOWENYA_ADA_FEEDBACK",
@@ -149,9 +150,11 @@ pub const SWITCHES: &[&str] = &[
     "LEOWENYA_INPUT_CASTS",
     "LEOWENYA_INTERP_HIGH_HALF",
     "LEOWENYA_JOINED_TABLES",
+    "LEOWENYA_JOIN_EDGES",
     "LEOWENYA_LIGHTING_GATES",
     "LEOWENYA_LOCAL_INPUTS",
     "LEOWENYA_LOCAL_LANE_READS",
+    "LEOWENYA_LOOP_EXIT",
     "LEOWENYA_LOOP_LIGHTING_GATES",
     "LEOWENYA_LOOP_REPORT",
     "LEOWENYA_LOOP_SHAPE",
@@ -168,6 +171,7 @@ pub const SWITCHES: &[&str] = &[
     "LEOWENYA_PINGPONG_EXCHANGE",
     "LEOWENYA_PIXEL_WAVE_SKIP",
     "LEOWENYA_PLAIN_INTS",
+    "LEOWENYA_PROMOTED_CBV_SHIFT",
     "LEOWENYA_PROMOTE_BINDINGS",
     "LEOWENYA_PROMOTE_CBVS",
     "LEOWENYA_PROMOTE_SAMPLERS",
@@ -182,6 +186,7 @@ pub const SWITCHES: &[&str] = &[
     "LEOWENYA_SHADOW_CS_RELIEF",
     "LEOWENYA_STAGE_WEIGHTS",
     "LEOWENYA_UNIFIED_ABI_PLANNER",
+    "LEOWENYA_UNIFORM_FIRST_LANE",
     "LEOWENYA_WAVE32_INTRINSICS",
     "LEOWENYA_WAVE_FAST_SKIP",
     "LEOWENYA_WAVE_UNIFORM_OPT",

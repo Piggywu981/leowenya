@@ -5,7 +5,7 @@
 //! describing its host pipeline (`HostPipeline::new`) to learn that name.
 //!
 //! Ported from LeowenyaCity (`gamingwithhomie69/leowenyacity` `pipeline/manifest.rs`,
-//! GPL-3.0-or-later) and adapted to VODKA's shader-cache identity and runtime
+//! GPL-3.0-or-later) and adapted to Leowenya's shader-cache identity and runtime
 //! switches. Per-identity storage adapted from wh0am-i
 //! (skuza-oss/vodka#1314).
 //!
@@ -63,6 +63,8 @@ const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LEOWENYA_DATA_DIR",
+    "LEOWENYA_LOADED_DETILE",
+    "LEOWENYA_SDL",
     "LEOWENYA_UPLOAD_ARENA_SHARED",
     "LEOWENYA_UPLOAD_ARENA_AHEAD",
     "LEOWENYA_HEAP_GROW_ONE",
@@ -78,7 +80,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_TEX_BLOCK_MB",
     "LEOWENYA_RECORD_PRIORITY",
     "LEOWENYA_TITLE_PRIORITY_MAX",
+    "LEOWENYA_CORES",
+    "LEOWENYA_AUDIO_CORES",
     "LEOWENYA_AUDIO_LOGICAL_CAP",
+    "LEOWENYA_AUDIO_MMCSS",
     "LEOWENYA_AUDIO_TIMING",
     "LEOWENYA_MIXER_CADENCE",
     "LEOWENYA_THIN_PRIORITY",
@@ -86,6 +91,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_THIN_THREADS",
     "LEOWENYA_THIN_EARLY_PRIORITY",
     "LEOWENYA_THIN_LARGEST_FIRST",
+    "LEOWENYA_THIN_STREAM_YIELD",
     "LEOWENYA_THIN_TRACE_MS",
     "LEOWENYA_PSO_BIND_TRACE_US",
     "LEOWENYA_PSO_PREBIND",
@@ -94,6 +100,14 @@ const RUNTIME_ONLY: &[&str] = &[
     // Scheduling and input switches do not change a PSO (hodenbaer #1201).
     "LEOWENYA_PIPELINE_WORKERS",
     "LEOWENYA_PIPELINE_RECOVERY",
+    // How a submission is split for the queue (`host::sendprep`).
+    "LEOWENYA_SEND_AS_PREPARED",
+    "LEOWENYA_SEND_AS_PREPARED_PARTS",
+    "LEOWENYA_SEND_AS_PREPARED_MIN_WEIGHT",
+    "LEOWENYA_SEND_AS_PREPARED_MAX_INFLIGHT",
+    "LEOWENYA_DEFER_CLOSE",
+    "LEOWENYA_BATCH_DETILE",
+    "LEOWENYA_SYNC_LOG",
     "LEOWENYA_NV_COMPILER_PRIO",
     "LEOWENYA_LAZY_PIPELINES",
     "LEOWENYA_LAZY_DRAWN_REPLAY",
@@ -108,7 +122,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_DRIVER_CACHE_TRIM", "LEOWENYA_KEEP_MIN_FREE_MB",
     "LEOWENYA_TILES_AFTER_COPIES", "LEOWENYA_COMPILER_GUARD",
     // Resource placement and which thread records the same command lists.
-    "LEOWENYA_SHADOW_SLABS", "LEOWENYA_COPY_SLAB", "LEOWENYA_DEFER_LISTS",
+    "LEOWENYA_PLACE_MOVE", "LEOWENYA_COPY_ADMIT_RESERVE_MB", "LEOWENYA_COPY_SLAB_BUDGET", "LEOWENYA_COPY_SLAB_BINS", "LEOWENYA_COPY_SLAB_REUSE",
+    "LEOWENYA_BIND_SPARE_TRIM", "LEOWENYA_IDLE_INDIRECT_CAP_MB",
+    "LEOWENYA_ASYNC_CLOSE", "LEOWENYA_CBV_SCRATCH_REUSE", "LEOWENYA_SECONDARY_MIP_BIAS",
+    "LEOWENYA_SHADOW_SLABS", "LEOWENYA_COPY_SLAB", "LEOWENYA_DEFER_LISTS", "LEOWENYA_ALLOCATOR_RESETS",
     "LEOWENYA_KEEP_DRAWN_PIPELINES",
     "LEOWENYA_KEEP_WORLD_LOAD",
     "LEOWENYA_KEPT_MIPS_MB",
@@ -150,12 +167,17 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_NO_TEARING",
     "LEOWENYA_PERF_OVERLAY",
     "LEOWENYA_PANEL_SCALE",
+    "LEOWENYA_HDR_PAPER_WHITE",
+    "LEOWENYA_HDR_MAX_NITS",
+    "LEOWENYA_HDR_REFRESH",
     "LEOWENYA_OVERLAY_THEME",
     "LEOWENYA_DLSS_PRESET",
     "LEOWENYA_XESS_FG",
     // Frame pacing and memory reporting do not change pipeline descriptions.
     "LEOWENYA_FRAME_RATE",
     "LEOWENYA_MEM_LOG",
+    "LEOWENYA_INSTANCE_LIST_GUARD",
+    "LEOWENYA_NR_DIRECT_LEGACY",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LEOWENYA_MOUSE_RAW_THREAD",
@@ -179,12 +201,26 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_ARENA_KEEP",
     "LEOWENYA_SUBRENDER_WORKERS",
     "LEOWENYA_ASYNC_COMPUTE",
+    "LEOWENYA_ASYNC_PRELUDE_SPLIT",
+    "LEOWENYA_CARD_CLOCK",
     "LEOWENYA_HEAP_DIRECT",
+    "LEOWENYA_HEAP_SCATTER",
+    "LEOWENYA_HEAP_GAP",
+    "LEOWENYA_DSTORAGE_STORE_ZLIB",
+    "LEOWENYA_DSTORAGE_ZLIB_CAP_MB",
+    "LEOWENYA_INFLATE",
+    "LEOWENYA_DSTORAGE_CACHE_CHECK",
+    "LEOWENYA_STAGED_MEMO",
+    "LEOWENYA_TRANSIENT_TABLE_CACHE",
+    "LEOWENYA_BUNDLE_RECORD_CACHE",
+    "LEOWENYA_DSP_SIMD",
     "LEOWENYA_OBJECT_DIRECT",
     "LEOWENYA_BARRIER_MERGE",
     "LEOWENYA_TRANSITION_RUNS",
     "LEOWENYA_COALESCE_LIST_BARRIERS",
+    "LEOWENYA_COALESCE_MIXED_BARRIERS",
     "LEOWENYA_STRIPED_SWEEP",
+    "LEOWENYA_VIEW_STRIPES",
     "LEOWENYA_UPLOAD_TAILS",
     "LEOWENYA_SHED_DXIL",
     "LEOWENYA_COMPACT_TEXTURES",
@@ -206,6 +242,8 @@ const RUNTIME_ONLY: &[&str] = &[
     // CPU scheduling, audio, streaming and promoted-stage cache knobs.
     "LEOWENYA_DISABLE_ECOQOS",
     "LEOWENYA_PROMOTED_STAGE_CACHE",
+    "LEOWENYA_HEAP_PASS_DEFER_WAIT",
+    "LEOWENYA_ENTRY_BUSY_DIRECT",
     "LEOWENYA_TEXEVENT_THREADS",
     "LEOWENYA_XMA_SIMD",
     "LEOWENYA_SUBRENDER_LPT",
@@ -222,6 +260,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LEOWENYA_LIGHTING_PROF",
     "LEOWENYA_P11_SPLIT",
     "LEOWENYA_RT_PHASE_BOOST",
+    "LEOWENYA_RT_COMPACT_PREBUILT",
+    "LEOWENYA_RT_COMPACT_MOST",
+    "LEOWENYA_RT_SLAB_HEAPS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LEOWENYA_PRELOAD_", "LEOWENYA_LOG_", "LEOWENYA_FRAME_WARP"];
@@ -292,6 +333,7 @@ pub(crate) static MISMATCHED: AtomicU64 = AtomicU64::new(0);
 type Entries = HashMap<[u8; 16], [u8; 16]>;
 
 struct Loaded {
+    generation: u64,
     mode: Mode,
     path: PathBuf,
     identity: [u8; IDENTITY],
@@ -330,8 +372,15 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
+    if crate::host::host().is_none() || !crate::shader_cache::check_warm_index() {
+        return;
+    }
+    let generation = leowenya_shader::emit::settings_generation();
     let Some(identity) = identity_now(dir) else { return };
     let (loaded, found) = load_from(dir, identity, mode);
+    if generation != loaded.generation || !crate::shader_cache::check_warm_index() {
+        return;
+    }
     let count = state(&loaded).entries.len();
     if MANIFEST.set(loaded).is_err() {
         return;
@@ -382,17 +431,31 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
         Err(reason) => (Entries::new(), reason),
     };
     let state = Mutex::new(State { entries, dirty: false });
-    (Loaded { mode, path, identity, state, trimmed: Once::new() }, found)
+    let loaded = Loaded {
+        generation: leowenya_shader::emit::settings_generation(),
+        mode,
+        path,
+        identity,
+        state,
+        trimmed: Once::new(),
+    };
+    (loaded, found)
+}
+
+fn active() -> Option<&'static Loaded> {
+    MANIFEST.get().filter(|loaded| {
+        loaded.generation == leowenya_shader::emit::settings_generation() && crate::shader_cache::warm_index_allowed()
+    })
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
 pub(crate) fn mode() -> Mode {
-    MANIFEST.get().map_or(Mode::Off, |loaded| loaded.mode)
+    active().map_or(Mode::Off, |loaded| loaded.mode)
 }
 
 /// The blob's name the manifest has for the title pipeline with `key`.
 pub(crate) fn expected(key: &str) -> Option<String> {
-    let loaded = MANIFEST.get()?;
+    let loaded = active()?;
     let key = hex16(key)?;
     let name = *state(loaded).entries.get(&key)?;
     Some(to_hex(&name))
@@ -405,7 +468,7 @@ pub(crate) fn expected(key: &str) -> Option<String> {
 /// kept either, and drops the key's entry: a later run never reads that blob,
 /// and would pass the pipeline over for an older one of another name.
 pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
-    let Some(loaded) = MANIFEST.get() else { return };
+    let Some(loaded) = active() else { return };
     let mut state = state(loaded);
     if described_into(&mut state.entries, key, name.as_deref(), run_own) {
         state.dirty = true;
@@ -428,7 +491,7 @@ fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
 
 /// Drops the entry of the title pipeline with `key`.
 pub(crate) fn forget(key: &str) {
-    let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else { return };
+    let (Some(loaded), Some(key)) = (active(), hex16(key)) else { return };
     let mut state = state(loaded);
     if state.entries.remove(&key).is_some() {
         state.dirty = true;
@@ -456,14 +519,14 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
 /// An executable change can rebuild the manifest entirely from existing
 /// blobs. Neither new blob writes nor new title creations are required.
 pub(super) fn waiting() -> bool {
-    MANIFEST.get().is_some_and(|loaded| state(loaded).dirty)
+    active().is_some_and(|loaded| state(loaded).dirty)
 }
 
 /// Writes the manifest if it changed (`blobs::save_created`): the number of
 /// entries written, `None` without a manifest or a change. A failed write
 /// is tried again at the next save.
 pub(crate) fn flush() -> Option<io::Result<usize>> {
-    flush_loaded(MANIFEST.get()?)
+    flush_loaded(active()?)
 }
 
 fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
@@ -720,38 +783,12 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
 fn translation_settings() -> [u8; 32] {
-    translation_settings_for(leowenya_shader::emit::host_float_bits())
+    crate::shader_cache::translation_settings()
 }
 
-fn translation_settings_for(float_bits: u32) -> [u8; 32] {
-    let mut hash = blake3::Hasher::new();
-    hash.update(&leowenya_shader::emit::loop_limit().to_le_bytes());
-    crate::descriptor::host::probe_view_limit();
-    hash.update(&leowenya_shader::emit::view_heap_limit().to_le_bytes());
-    hash.update(&leowenya_shader::emit::view_title_limit().to_le_bytes());
-    hash.update(&[u8::from(leowenya_shader::emit::host_uses_wave32())]);
-    hash.update(&leowenya_shader::emit::host_max_wave().to_le_bytes());
-    hash.update(&float_bits.to_le_bytes());
-    crate::shader_cache::hash_amd_settings(&mut hash);
-    hash.update(&[u8::from(leowenya_shader::emit::host_nvidia())]);
-    hash.update(&leowenya_shader::emit::shader_opt().to_le_bytes());
-    hash.update(&(leowenya_shader::SWITCHES.len() as u64).to_le_bytes());
-    for name in leowenya_shader::SWITCHES {
-        hash.update(&(name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        match std::env::var_os(name) {
-            Some(value) => {
-                let value = value.as_encoded_bytes();
-                hash.update(&[1]);
-                hash.update(&(value.len() as u64).to_le_bytes());
-                hash.update(value);
-            }
-            None => {
-                hash.update(&[0]);
-            }
-        }
-    }
-    *hash.finalize().as_bytes()
+#[cfg(test)]
+fn translation_settings_for(settings: &leowenya_shader::emit::EffectiveSettings) -> [u8; 32] {
+    leowenya_shader::emit::settings_hash(settings)
 }
 
 fn exe_hash() -> io::Result<[u8; 32]> {
@@ -811,8 +848,7 @@ fn module_bytes(path: &Path) -> std::io::Result<[u8; 32]> {
 fn affects_blobs(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
     (key.starts_with("LEOWENYA_") || key.starts_with("VKD3D_"))
-        // translation_settings_for already hashes the selected pass mask.
-        // For example, RX 9070 auto and an explicit "on" emit the same DXIL.
+        // Shared translation settings include the override and the selected mask.
         && key != "LEOWENYA_AMD_FAST_FP"
         && !RUNTIME_ONLY.contains(&key.as_str())
         && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
@@ -870,9 +906,15 @@ mod tests {
 
     #[test]
     fn a_host_float_mode_changes_the_translation_identity() {
-        assert_ne!(translation_settings_for(0), translation_settings_for(1));
-        assert_ne!(translation_settings_for(1), translation_settings_for(0b111));
-        assert_eq!(translation_settings_for(0b101), translation_settings_for(0b101));
+        let settings = leowenya_shader::emit::effective_settings();
+        let with_bits = |bits| {
+            let mut copy = settings.clone();
+            copy.float_bits = bits;
+            translation_settings_for(&copy)
+        };
+        assert_ne!(with_bits(0), with_bits(1));
+        assert_ne!(with_bits(1), with_bits(0b111));
+        assert_eq!(with_bits(0b101), with_bits(0b101));
     }
 
     #[test]
@@ -909,6 +951,7 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
+            "LEOWENYA_LOADED_DETILE", "LEOWENYA_SDL", "LEOWENYA_HDR_PAPER_WHITE", "LEOWENYA_HDR_MAX_NITS",
             "LEOWENYA_UPLOAD_ARENA_SHARED", "LEOWENYA_UPLOAD_ARENA_AHEAD", "LEOWENYA_HEAP_GROW_ONE", "LEOWENYA_UPLOAD_HEAP_RETAIN",
             "LEOWENYA_ASYNC_RESIDENT", "LEOWENYA_MIPS_READ_POOL", "LEOWENYA_TEXTURE_ALLOC_INFO_CACHE", "LEOWENYA_TEXHEAP_FAST_SEARCH",
             "LEOWENYA_CARD_HEAP_MB", "LEOWENYA_TEX_BLOCK_MB", "LEOWENYA_COMPACT_TIMING", "LEOWENYA_COMPACT_TEXTURES",
@@ -925,6 +968,21 @@ mod tests {
     }
 
     #[test]
+    fn view_stripes_only_changes_runtime_locking() {
+        let base = parts();
+        let with = |key: &str, value: &str| {
+            let mut changed = base.clone();
+            changed.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            changed.identity()
+        };
+        let absent = base.identity();
+        assert_eq!(with("LEOWENYA_VIEW_STRIPES", "0"), absent);
+        assert_eq!(with("LEOWENYA_VIEW_STRIPES", "1"), absent);
+        assert_eq!(with("Leowenya_View_Stripes", "1"), absent);
+        assert_ne!(with("LEOWENYA_VIEW_STRIPES_EXTRA", "1"), absent);
+    }
+
+    #[test]
     fn runtime_changes_reuse_entries_but_description_inputs_do_not() {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
@@ -934,21 +992,23 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
+            "LEOWENYA_LOADED_DETILE", "LEOWENYA_SDL", "LEOWENYA_HDR_PAPER_WHITE", "LEOWENYA_HDR_MAX_NITS", "LEOWENYA_HDR_REFRESH",
             "LEOWENYA_NO_TEARING", "LEOWENYA_PERF_OVERLAY", "LEOWENYA_PANEL_SCALE", "LEOWENYA_OVERLAY_THEME", "LEOWENYA_DLSS_PRESET",
             "LEOWENYA_XESS_FG", "Leowenya_Input_Script", "LEOWENYA_PROMPTS", "LEOWENYA_MNK_BINDINGS", "LEOWENYA_DS_TRIGGERS",
             "LEOWENYA_DS_TRIGGER_STRENGTH", "LEOWENYA_DS_TRIGGER_RUMBLE", "LEOWENYA_DS_HAPTICS", "LEOWENYA_DS_LIGHTBAR",
             "LEOWENYA_DS_TOUCHPAD", "LEOWENYA_DS_SDL", "LEOWENYA_OWNED", "LEOWENYA_DSTORAGE_CACHE_GB", "LEOWENYA_DSTORAGE_PRIORITY",
             "LEOWENYA_SUBRENDER_WORKERS", "LEOWENYA_ADAPTIVE_MIP_LIMITS",
             "LEOWENYA_ASYNC_COMPUTE", "LEOWENYA_HOST_RAM_FLOOR_MB", "LEOWENYA_RECORD_PRIORITY", "LEOWENYA_TEXTURE_AT_CACHE",
-            "LEOWENYA_TITLE_PRIORITY_MAX", "LEOWENYA_AUDIO_LOGICAL_CAP", "LEOWENYA_AUDIO_TIMING",
+            "LEOWENYA_TITLE_PRIORITY_MAX", "LEOWENYA_CORES", "LEOWENYA_AUDIO_CORES", "LEOWENYA_AUDIO_LOGICAL_CAP",
+            "LEOWENYA_AUDIO_MMCSS", "LEOWENYA_AUDIO_TIMING",
             "LEOWENYA_MIXER_CADENCE", "LEOWENYA_PIPELINE_RECOVERY", "LEOWENYA_RAIN_FIX",
             "LEOWENYA_PIPELINE_WORKERS", "LEOWENYA_IN_WORLD_PIPELINE_WORKERS", "LEOWENYA_PRELOAD_THREADS", "LEOWENYA_PRELOAD_CPU",
             "LEOWENYA_CONTROLS", "LEOWENYA_NV_COMPILER_PRIO", "LEOWENYA_LAZY_PIPELINES", "LEOWENYA_LAZY_DRAWN_REPLAY",
             "LEOWENYA_CUT_PSO_PRELOAD", "LEOWENYA_WARM_SIBLINGS",
             "LEOWENYA_DATA_DIR", "LEOWENYA_TILES_AFTER_COPIES", "LEOWENYA_COMPILER_GUARD", "LEOWENYA_AMD_FAST_FP",
-            "LEOWENYA_SHADOW_SLABS", "LEOWENYA_COPY_SLAB", "LEOWENYA_DEFER_LISTS",
+            "LEOWENYA_SHADOW_SLABS", "LEOWENYA_COPY_SLAB", "LEOWENYA_DEFER_LISTS", "LEOWENYA_ALLOCATOR_RESETS",
             "LEOWENYA_DLSS_BIAS_MASK", "LEOWENYA_ALIAS_SHARE", "LEOWENYA_ALIAS_OWN", "LEOWENYA_ALIAS_WHOLE", "LEOWENYA_ALIAS_SHARE_MIN",
-            "LEOWENYA_THIN_THREADS", "LEOWENYA_THIN_EARLY_PRIORITY", "LEOWENYA_THIN_LARGEST_FIRST", "LEOWENYA_THIN_TRACE_MS",
+            "LEOWENYA_THIN_STREAM_YIELD", "LEOWENYA_THIN_THREADS", "LEOWENYA_THIN_EARLY_PRIORITY", "LEOWENYA_THIN_LARGEST_FIRST", "LEOWENYA_THIN_TRACE_MS",
             "LEOWENYA_DRIVER_CACHE_TRIM", "LEOWENYA_KEEP_MIN_FREE_MB", "LEOWENYA_INFLATE_CACHE_MB", "LEOWENYA_INFLATE_STATS", "LEOWENYA_ARENA_KEEP",
             "LEOWENYA_CAPTURE", "LEOWENYA_CAPTURE_FULLRES", "LEOWENYA_CAPTURE_WORLD", "LEOWENYA_CAPTURE_WORLD_EVERY",
             "LEOWENYA_CAPTURE_FRAMES",
@@ -960,6 +1020,10 @@ mod tests {
             "LEOWENYA_DLSS_PATH", "LEOWENYA_FSR_PATH", "LEOWENYA_XESS_PATH",
             "LEOWENYA_STRIPED_SWEEP", "LEOWENYA_UPLOAD_TAILS",
             "LEOWENYA_DISABLE_ECOQOS", "LEOWENYA_PROMOTED_STAGE_CACHE",
+            "LEOWENYA_HEAP_PASS_DEFER_WAIT", "LEOWENYA_ENTRY_BUSY_DIRECT", "LEOWENYA_HEAP_SCATTER", "LEOWENYA_HEAP_GAP",
+            "LEOWENYA_ASYNC_PRELUDE_SPLIT", "LEOWENYA_CARD_CLOCK",
+            "LEOWENYA_DSTORAGE_STORE_ZLIB", "LEOWENYA_DSTORAGE_ZLIB_CAP_MB", "LEOWENYA_INFLATE", "LEOWENYA_DSTORAGE_CACHE_CHECK",
+            "LEOWENYA_STAGED_MEMO", "LEOWENYA_TRANSIENT_TABLE_CACHE", "LEOWENYA_BUNDLE_RECORD_CACHE", "LEOWENYA_DSP_SIMD", "LEOWENYA_COALESCE_MIXED_BARRIERS",
             "LEOWENYA_TEXEVENT_THREADS", "LEOWENYA_XMA_SIMD",
             "LEOWENYA_SUBRENDER_LPT", "LEOWENYA_SUBRENDER_FAST_POP", "LEOWENYA_SUBRENDER_A2_FIRST",
             "LEOWENYA_SUBRENDER_BOOST_PRIORITY",
@@ -967,6 +1031,8 @@ mod tests {
             "LEOWENYA_LIGHTING_SPLIT", "LEOWENYA_LIGHTING_SPLIT_3WAY", "LEOWENYA_LIGHTING_SPLIT_4WAY",
             "LEOWENYA_LIGHTING_3WAY_SYNC", "LEOWENYA_LIGHTING_BOOST", "LEOWENYA_LIGHTING_PROF",
             "LEOWENYA_P11_SPLIT", "LEOWENYA_RT_PHASE_BOOST",
+            "LEOWENYA_SEND_AS_PREPARED", "LEOWENYA_SEND_AS_PREPARED_PARTS", "LEOWENYA_SEND_AS_PREPARED_MIN_WEIGHT",
+            "LEOWENYA_SEND_AS_PREPARED_MAX_INFLIGHT",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
@@ -979,9 +1045,69 @@ mod tests {
             "LEOWENYA_FSR_PATH_EXTRA",
             "LEOWENYA_MIXER_CADENCE_UNKNOWN", "LEOWENYA_PIPELINE_RECOVERY_UNKNOWN",
             "LEOWENYA_FRAME_RATE_UNKNOWN", "LEOWENYA_MEM_LOG_UNKNOWN",
+            "LEOWENYA_SEND_AS_PREPARED_UNKNOWN",
             "LEOWENYA_MFG_UNLOCKER", "LEOWENYA_RT", "LEOWENYA_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
+        }
+    }
+
+    #[test]
+    fn runtime_guards_and_splits_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in [
+            "LEOWENYA_INSTANCE_LIST_GUARD", "LEOWENYA_NR_DIRECT_LEGACY",
+            "LEOWENYA_LIGHTING_SPLIT", "LEOWENYA_P11_SPLIT",
+        ] {
+            for spelling in [key.to_owned(), key.replace("LEOWENYA_", "Leowenya_")] {
+                assert!(!affects_blobs(OsStr::new(&spelling)));
+                assert!(affects_blobs(OsStr::new(&format!("{spelling}_EXTRA"))));
+                for value in ["0", "1"] {
+                    let mut changed = base.clone();
+                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    assert_eq!(base.identity(), changed.identity());
+                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                }
+            }
+        }
+        assert!(affects_blobs(OsStr::new("LEOWENYA_MFG_UNLOCKER")));
+    }
+
+    #[test]
+    fn nonrt_vram_switches_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in [
+            "LEOWENYA_PLACE_MOVE", "LEOWENYA_COPY_ADMIT_RESERVE_MB", "LEOWENYA_COPY_SLAB_BUDGET", "LEOWENYA_COPY_SLAB_BINS", "LEOWENYA_COPY_SLAB_REUSE",
+            "LEOWENYA_BIND_SPARE_TRIM", "LEOWENYA_IDLE_INDIRECT_CAP_MB",
+            "LEOWENYA_ASYNC_CLOSE", "LEOWENYA_CBV_SCRATCH_REUSE", "LEOWENYA_SECONDARY_MIP_BIAS",
+        ] {
+            assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
+            for spelling in [key.to_owned(), key.to_ascii_lowercase()] {
+                assert!(!affects_blobs(OsStr::new(&spelling)));
+                for value in ["0", "1", "auto", "dry", "16", "768"] {
+                    let mut changed = base.clone();
+                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    assert_eq!(base.identity(), changed.identity());
+                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rt_memory_settings_preserve_blob_and_manifest_identity() {
+        let base = parts();
+        let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
+        for key in ["LEOWENYA_RT_COMPACT_PREBUILT", "LEOWENYA_RT_COMPACT_MOST", "LEOWENYA_RT_SLAB_HEAPS"] {
+            assert!(!affects_blobs(OsStr::new(key)));
+            for value in ["0", "1", "256"] {
+                let mut changed = base.clone();
+                changed.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+                assert_eq!(base.identity(), changed.identity());
+                assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+            }
         }
     }
 
