@@ -15,13 +15,13 @@ import {
   type PathCheckState,
   type Paths,
   type RuntimeProgress,
+  type TrainerProgress,
+  type TrainerSettings,
+  type TrainerStatus,
   type SaveSource,
   type SettingsTab,
   type SetupCheck,
   type Tab,
-  type TrainerProgress,
-  type TrainerSettings,
-  type TrainerStatus,
   type UpdateInfo,
   type UpdateProgress,
   type Values,
@@ -38,11 +38,13 @@ class LauncherState {
   tab: Tab = 'Play'
   hardware: Hardware | undefined
   hardwarePending = true
+  settingsLoaded = false
   values: Values = {}
   definitions = new Map<string, Definition>()
   process: DiagnosticStatus | undefined
   starting = false
   stopping = false
+  editingProfile = false
   runtimeBusy = false
   runtimeLoading = false
   runtimeProgress: RuntimeProgress | undefined
@@ -63,6 +65,7 @@ class LauncherState {
   trainerSettings: TrainerSettings | undefined
   trainerSettingsBusy = false
   settingsRequest = 0
+  pendingPaths: Set<Promise<boolean>> | undefined
   cacheEdit: CacheEdit | undefined
   cacheWrite: { value: string; done: Promise<void> } | undefined
   configQueue: Promise<void> = Promise.resolve()
