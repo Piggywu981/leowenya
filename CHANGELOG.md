@@ -1,7 +1,18 @@
 # Changelog
 
-## 0.2.2 - 2026-12-17
+## 0.2.2 - 2026-12-18
 
+- Launcher: new **Subtitles** page for the third-party Veyra/GameSub captions
+  mod. It reports whether `gamesub_caption.asi`, its ViceHook host, the audio
+  sidecar and the caption libraries (`radio`, `npc`, `music`,
+  `police_unified` from `_veyra_mod\GameSub\resources.json`) are ready,
+  enables/disables the overlay without deleting it, previews the live caption
+  while the game runs (1.5 s refresh), and edits
+  `_veyra_mod\subtitle-settings.json`: bilingual captions (`show_source`)
+  and the loopback capture device (`device`, default `auto`; `loopback:N`
+  endpoints listed through the sidecar). Launcher strings in all 13 languages.
+- Docs: README gains a **Subtitles (Veyra / GameSub)** section, and
+  `docs/mods-and-plugins.md` and `docs/releases.md` describe the page.
 - Core: synced from Vodka v0.7.5 (`926b76c`) to v0.7.7 (`6a4f304`) and renamed
   `larp`→`leowenya`. Brings the v0.7.6 driving texture-streaming/freeze fix,
   CPU prep and frame-pacing overhaul, HDR picture sliders, Auto Perf Alerts

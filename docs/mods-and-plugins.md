@@ -140,3 +140,31 @@ ViceHook's own defaults are also live: <code>`</code> opens its console and
   happen twice. Kerosene detects the second copy and names it in a notification.
 - Licences for Kerosene and ViceHook are copied to `mods\Kerosene\licenses\` by
   the install script.
+
+## 3. Subtitles (Veyra / GameSub)
+
+The launcher's **Subtitles** page is the control panel for an optional
+Veyra/GameSub captions mod. It owns nothing in this repository: the mod tree
+lives in `_veyra_mod` (inside the folder holding `leowenya.exe` or in a
+parent folder), holding `sidecar\feeder.py` with its Python environment,
+`GameSub\resources.json` and the caption libraries, and
+`subtitle-settings.json`. The overlay `gamesub_caption.asi` sits in `mods\`
+beside `ViceHook.dll`, which loads it.
+
+- **Status**: the overlay is present and enabled, ViceHook is enabled, the
+  sidecar files exist, and every library declared in `resources.json` (for
+  example `radio`, `npc`, `music`, `police_unified`) points at an existing
+  database.
+- **Enable / Disable**: renames `gamesub_caption.asi` to `.disabled` and
+  back, the same way the Mods page parks plugins. Nothing is deleted.
+- **Live captions**: while the game runs, the overlay's feeder keeps the
+  mutex `Local\leowenya_gamesub_feeder` and writes the current caption to
+  `gamesub_caption.txt` beside the overlay; the page previews that text.
+- **Settings**: `_veyra_mod\subtitle-settings.json` keeps `show_source`
+  (bilingual captions, default `true`) and `device` (`auto` follows the
+  current default playback loopback; `loopback:N` pins one). The sidecar
+  reads it at game start. Other keys in the file are preserved.
+
+With the overlay enabled, the plugin starts the hidden sidecar together with
+the game and stops it when the game exits. See the README section
+**Subtitles (Veyra / GameSub)** for the user-facing description.

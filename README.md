@@ -106,9 +106,26 @@ Close the game before switching mods on or off. The next launch uses the enabled
 
 For command-line use, `LEOWENYA_MODS_DIR` adds a search folder and `LEOWENYA_NO_MODS=1` disables native mods. Native loading is based on LarpCity.
 
+Caption overlays get their own page: **Subtitles** manages a Veyra/GameSub captions mod installed in `_veyra_mod` (overlay, ViceHook host, audio sidecar, libraries and subtitle settings). See [Subtitles (Veyra / GameSub)](#subtitles-veyra--gamesub) below.
+
 ### Trainer (Kerosene)
 
 The launcher's **Trainer** page manages the third-party [Kerosene](https://github.com/ACDevkit/Kerosene) trainer (pinned v0.12.1-alpha, SHA-256 verified): check its state, enable or disable it, update or reinstall the pinned build in one click, and edit the trainer's own `settings.ini` (hotkeys, language, remember-options, hints, headings, experimental features, update check) right in the page. When an older trainer is installed the button becomes **Update Trainer**, which swaps in the verified pinned files and keeps your settings. Disabling only parks the loader and `mods\` plugins in `.leowenya-trainer-disabled\` beside `Leowenya.exe`; nothing is deleted and your trainer settings stay put. In the released Portable ZIP the trainer ships parked off. With it enabled, press **F4** in game for the menu (preset: `F3` clean, `F2` ghost, `F11` noclip, `F12` first-person). Logs land in `mods\ViceHookLoader.log` and `mods\ViceHook.log`.
+
+### Subtitles (Veyra / GameSub)
+
+The launcher's **Subtitles** page manages an installed Veyra/GameSub captions mod: community Chinese translations of radio talk shows, radio songs, NPC conversation and police dispatch are drawn live over the bottom of the game window. The page is a control panel only — the mod tree, its audio sidecar, models and caption databases are third-party and are not bundled in this repository or in the release archives.
+
+The page looks for `_veyra_mod` in the folder that holds `Leowenya.exe` and in its parent folders, and reports on four pieces: the caption overlay `gamesub_caption.asi` under `mods\`, its host `ViceHook.dll`, the audio sidecar (`sidecar\feeder.py` and its Python environment), and the caption libraries declared in `_veyra_mod\GameSub\resources.json` (radio, NPC, music, police). **Enable** / **Disable** only renames the overlay to `.disabled` and back; nothing is deleted, and the game has to be closed while switching.
+
+The **Live captions** block shows whether the overlay is loaded in the running game (`Local\leowenya_gamesub_feeder`) and previews the caption currently on screen, refreshed every 1.5 seconds while the page is open. Nothing is drawn while the game is closed.
+
+**Subtitle settings** are stored in `_veyra_mod\subtitle-settings.json` and read by the sidecar when the game starts:
+
+- **Bilingual captions** (`show_source`, default on) — show the original line under the Chinese translation; turn it off for Chinese only.
+- **Audio capture device** (`device`, default `auto`) — the sidecar listens to a speaker loopback. `auto` follows the current default Windows playback device; pin a specific `loopback:N` endpoint from the list if you switch outputs mid-session.
+
+With the overlay enabled, the plugin starts the sidecar (hidden) together with the game and stops it when the game exits. The sidecar captures what the speakers play, matches it against audio fingerprints (about 2.35 seconds behind live speech), looks up the `zh-Hans` caption in the library and writes it to a shared caption file that the overlay draws through ViceHook. The sidecar log is `_veyra_mod\sidecar\feeder.log`.
 
 ### Ultrawide (built-in VI-Ultrawide)
 

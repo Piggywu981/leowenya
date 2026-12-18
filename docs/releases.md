@@ -4,7 +4,7 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.2.2 (this tree)** | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. |
+| **v0.2.2 (this tree)** | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. Also adds the launcher's **Subtitles** page for the third-party Veyra/GameSub captions mod. |
 | v0.2.1 | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
 | — | The earlier DelusionFix/CNF per-item graft line on top of the 2026-12-10 base is **retired**: it is kept only as the git tag `backup/pre-rollback-20261213`. It is not the base of this tree and none of its commits are included. |
 
@@ -47,6 +47,10 @@ case-insensitive, so saves written before the swap are still found.
   active profile. The Trainer page, settings editor and Kerosene v0.12.1-alpha
   pin are unchanged. Launcher config stays under
   `%APPDATA%\app.leowenya.launcher`.
+- **Subtitles page**: new in this release. It is a control panel for a
+  separately installed Veyra/GameSub captions mod (`_veyra_mod` beside
+  `Leowenya.exe` or in a parent folder). The mod tree, its Python sidecar and
+  the caption databases are not part of the release archives.
 
 ## Updating
 

@@ -8,8 +8,10 @@ larp->leowenya (imported 2026-12-13 at v0.7.0, synced to v0.7.5 on
 per-item grafts were
 rolled back (`backup/pre-rollback-20261213`). The Tauri launcher under
 `launcher/` follows the upstream v0.7.7 architecture, with the fork's
-Trainer page, mirror downloads, updater stub and Setup/Portable split
-re-applied on top. Origin note in README.
+Trainer page, Subtitles page (`subtitles.rs` + `pages/subtitles.ts`, a
+control panel for an optional Veyra/GameSub captions mod outside the repo),
+mirror downloads, updater stub and Setup/Portable split re-applied on top.
+Origin note in README.
 
 ## 1. Layout
 
