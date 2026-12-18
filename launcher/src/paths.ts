@@ -5,6 +5,7 @@ import { refreshBindings } from './pages/keybinds'
 import { updateFactsBar } from './pages/play'
 import { refreshTrainer } from './pages/trainer'
 import { refreshSaveSources } from './pages/saves'
+import { refreshSubtitles } from './pages/subtitles'
 import { drawSettingsTabContent, flushPendingWrites } from './pages/settings'
 import { refreshRuntimes } from './pages/system'
 import { refreshSettings, saveConfig } from './persistence'
@@ -200,6 +201,12 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.trainerSettingsBusy = false
       state.trainerRequest++
       if (state.tab === 'Trainer') void refreshTrainer()
+      state.subtitles = undefined
+      state.subtitlesSettings = undefined
+      state.subtitlesDevices = undefined
+      state.subtitlesSettingsBusy = false
+      state.subtitlesRequest++
+      if (state.tab === 'Subtitles') void refreshSubtitles()
     }
     if (state.tab === 'Settings' && !edit) drawSettingsTabContent()
     await refreshReady()

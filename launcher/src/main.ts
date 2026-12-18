@@ -26,6 +26,7 @@ import {
   updateShaderDrawer,
 } from './pages/play'
 import { refreshSaveSources } from './pages/saves'
+import { refreshSubtitles, saveSubtitleSetting, updateSubtitlesLive } from './pages/subtitles'
 import {
   selectSettingsSection,
   drawSettingsTabContent,
@@ -223,7 +224,11 @@ function wireEvents(): void {
   app.addEventListener('change', event => {
     if (state.updateInstalling) return
     const target = event.target as HTMLInputElement | HTMLSelectElement
-    if (target.dataset.trainerInput !== undefined) {
+    if (target.dataset.subtitlesToggle !== undefined && target instanceof HTMLInputElement) {
+      void saveSubtitleSetting('showSource', target.checked)
+    } else if (target.dataset.subtitlesSelect !== undefined) {
+      void saveSubtitleSetting('device', target.value)
+    } else if (target.dataset.trainerInput !== undefined) {
       void saveTrainerSetting(target.dataset.trainerInput as keyof TrainerSettingsValues, target.value)
     } else if (target.dataset.trainerSelect !== undefined) {
       void saveTrainerSetting(target.dataset.trainerSelect as keyof TrainerSettingsValues, target.value)
@@ -466,6 +471,14 @@ function wireEvents(): void {
     updateTopbarLiveChip()
     updateShaderDrawer()
   }, 1000)
+
+  // The caption line changes with the speech on screen; poll only while the
+  // Subtitles page is visible and redraw just the live block in place.
+  window.setInterval(() => {
+    if (document.hidden || state.tab !== 'Subtitles') return
+    if (state.subtitlesLoading || state.subtitlesBusy || state.subtitlesSettingsBusy) return
+    void refreshSubtitles(false)
+  }, 1500)
 }
 
 async function refreshSetup(): Promise<void> {
@@ -505,6 +518,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
       if (state.tab === 'Saves') void refreshSaveSources()
       void refreshSettings()
       void refreshBindings()
+      if (state.tab === 'Subtitles') void refreshSubtitles(false)
     }
   }
   if (state.firstRunPending && wasActive !== state.process.active) firstRunProcessChanged()

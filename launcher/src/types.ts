@@ -15,7 +15,7 @@ export type Language =
   | 'tr'
   | 'ja'
   | 'ko'
-export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Trainer' | 'Logs'
+export type Tab = 'Play' | 'Settings' | 'Saves' | 'Mods' | 'System' | 'Trainer' | 'Subtitles' | 'Logs'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
 export type SettingsTab = 'graphics' | 'upscaling' | 'quality' | 'effects' | 'keybinds' | 'controller' | 'game' | 'folders' | 'advanced' | 'experimental'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
@@ -248,6 +248,45 @@ export interface TrainerSettings {
   exists: boolean
   languages: string[]
   values: TrainerSettingsValues
+}
+
+/** One loaded caption library from `_veyra_mod/GameSub/resources.json`. */
+export interface SubtitleLibrary {
+  id: string
+  ready: boolean
+}
+
+/** Whether the subtitle overlay `.asi`, its ViceHook loader and sidecar are in place. */
+export interface SubtitleStatus {
+  root: string | null
+  asiPresent: boolean
+  asiEnabled: boolean
+  asiConflict: boolean
+  vicehookEnabled: boolean
+  feederPresent: boolean
+  pythonPresent: boolean
+  resourcesPresent: boolean
+  libraries: SubtitleLibrary[]
+  engineRunning: boolean
+  caption: string
+  warning: string | null
+}
+
+/** Sidecar settings stored in `_veyra_mod/subtitle-settings.json`. */
+export interface SubtitleSettingsValues {
+  showSource: boolean
+  device: string
+}
+
+export interface SubtitleSettings {
+  path: string | null
+  exists: boolean
+  values: SubtitleSettingsValues
+}
+
+export interface SubtitleDevice {
+  id: string
+  name: string
 }
 
 export interface PathCheckState {

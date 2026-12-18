@@ -2882,3 +2882,38 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
 .trainer-settings .select-wrap {
   min-width: 150px;
 }
+/* Subtitles page: live caption preview */
+.subtitles-live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.subtitles-live-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.subtitles-caption-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--surface-hover);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.subtitles-caption-line {
+  display: block;
+  color: var(--fg);
+}
+
+.subtitles-caption-empty {
+  color: var(--fg-subtle);
+  font-size: 13px;
+}

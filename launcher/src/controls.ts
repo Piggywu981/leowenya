@@ -755,6 +755,7 @@ export const runtimeHighlights: Record<string, string> = {
 
 /* Crisp 1.5px stroke monochrome SVG icons (100% inline, CSP 'self' compliant) */
 export const icons = {
+  subtitles: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="2"/><path d="M4.4 6.7h3.4M4.4 9.3h7.2"/></svg>`,
   trainer: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 5.2h7.6a3.1 3.1 0 0 1 3 3.9c-.3 1.2-1.2 2.1-2.4 2.1-.8 0-1.6-.4-2.1-1H5.7c-.5.6-1.3 1-2.1 1-1.2 0-2.1-.9-2.4-2.1a3.1 3.1 0 0 1 3-3.9Z"/><path d="M5.4 7.6v2.2M4.3 8.7h2.2"/><circle cx="10.6" cy="7.9" r="0.7" fill="currentColor" stroke="none"/><circle cx="12.2" cy="9.3" r="0.7" fill="currentColor" stroke="none"/></svg>`,
   mods: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h2.2a1.4 1.4 0 1 1 2.6 0H10v2.3a1.4 1.4 0 1 1 0 2.6V13H3V5.5Z"/></svg>`,
   setup: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13.2 4v3.6c0 3.1-2.2 5.6-5.2 6.6-3-1-5.2-3.5-5.2-6.6V4L8 1.8Z"/><path d="m5.6 8 1.7 1.7 3.2-3.4"/></svg>`,

@@ -18,6 +18,7 @@ mod runtimes;
 mod save_import;
 mod settings;
 mod shortcut;
+mod subtitles;
 mod trainer;
 mod updater;
 mod window_state;
@@ -543,6 +544,61 @@ async fn trainer_save_settings(
 }
 
 #[tauri::command]
+async fn subtitles_status(config: Config) -> Reply<subtitles::Status> {
+    async_runtime::spawn_blocking(move || subtitles::status(&config))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn subtitles_settings(config: Config) -> Reply<subtitles::Settings> {
+    async_runtime::spawn_blocking(move || subtitles::settings(&config))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn subtitles_devices(config: Config) -> Reply<Vec<subtitles::Device>> {
+    async_runtime::spawn_blocking(move || reply(subtitles::devices(&config)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn subtitles_save_settings(
+    state: State<'_, Launcher>,
+    config: Config,
+    values: subtitles::SettingsValues,
+) -> Reply<subtitles::Settings> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        change_mod(&state, || subtitles::save_settings(&config, values))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn subtitles_set_enabled(
+    state: State<'_, Launcher>,
+    config: Config,
+    enabled: bool,
+) -> Reply<subtitles::Status> {
+    change_mod(&state, || {
+        subtitles::set_enabled(&config, enabled)?;
+        Ok(subtitles::status(&config))
+    })
+}
+
+#[tauri::command]
+fn subtitles_open_folder(config: Config) -> Reply<()> {
+    reply((|| {
+        let root = subtitles::locate(&config).context("Subtitle mod folder was not found")?;
+        open_directory(&root)
+    })())
+}
+
+#[tauri::command]
 async fn install_runtimes(
     app: AppHandle,
     state: State<'_, Launcher>,
@@ -850,6 +906,12 @@ fn main() {
             trainer_update,
             trainer_settings,
             trainer_save_settings,
+            subtitles_status,
+            subtitles_settings,
+            subtitles_devices,
+            subtitles_save_settings,
+            subtitles_set_enabled,
+            subtitles_open_folder,
             check_update,
             previous_releases,
             install_update,

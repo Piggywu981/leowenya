@@ -21,6 +21,9 @@ import {
   type SaveSource,
   type SettingsTab,
   type SetupCheck,
+  type SubtitleDevice,
+  type SubtitleSettings,
+  type SubtitleStatus,
   type Tab,
   type UpdateInfo,
   type UpdateProgress,
@@ -64,6 +67,14 @@ class LauncherState {
   trainerRequest = 0
   trainerSettings: TrainerSettings | undefined
   trainerSettingsBusy = false
+  subtitles: SubtitleStatus | undefined
+  subtitlesBusy = false
+  subtitlesLoading = false
+  subtitlesRequest = 0
+  subtitlesSettings: SubtitleSettings | undefined
+  subtitlesSettingsBusy = false
+  subtitlesDevices: SubtitleDevice[] | undefined
+  subtitlesDevicesBusy = false
   settingsRequest = 0
   pendingPaths: Set<Promise<boolean>> | undefined
   cacheEdit: CacheEdit | undefined

@@ -13,6 +13,7 @@ import { logsPage, renderLogActions, runLogAction } from './pages/logs'
 import { modsPage, refreshMods, runModAction } from './pages/mods'
 import { playHeading, playPage, updateFactsBar, updateQuickGraphics, updateShaderDrawer } from './pages/play'
 import { refreshSaveSources, runSaveAction, savesPage } from './pages/saves'
+import { refreshSubtitles, runSubtitlesAction, subtitlesPage } from './pages/subtitles'
 import { refreshTrainer, runTrainerAction, trainerPage } from './pages/trainer'
 import {
   applyBestPreset,
@@ -73,6 +74,7 @@ const pages: Record<Tab, { label: string; icon: string; page: Page }> = {
   Mods: { label: 'Mods', icon: icons.mods, page: modsPage },
   System: { label: 'System', icon: icons.setup, page: systemPage },
   Trainer: { label: 'Trainer', icon: icons.trainer, page: trainerPage },
+  Subtitles: { label: 'Subtitles', icon: icons.subtitles, page: subtitlesPage },
   Logs: { label: 'Logs', icon: icons.console, page: logsPage },
 }
 
@@ -90,6 +92,8 @@ function getTopbarSubtitle(): string {
       return ''
     case 'Trainer':
       return t('Kerosene trainer (F4 in game).')
+    case 'Subtitles':
+      return t('Veyra subtitles: live translated captions in game.')
     case 'Settings':
       // Launcher writes load at startup; only the in-game F10 menu applies changes live.
       return state.process?.active && state.process.kind === 'play' ? t('Changes here apply the next time you start the game. Press F10 in game to change settings now.') : ''
@@ -357,7 +361,7 @@ function renderPane(): void {
 }
 
 async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
-  if (state.editingProfile || isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.trainerBusy || state.updateInstalling) return
+  if (state.editingProfile || isBusyProcess() || state.setupBusy || state.runtimeBusy || state.modsBusy || state.trainerBusy || state.subtitlesBusy || state.updateInstalling) return
   if (state.boot?.platform?.importPath || (kind !== 'profile' && requiredSetupFailure())) return
   if (kind === 'profile' && state.boot?.platform?.profile === false) return
   if (!pathsReady(kind, state.pathStates)) return
@@ -420,6 +424,7 @@ function normalizeTab(value: string): Tab {
     case 'Mods':
     case 'System':
     case 'Trainer':
+    case 'Subtitles':
     case 'Logs': return value
     default: return 'Play'
   }
@@ -442,6 +447,7 @@ function selectTab(destination: string, focus = false): void {
     if (state.tab === 'Saves') void refreshSaveSources()
     if (state.tab === 'Mods') void refreshMods()
     if (state.tab === 'Trainer' && !state.trainerBusy) void refreshTrainer()
+    if (state.tab === 'Subtitles' && !state.subtitlesBusy) void refreshSubtitles()
   }
   if (focus) el('tab-' + next)?.focus()
   if (destination === 'Runtimes') el('runtime-section')?.scrollIntoView({ block: 'start' })
@@ -605,6 +611,15 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'trainer-update':
       await runTrainerAction('update')
+      break
+    case 'refresh-subtitles':
+      await refreshSubtitles()
+      break
+    case 'subtitles-enable':
+      await runSubtitlesAction('enable')
+      break
+    case 'subtitles-disable':
+      await runSubtitlesAction('disable')
       break
     case 'copy-runtime-dir': {
       const dir = leowenyaRootDir()
