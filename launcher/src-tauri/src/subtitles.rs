@@ -26,8 +26,11 @@ const ASI_NAME: &str = "gamesub_caption.asi";
 const VICEHOOK_NAME: &str = "vicehook.dll";
 const CAPTION_NAME: &str = "gamesub_caption.txt";
 const SETTINGS_NAME: &str = "subtitle-settings.json";
+const OFFSET_NAME: &str = "caption-offset.txt";
 const MOD_ROOT_NAME: &str = "_veyra_mod";
 const DEFAULT_DEVICE: &str = "auto";
+/// Largest accepted caption offset as a fraction of the window height.
+pub const OFFSET_LIMIT: f64 = 0.25;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +79,20 @@ pub struct Settings {
     pub path: Option<PathBuf>,
     pub exists: bool,
     pub values: SettingsValues,
+}
+
+/// Vertical shift for the overlay's two caption lines, stored in
+/// `_veyra_mod/caption-offset.txt` as a signed fraction of the window height.
+/// Positive values move the overlay up, away from the game's own subtitle
+/// band; negative values move it down. The plugin reads the file when it
+/// loads and keeps its built-in position when the file is missing, malformed
+/// or outside `-0.25..=0.25`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Offset {
+    pub path: Option<PathBuf>,
+    pub exists: bool,
+    pub offset: f64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -170,11 +187,12 @@ pub fn read_values(root: &Path) -> (bool, SettingsValues) {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("Settings path has no folder")?;
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("settings");
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    let tmp = parent.join(format!(".{SETTINGS_NAME}.{}.{}.tmp", std::process::id(), stamp));
+    let tmp = parent.join(format!(".{name}.{}.{}.tmp", std::process::id(), stamp));
     let outcome = (|| -> Result<()> {
         let mut file = fs::File::create(&tmp)
             .with_context(|| format!("Creating {}", tmp.display()))?;
@@ -209,6 +227,77 @@ pub fn save_settings(config: &Config, values: SettingsValues) -> Result<Settings
     body.push('\n');
     write_atomic(&path, body.as_bytes())?;
     Ok(Settings { path: Some(path), exists: true, values })
+}
+
+/// Validates and rounds a caption offset to four decimal places of the window
+/// height (0.01 percentage points). Zero is normalized to positive zero.
+pub fn validate_offset(value: f64) -> Result<f64> {
+    ensure!(
+        value.is_finite() && (-OFFSET_LIMIT..=OFFSET_LIMIT).contains(&value),
+        "Caption offset must be between -25% and +25%"
+    );
+    let rounded = (value * 10_000.0).round() / 10_000.0;
+    Ok(if rounded == 0.0 { 0.0 } else { rounded })
+}
+
+/// Mirrors the plugin's `strtof` reader: one number and surrounding ASCII
+/// whitespace on the first line, with an optional UTF-8 BOM. Zero, malformed
+/// values and values outside the range keep the built-in position (0.0).
+fn parse_offset_text(text: &str) -> Option<f64> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let trimmed = text.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+    if trimmed.is_empty() {
+        return None;
+    }
+    let value: f64 = trimmed.parse().ok()?;
+    (value.is_finite() && (-OFFSET_LIMIT..=OFFSET_LIMIT).contains(&value) && value != 0.0).then_some(value)
+}
+
+fn format_offset(value: f64) -> String {
+    let mut text = format!("{value:.4}");
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    if text == "-0" || text.is_empty() {
+        text = "0".to_string();
+    }
+    text
+}
+
+/// Reads `caption-offset.txt` from a located `_veyra_mod` folder. Returns
+/// whether the file exists and the effective offset (0.0 for a missing,
+/// unreadable, malformed or out-of-range file).
+pub fn read_offset(root: &Path) -> (bool, f64) {
+    let path = root.join(OFFSET_NAME);
+    match fs::read_to_string(&path) {
+        Ok(text) => (true, parse_offset_text(&text).unwrap_or(0.0)),
+        Err(_) => (path.exists(), 0.0),
+    }
+}
+
+fn write_offset(root: &Path, value: f64) -> Result<PathBuf> {
+    let value = validate_offset(value)?;
+    let path = root.join(OFFSET_NAME);
+    let body = format!("{}\n", format_offset(value));
+    write_atomic(&path, body.as_bytes())?;
+    Ok(path)
+}
+
+pub fn offset(config: &Config) -> Offset {
+    let Some(root) = locate(config) else {
+        return Offset { path: None, exists: false, offset: 0.0 };
+    };
+    let (exists, offset) = read_offset(&root);
+    Offset { path: Some(root.join(OFFSET_NAME)), exists, offset }
+}
+
+pub fn save_offset(config: &Config, offset: f64) -> Result<Offset> {
+    let root = locate(config).context("Subtitle mod folder was not found")?;
+    let path = write_offset(&root, offset)?;
+    Ok(Offset { path: Some(path), exists: true, offset: validate_offset(offset)? })
 }
 
 #[derive(Deserialize)]
@@ -560,5 +649,65 @@ mod tests {
         fs::create_dir_all(dir.path().join("_veyra_mod/sidecar")).unwrap();
         fs::write(dir.path().join("_veyra_mod/sidecar/feeder.py"), b"").unwrap();
         assert_eq!(find_root(&runtime), Some(dir.path().join("_veyra_mod")));
+    }
+
+    #[test]
+    fn offsets_are_limited_and_rounded_to_hundredths_of_a_percent() {
+        assert_eq!(validate_offset(0.075).unwrap(), 0.075);
+        assert_eq!(validate_offset(-0.125).unwrap(), -0.125);
+        assert_eq!(validate_offset(0.123456).unwrap(), 0.1235);
+        assert_eq!(validate_offset(-0.0).unwrap(), 0.0);
+        assert_eq!(validate_offset(OFFSET_LIMIT).unwrap(), 0.25);
+        assert_eq!(validate_offset(-OFFSET_LIMIT).unwrap(), -0.25);
+        assert!(validate_offset(0.2501).is_err());
+        assert!(validate_offset(-0.2501).is_err());
+        assert!(validate_offset(f64::NAN).is_err());
+        assert!(validate_offset(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn offset_reader_matches_the_plugin_fallback_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(read_offset(root), (false, 0.0));
+        for (text, expected) in [
+            ("0.05\n", 0.05),
+            ("  -0.125 \r\n", -0.125),
+            ("\u{feff}0.075", 0.075),
+            ("+0.2\n\n", 0.2),
+            ("0.25", 0.25),
+            ("-0.25", -0.25),
+            ("0\n", 0.0),
+            ("-0\n", 0.0),
+            ("", 0.0),
+            ("   \n", 0.0),
+            ("abc", 0.0),
+            ("0.30", 0.0),
+            ("-0.26", 0.0),
+            ("NaN", 0.0),
+            ("inf", 0.0),
+            ("0.05\n0.10\n", 0.0),
+        ] {
+            fs::write(root.join(OFFSET_NAME), text).unwrap();
+            assert_eq!(read_offset(root), (true, expected), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn offset_round_trip_writes_plain_decimals_and_rejects_bad_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = write_offset(root, 0.075).unwrap();
+        assert_eq!(path, root.join(OFFSET_NAME));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0.075\n");
+        assert_eq!(read_offset(root), (true, 0.075));
+        write_offset(root, -0.125).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "-0.125\n");
+        write_offset(root, 0.0).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0\n");
+        assert_eq!(read_offset(root), (true, 0.0));
+        fs::write(&path, "0.1000\n").unwrap();
+        assert!(write_offset(root, 0.3).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "0.1000\n");
     }
 }

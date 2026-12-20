@@ -1701,5 +1701,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "백그라운드 서비스가 듣는 스피커 루프백 장치입니다.",
   "Veyra subtitles: live translated captions in game.": "Veyra 자막: 게임 내 실시간 번역 자막.",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "게임 화면에 표시되는 Veyra 음성 번역: 자막 플러그인, 호스트, 오디오 백그라운드 서비스.",
+  "Caption vertical offset": "자막 세로 오프셋",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "창 높이에 대한 백분율입니다. 양수는 자막을 위로 올려 게임 자체 자막에서 멀어지게 하고, 음수는 아래로 내립니다.",
+  "Enter a percentage between -25 and 25.": "-25에서 25 사이의 백분율을 입력하세요.",
+  "Caption offset saved.": "자막 오프셋이 저장되었습니다.",
   "Waiting for the game": "게임 시작을 기다리는 중"
 } satisfies Record<string, string>

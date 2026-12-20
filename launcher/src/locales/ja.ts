@@ -1651,5 +1651,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "バックエンドサービスが聴くスピーカーのループバックデバイスです。",
   "Veyra subtitles: live translated captions in game.": "Veyra 字幕：ゲーム内でリアルタイムに翻訳される字幕。",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "ゲーム画面に表示される Veyra 音声翻訳：字幕プラグイン、そのホスト、音声バックエンドサービス。",
+  "Caption vertical offset": "字幕の縦方向オフセット",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "ウィンドウの高さに対する割合（％）。正の値で字幕が上に移動し、ゲーム本体の字幕から離れます。負の値で下に移動します。",
+  "Enter a percentage between -25 and 25.": "-25 から 25 の間の割合（％）を入力してください。",
+  "Caption offset saved.": "字幕オフセットを保存しました。",
   "Waiting for the game": "ゲームの起動を待っています"
 } satisfies Record<string, string>

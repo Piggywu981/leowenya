@@ -1724,5 +1724,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "後台服務監聽的喇叭回環裝置。",
   "Veyra subtitles: live translated captions in game.": "Veyra 字幕：遊戲內即時翻譯字幕。",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "顯示在遊戲畫面上的 Veyra 語音翻譯：字幕外掛、宿主和音訊後台服務。",
+  "Caption vertical offset": "字幕垂直偏移",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "以視窗高度的百分比計。正數會將我們的字幕上移，避開遊戲內建字幕；負數則下移。",
+  "Enter a percentage between -25 and 25.": "請輸入 -25 到 25 之間的百分比。",
+  "Caption offset saved.": "字幕偏移已儲存。",
   "Waiting for the game": "等待遊戲啟動"
 } satisfies Record<string, string>

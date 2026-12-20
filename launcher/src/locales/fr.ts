@@ -1726,5 +1726,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "La capture en boucle du haut-parleur écoutée par le service audio.",
   "Veyra subtitles: live translated captions in game.": "Sous-titres Veyra : sous-titres traduits en direct dans le jeu.",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "Traduction vocale Veyra affichée sur le jeu : le plugin de sous-titres, son hôte et le service audio.",
+  "Caption vertical offset": "Décalage vertical des sous-titres",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Pourcentage de la hauteur de la fenêtre. Une valeur positive remonte nos sous-titres, à l'écart des sous-titres du jeu ; une valeur négative les abaisse.",
+  "Enter a percentage between -25 and 25.": "Saisis un pourcentage compris entre -25 et 25.",
+  "Caption offset saved.": "Décalage des sous-titres enregistré.",
   "Waiting for the game": "En attente du jeu"
 } satisfies Record<string, string>

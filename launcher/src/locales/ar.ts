@@ -1490,5 +1490,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "جهاز استرجاع صوت مكبر الصوت الذي تستمع إليه الخدمة.",
   "Veyra subtitles: live translated captions in game.": "ترجمات Veyra: ترجمات مترجمة مباشرةً داخل اللعبة.",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "ترجمة صوت Veyra المعروضة على اللعبة: إضافة الترجمات ومضيفها وخدمة الصوت الخلفية.",
+  "Caption vertical offset": "إزاحة الترجمة الرأسية",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "نسبة مئوية من ارتفاع النافذة. القيمة الموجبة ترفع ترجماتنا إلى الأعلى بعيدًا عن ترجمات اللعبة، والقيمة السالبة تنزلها إلى الأسفل.",
+  "Enter a percentage between -25 and 25.": "أدخل نسبة مئوية بين -25 و25.",
+  "Caption offset saved.": "تم حفظ إزاحة الترجمة.",
   "Waiting for the game": "في انتظار اللعبة"
 } satisfies Record<string, string>

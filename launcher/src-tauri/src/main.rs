@@ -558,6 +558,13 @@ async fn subtitles_settings(config: Config) -> Reply<subtitles::Settings> {
 }
 
 #[tauri::command]
+async fn subtitles_offset(config: Config) -> Reply<subtitles::Offset> {
+    async_runtime::spawn_blocking(move || subtitles::offset(&config))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn subtitles_devices(config: Config) -> Reply<Vec<subtitles::Device>> {
     async_runtime::spawn_blocking(move || reply(subtitles::devices(&config)))
         .await
@@ -573,6 +580,20 @@ async fn subtitles_save_settings(
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
         change_mod(&state, || subtitles::save_settings(&config, values))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn subtitles_save_offset(
+    state: State<'_, Launcher>,
+    config: Config,
+    offset: f64,
+) -> Reply<subtitles::Offset> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        change_mod(&state, || subtitles::save_offset(&config, offset))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -908,8 +929,10 @@ fn main() {
             trainer_save_settings,
             subtitles_status,
             subtitles_settings,
+            subtitles_offset,
             subtitles_devices,
             subtitles_save_settings,
+            subtitles_save_offset,
             subtitles_set_enabled,
             subtitles_open_folder,
             check_update,

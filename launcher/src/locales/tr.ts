@@ -1490,5 +1490,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "Arka plan hizmetinin dinlediği hoparlör geri döngü aygıtı.",
   "Veyra subtitles: live translated captions in game.": "Veyra altyazıları: oyunda canlı çevrilen altyazılar.",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "Oyunun üzerinde gösterilen Veyra konuşma çevirisi: altyazı eklentisi, ana bilgisayarı ve arka plan ses hizmeti.",
+  "Caption vertical offset": "Altyazı dikey kaydırması",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Pencere yüksekliğinin yüzdesi. Pozitif değer altyazılarımızı oyunun kendi altyazılarından uzaklaşacak şekilde yukarı taşır; negatif değer aşağı taşır.",
+  "Enter a percentage between -25 and 25.": "-25 ile 25 arasında bir yüzde girin.",
+  "Caption offset saved.": "Altyazı kaydırması kaydedildi.",
   "Waiting for the game": "Oyun bekleniyor"
 } satisfies Record<string, string>

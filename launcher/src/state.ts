@@ -22,6 +22,7 @@ import {
   type SettingsTab,
   type SetupCheck,
   type SubtitleDevice,
+  type SubtitleOffset,
   type SubtitleSettings,
   type SubtitleStatus,
   type Tab,
@@ -73,6 +74,8 @@ class LauncherState {
   subtitlesRequest = 0
   subtitlesSettings: SubtitleSettings | undefined
   subtitlesSettingsBusy = false
+  subtitlesOffset: SubtitleOffset | undefined
+  subtitlesOffsetBusy = false
   subtitlesDevices: SubtitleDevice[] | undefined
   subtitlesDevicesBusy = false
   settingsRequest = 0

@@ -3,7 +3,7 @@ import { setNotice } from '../feedback'
 import { t } from '../i18n'
 import { el, isBusyProcess, leowenyaRootDir, tx } from '../render'
 import { state } from '../state'
-import { type SubtitleDevice, type SubtitleLibrary, type SubtitleSettings, type SubtitleSettingsValues, type SubtitleStatus } from '../types'
+import { type SubtitleDevice, type SubtitleLibrary, type SubtitleOffset, type SubtitleSettings, type SubtitleSettingsValues, type SubtitleStatus } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
@@ -11,6 +11,14 @@ import { invoke } from '@tauri-apps/api/core'
 type SubtitlesAction = 'enable' | 'disable'
 
 type Overall = 'on' | 'off' | 'partial' | 'missing' | 'checking'
+
+const MAX_OFFSET_PERCENT = 25
+
+/** Converts the stored window-height fraction to a percentage without float noise. */
+function formatOffsetPercent(offset: number): string {
+  const percent = Math.round(offset * 10000) / 100
+  return String(Object.is(percent, -0) ? 0 : percent)
+}
 
 /** Subtitle tab: a single place to see the overlay `.asi`, its ViceHook host and sidecar. */
 function overallState(s: SubtitleStatus | undefined): Overall {
@@ -81,9 +89,12 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
         <p class="runtime-files-note">${tx('Restore the _veyra_mod folder before editing caption settings.')}</p>
       </section>`
   }
-  const busy = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || isBusyProcess() || !leowenyaRootDir()
+  const busy = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess() || !leowenyaRootDir()
   const disabled = busy ? ' disabled' : ''
   const v = settings.values
+  const offset = state.subtitlesOffset
+  const offsetDisabled = busy || !offset ? ' disabled' : ''
+  const offsetValue = formatOffsetPercent(offset?.offset ?? 0)
   const devices = state.subtitlesDevices
   let deviceOptions = `<option value="auto"${v.device === 'auto' ? ' selected' : ''}>${tx('Auto')}</option>`
   if (devices && devices.length) {
@@ -125,6 +136,18 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
             </div>
           </div>
         </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row"><label class="setting-label" id="subtitles-setting-offset-label" for="subtitles-setting-offset">${tx('Caption vertical offset')}</label></div>
+            <p class="runtime-detail">${tx("Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.")}</p>
+          </div>
+          <div class="setting-control-cell">
+            <div class="num-wrap has-unit subtitles-offset-wrap">
+              <input type="number" class="input" id="subtitles-setting-offset" data-subtitles-offset="offset" value="${esc(offsetValue)}" min="-${MAX_OFFSET_PERCENT}" max="${MAX_OFFSET_PERCENT}" step="0.5" inputmode="decimal" aria-labelledby="subtitles-setting-offset-label"${offsetDisabled}>
+              <span class="num-unit" aria-hidden="true">%</span>
+            </div>
+          </div>
+        </div>
       </div>
       <p class="runtime-files-note">${deviceNote ? `${esc(deviceNote)} ` : ''}${tx('Settings are saved to _veyra_mod and read when the game starts.')}</p>
     </section>`
@@ -133,7 +156,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
 function renderSubtitles(): string {
   const root = state.subtitles?.root ?? null
   const s = state.subtitles
-  const busy = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || isBusyProcess() || !leowenyaRootDir()
+  const busy = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess() || !leowenyaRootDir()
   const rootLine = root ? `Veyra · ${esc(root)}` : ''
   const asiOke = !!s?.asiEnabled
   const pythonOk = !!s && s.feederPresent && s.pythonPresent
@@ -225,19 +248,21 @@ async function loadSubtitlesDevices(rerender = false): Promise<void> {
 }
 
 async function refreshSubtitles(rerender = true): Promise<void> {
-  if (state.subtitlesSettingsBusy || state.subtitlesBusy) return
+  if (state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || state.subtitlesBusy) return
   const request = ++state.subtitlesRequest
   state.subtitlesLoading = rerender
   if (rerender && state.tab === 'Subtitles') views.renderPane()
   try {
     const config = state.config
-    const [next, settings] = await Promise.all([
+    const [next, settings, offset] = await Promise.all([
       invoke<SubtitleStatus>('subtitles_status', { config }),
       invoke<SubtitleSettings>('subtitles_settings', { config }).catch(() => undefined),
+      invoke<SubtitleOffset>('subtitles_offset', { config }).catch(() => undefined),
     ])
     if (request === state.subtitlesRequest) {
       state.subtitles = next
       if (settings) state.subtitlesSettings = settings
+      if (offset) state.subtitlesOffset = offset
       if (!state.subtitlesDevices && !state.subtitlesDevicesBusy) {
         state.subtitlesDevicesBusy = true
         void invoke<SubtitleDevice[]>('subtitles_devices', { config })
@@ -266,7 +291,7 @@ async function refreshSubtitles(rerender = true): Promise<void> {
 
 async function saveSubtitleSetting(field: keyof SubtitleSettingsValues, value: string | boolean): Promise<void> {
   const settings = state.subtitlesSettings
-  if (state.subtitlesSettingsBusy || state.subtitlesBusy || state.subtitlesLoading || isBusyProcess()) return
+  if (state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || state.subtitlesBusy || state.subtitlesLoading || isBusyProcess()) return
   state.subtitlesSettingsBusy = true
   if (state.tab === 'Subtitles') views.renderPane()
   try {
@@ -284,8 +309,34 @@ async function saveSubtitleSetting(field: keyof SubtitleSettingsValues, value: s
   }
 }
 
+async function saveSubtitleOffset(input: string): Promise<void> {
+  if (state.subtitlesOffsetBusy || state.subtitlesSettingsBusy || state.subtitlesBusy || state.subtitlesLoading || isBusyProcess()) return
+  const text = input.trim()
+  const percent = Number(text)
+  if (!text || !Number.isFinite(percent) || percent < -MAX_OFFSET_PERCENT || percent > MAX_OFFSET_PERCENT) {
+    setNotice(t('Enter a percentage between -25 and 25.'), true)
+    if (state.tab === 'Subtitles') views.renderPane()
+    return
+  }
+  state.subtitlesOffsetBusy = true
+  if (state.tab === 'Subtitles') views.renderPane()
+  try {
+    const next = await invoke<SubtitleOffset>('subtitles_save_offset', {
+      config: state.config,
+      offset: percent / 100,
+    })
+    state.subtitlesOffset = next
+    setNotice(t('Caption offset saved.'))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    state.subtitlesOffsetBusy = false
+    if (state.tab === 'Subtitles') views.renderPane()
+  }
+}
+
 async function runSubtitlesAction(action: SubtitlesAction): Promise<void> {
-  if (state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || isBusyProcess()) return
+  if (state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess()) return
   state.subtitlesBusy = true
   setNotice()
   views.updateChrome()
@@ -319,4 +370,4 @@ const subtitlesPage: Page = {
   },
 }
 
-export { loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleSetting, subtitlesPage, updateSubtitlesLive }
+export { loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleOffset, saveSubtitleSetting, subtitlesPage, updateSubtitlesLive }

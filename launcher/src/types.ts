@@ -284,6 +284,14 @@ export interface SubtitleSettings {
   values: SubtitleSettingsValues
 }
 
+/** Vertical caption position stored in `_veyra_mod/caption-offset.txt`. */
+export interface SubtitleOffset {
+  path: string | null
+  exists: boolean
+  /** Fraction of the window height; positive moves captions up. */
+  offset: number
+}
+
 export interface SubtitleDevice {
   id: string
   name: string

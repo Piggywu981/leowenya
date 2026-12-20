@@ -1490,5 +1490,9 @@ export default {
   "The speaker loopback the sidecar listens to.": "Pętla zwrotna głośnika, której słucha usługa audio.",
   "Veyra subtitles: live translated captions in game.": "Napisy Veyra: tłumaczone na żywo napisy w grze.",
   "Veyra voice translation shown over the game: the caption plugin, its host and the audio sidecar.": "Tłumaczenie głosu Veyra wyświetlane nad grą: wtyczka napisów, jej host i usługa audio.",
+  "Caption vertical offset": "Pionowe przesunięcie napisów",
+  "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Procent wysokości okna. Wartość dodatnia przesuwa nasze napisy w górę, z dala od napisów samej gry; ujemna w dół.",
+  "Enter a percentage between -25 and 25.": "Wpisz wartość procentową od -25 do 25.",
+  "Caption offset saved.": "Przesunięcie napisów zapisane.",
   "Waiting for the game": "Oczekiwanie na grę"
 } satisfies Record<string, string>

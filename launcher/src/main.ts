@@ -26,7 +26,7 @@ import {
   updateShaderDrawer,
 } from './pages/play'
 import { refreshSaveSources } from './pages/saves'
-import { refreshSubtitles, saveSubtitleSetting, updateSubtitlesLive } from './pages/subtitles'
+import { refreshSubtitles, saveSubtitleOffset, saveSubtitleSetting, updateSubtitlesLive } from './pages/subtitles'
 import {
   selectSettingsSection,
   drawSettingsTabContent,
@@ -228,6 +228,8 @@ function wireEvents(): void {
       void saveSubtitleSetting('showSource', target.checked)
     } else if (target.dataset.subtitlesSelect !== undefined) {
       void saveSubtitleSetting('device', target.value)
+    } else if (target.dataset.subtitlesOffset !== undefined && target instanceof HTMLInputElement) {
+      void saveSubtitleOffset(target.value)
     } else if (target.dataset.trainerInput !== undefined) {
       void saveTrainerSetting(target.dataset.trainerInput as keyof TrainerSettingsValues, target.value)
     } else if (target.dataset.trainerSelect !== undefined) {
@@ -476,7 +478,7 @@ function wireEvents(): void {
   // Subtitles page is visible and redraw just the live block in place.
   window.setInterval(() => {
     if (document.hidden || state.tab !== 'Subtitles') return
-    if (state.subtitlesLoading || state.subtitlesBusy || state.subtitlesSettingsBusy) return
+    if (state.subtitlesLoading || state.subtitlesBusy || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy) return
     void refreshSubtitles(false)
   }, 1500)
 }

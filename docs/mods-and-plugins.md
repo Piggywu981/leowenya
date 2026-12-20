@@ -164,6 +164,13 @@ beside `ViceHook.dll`, which loads it.
   (bilingual captions, default `true`) and `device` (`auto` follows the
   current default playback loopback; `loopback:N` pins one). The sidecar
   reads it at game start. Other keys in the file are preserved.
+- **Caption vertical offset**: `_veyra_mod\caption-offset.txt` holds one
+  signed decimal fraction of the window height (`-0.25`..`0.25`, default
+  `0`). The launcher edits and shows it as a percentage (`-25%`..`25%`).
+  Positive values lift the overlay above the game's own subtitle band;
+  negative values move it down. The overlay plugin reads the file when the
+  game starts; absent, malformed or out-of-range content keeps the plugin's
+  built-in position.
 
 With the overlay enabled, the plugin starts the hidden sidecar together with
 the game and stops it when the game exits. See the README section
