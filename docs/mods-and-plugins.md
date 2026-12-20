@@ -163,7 +163,14 @@ beside `ViceHook.dll`, which loads it.
 - **Settings**: `_veyra_mod\subtitle-settings.json` keeps `show_source`
   (bilingual captions, default `true`) and `device` (`auto` follows the
   current default playback loopback; `loopback:N` pins one). The sidecar
-  reads it at game start. Other keys in the file are preserved.
+  reads it at game start. With `auto`, the feeder also watches for default
+  output changes while the game runs: about every 0.5 s it asks Windows for
+  the current default output and, when it changes, opens the new loopback,
+  advances the audio epoch, sends a fresh CONFIG and RESET to the same
+  recognition worker (no model reload), and ignores late audio from the old
+  stream. A pinned `loopback:N` does not follow. Changing the saved device
+  selection, including switching to Auto, still takes effect at the next
+  game launch. Other keys in the file are preserved.
 - **Caption vertical offset**: `_veyra_mod\caption-offset.txt` holds one
   signed decimal fraction of the window height (`-0.25`..`0.25`, default
   `0`). The launcher edits and shows it as a percentage (`-25%`..`25%`).
@@ -171,7 +178,8 @@ beside `ViceHook.dll`, which loads it.
   negative values move it down. Overlay plugin v2.3 polls the file about
   every 100 ms while the game runs, so edits from the launcher apply live
   during play without a restart (the field stays enabled while the game is
-  running; the sidecar settings above still require the game to be closed).
+  running; the sidecar settings above are read at startup, though an Auto
+  capture that is already active keeps following default-output changes).
   Removing the file or writing malformed or out-of-range content returns the
   captions to the plugin's built-in position.
 

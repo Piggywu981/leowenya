@@ -130,7 +130,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row"><label class="setting-label" for="subtitles-setting-device">${tx('Audio capture device')}</label></div>
-            <p class="runtime-detail">${tx('The speaker loopback the sidecar listens to.')}</p>
+            <p class="runtime-detail">${tx('The speaker loopback the sidecar listens to. Auto follows the current Windows default output while the game runs; a specific device stays pinned.')}</p>
           </div>
           <div class="setting-control-cell">
             <div class="select-wrap">
@@ -152,7 +152,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
           </div>
         </div>
       </div>
-      <p class="runtime-files-note">${deviceNote ? `${esc(deviceNote)} ` : ''}${tx('Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.')}</p>
+      <p class="runtime-files-note">${deviceNote ? `${esc(deviceNote)} ` : ''}${tx('Saved to _veyra_mod. Caption offset applies live, and Auto audio keeps following the Windows default output while the game runs; other subtitle settings are read when the game starts.')}</p>
     </section>`
 }
 
