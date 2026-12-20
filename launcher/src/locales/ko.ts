@@ -1692,7 +1692,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": ".disabled로 보관 중입니다. 켜면 게임과 함께 로드됩니다.",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "자막 같은 .asi 오버레이를 불러오는 mods/ 아래의 플러그인 호스트입니다.",
   "Restore the _veyra_mod folder before editing caption settings.": "자막 설정을 편집하기 전에 _veyra_mod 폴더를 복원하세요.",
-  "Settings are saved to _veyra_mod and read when the game starts.": "설정은 _veyra_mod에 저장되며 게임을 시작할 때 읽습니다.",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "_veyra_mod에 저장됩니다. 자막 오프셋은 즉시 적용되며, 다른 자막 설정은 게임 시작 시 읽습니다.",
   "Show the original line under the translation. Off keeps Chinese only.": "번역 아래에 원문을 표시합니다. 끄면 중국어만 표시합니다.",
   "Subtitle settings saved.": "자막 설정이 저장되었습니다.",
   "Subtitle settings": "자막 설정",
@@ -1705,5 +1705,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "창 높이에 대한 백분율입니다. 양수는 자막을 위로 올려 게임 자체 자막에서 멀어지게 하고, 음수는 아래로 내립니다.",
   "Enter a percentage between -25 and 25.": "-25에서 25 사이의 백분율을 입력하세요.",
   "Caption offset saved.": "자막 오프셋이 저장되었습니다.",
+  "Applies immediately, even while the game is running.": "게임이 실행 중이어도 즉시 적용됩니다.",
   "Waiting for the game": "게임 시작을 기다리는 중"
 } satisfies Record<string, string>

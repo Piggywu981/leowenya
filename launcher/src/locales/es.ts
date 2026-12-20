@@ -1481,7 +1481,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": "Aparcado como .disabled; actívalo para que se cargue con el juego.",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "Anfitrión de complementos en mods/ que carga superposiciones .asi como los subtítulos.",
   "Restore the _veyra_mod folder before editing caption settings.": "Restaura la carpeta _veyra_mod antes de editar los ajustes de subtítulos.",
-  "Settings are saved to _veyra_mod and read when the game starts.": "Los ajustes se guardan en _veyra_mod y se leen al iniciar el juego.",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "Se guarda en _veyra_mod. El desplazamiento de subtítulos se aplica al instante; los demás ajustes de subtítulos se leen al iniciar el juego.",
   "Show the original line under the translation. Off keeps Chinese only.": "Muestra la línea original bajo la traducción. Desactivado deja solo el chino.",
   "Subtitle settings saved.": "Ajustes de subtítulos guardados.",
   "Subtitle settings": "Ajustes de subtítulos",
@@ -1494,5 +1494,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Porcentaje de la altura de la ventana. Un valor positivo sube nuestros subtítulos, lejos de los subtítulos propios del juego; uno negativo los baja.",
   "Enter a percentage between -25 and 25.": "Introduce un porcentaje entre -25 y 25.",
   "Caption offset saved.": "Desplazamiento de subtítulos guardado.",
+  "Applies immediately, even while the game is running.": "Se aplica al instante, incluso mientras el juego está en ejecución.",
   "Waiting for the game": "Esperando al juego"
 } satisfies Record<string, string>

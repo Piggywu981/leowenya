@@ -93,7 +93,10 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
   const disabled = busy ? ' disabled' : ''
   const v = settings.values
   const offset = state.subtitlesOffset
-  const offsetDisabled = busy || !offset ? ' disabled' : ''
+  // The overlay polls its offset file while the game runs, so this field stays
+  // editable during play; the two sidecar settings above still need a restart.
+  const offsetLocked = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || !leowenyaRootDir()
+  const offsetDisabled = offsetLocked || !offset ? ' disabled' : ''
   const offsetValue = formatOffsetPercent(offset?.offset ?? 0)
   const devices = state.subtitlesDevices
   let deviceOptions = `<option value="auto"${v.device === 'auto' ? ' selected' : ''}>${tx('Auto')}</option>`
@@ -139,7 +142,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row"><label class="setting-label" id="subtitles-setting-offset-label" for="subtitles-setting-offset">${tx('Caption vertical offset')}</label></div>
-            <p class="runtime-detail">${tx("Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.")}</p>
+            <p class="runtime-detail">${tx("Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.")} ${tx('Applies immediately, even while the game is running.')}</p>
           </div>
           <div class="setting-control-cell">
             <div class="num-wrap has-unit subtitles-offset-wrap">
@@ -149,7 +152,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
           </div>
         </div>
       </div>
-      <p class="runtime-files-note">${deviceNote ? `${esc(deviceNote)} ` : ''}${tx('Settings are saved to _veyra_mod and read when the game starts.')}</p>
+      <p class="runtime-files-note">${deviceNote ? `${esc(deviceNote)} ` : ''}${tx('Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.')}</p>
     </section>`
 }
 
@@ -310,7 +313,7 @@ async function saveSubtitleSetting(field: keyof SubtitleSettingsValues, value: s
 }
 
 async function saveSubtitleOffset(input: string): Promise<void> {
-  if (state.subtitlesOffsetBusy || state.subtitlesSettingsBusy || state.subtitlesBusy || state.subtitlesLoading || isBusyProcess()) return
+  if (state.subtitlesOffsetBusy || state.subtitlesSettingsBusy || state.subtitlesBusy || state.subtitlesLoading) return
   const text = input.trim()
   const percent = Number(text)
   if (!text || !Number.isFinite(percent) || percent < -MAX_OFFSET_PERCENT || percent > MAX_OFFSET_PERCENT) {

@@ -1481,7 +1481,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": ".disabled olarak bekliyor; oyunla yüklenmesi için etkinleştirin.",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "Altyazılar gibi .asi katmanlarını yükleyen mods/ altındaki eklenti ana bilgisayarı.",
   "Restore the _veyra_mod folder before editing caption settings.": "Altyazı ayarlarını düzenlemeden önce _veyra_mod klasörünü geri yükleyin.",
-  "Settings are saved to _veyra_mod and read when the game starts.": "Ayarlar _veyra_mod içine kaydedilir ve oyun başlarken okunur.",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "_veyra_mod içine kaydedilir. Altyazı kaydırması anında uygulanır; diğer altyazı ayarları oyun başlarken okunur.",
   "Show the original line under the translation. Off keeps Chinese only.": "Çevirinin altında orijinal satırı göster. Kapalıyken yalnızca Çince kalır.",
   "Subtitle settings saved.": "Altyazı ayarları kaydedildi.",
   "Subtitle settings": "Altyazı ayarları",
@@ -1494,5 +1494,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Pencere yüksekliğinin yüzdesi. Pozitif değer altyazılarımızı oyunun kendi altyazılarından uzaklaşacak şekilde yukarı taşır; negatif değer aşağı taşır.",
   "Enter a percentage between -25 and 25.": "-25 ile 25 arasında bir yüzde girin.",
   "Caption offset saved.": "Altyazı kaydırması kaydedildi.",
+  "Applies immediately, even while the game is running.": "Oyun çalışırken bile anında uygulanır.",
   "Waiting for the game": "Oyun bekleniyor"
 } satisfies Record<string, string>

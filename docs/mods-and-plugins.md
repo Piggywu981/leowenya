@@ -168,9 +168,12 @@ beside `ViceHook.dll`, which loads it.
   signed decimal fraction of the window height (`-0.25`..`0.25`, default
   `0`). The launcher edits and shows it as a percentage (`-25%`..`25%`).
   Positive values lift the overlay above the game's own subtitle band;
-  negative values move it down. The overlay plugin reads the file when the
-  game starts; absent, malformed or out-of-range content keeps the plugin's
-  built-in position.
+  negative values move it down. Overlay plugin v2.3 polls the file about
+  every 100 ms while the game runs, so edits from the launcher apply live
+  during play without a restart (the field stays enabled while the game is
+  running; the sidecar settings above still require the game to be closed).
+  Removing the file or writing malformed or out-of-range content returns the
+  captions to the plugin's built-in position.
 
 With the overlay enabled, the plugin starts the hidden sidecar together with
 the game and stops it when the game exits. See the README section

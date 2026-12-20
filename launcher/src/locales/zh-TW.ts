@@ -1715,7 +1715,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": "已停用為 .disabled；啟用後才會隨遊戲載入。",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "mods/ 下的外掛宿主，用來載入字幕等 .asi 疊加層。",
   "Restore the _veyra_mod folder before editing caption settings.": "請先還原 _veyra_mod 資料夾，再修改字幕設定。",
-  "Settings are saved to _veyra_mod and read when the game starts.": "設定儲存在 _veyra_mod 下，遊戲啟動時讀取。",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "儲存在 _veyra_mod 下。字幕偏移會立即生效；其他字幕設定會在遊戲啟動時讀取。",
   "Show the original line under the translation. Off keeps Chinese only.": "在譯文下方顯示原文。關閉後只顯示中文。",
   "Subtitle settings saved.": "字幕設定已儲存。",
   "Subtitle settings": "字幕設定",
@@ -1728,5 +1728,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "以視窗高度的百分比計。正數會將我們的字幕上移，避開遊戲內建字幕；負數則下移。",
   "Enter a percentage between -25 and 25.": "請輸入 -25 到 25 之間的百分比。",
   "Caption offset saved.": "字幕偏移已儲存。",
+  "Applies immediately, even while the game is running.": "即使在遊戲執行中，也會立即生效。",
   "Waiting for the game": "等待遊戲啟動"
 } satisfies Record<string, string>

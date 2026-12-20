@@ -587,16 +587,12 @@ async fn subtitles_save_settings(
 
 #[tauri::command]
 async fn subtitles_save_offset(
-    state: State<'_, Launcher>,
     config: Config,
     offset: f64,
 ) -> Reply<subtitles::Offset> {
-    let state = state.inner().clone();
-    async_runtime::spawn_blocking(move || {
-        change_mod(&state, || subtitles::save_offset(&config, offset))
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    async_runtime::spawn_blocking(move || reply(subtitles::save_offset(&config, offset)))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -1642,7 +1642,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": ".disabled として停止中です。有効にするとゲームと一緒に読み込まれます。",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "mods/ にあるプラグインホスト。字幕などの .asi オーバーレイを読み込みます。",
   "Restore the _veyra_mod folder before editing caption settings.": "字幕設定を編集する前に _veyra_mod フォルダーを復元してください。",
-  "Settings are saved to _veyra_mod and read when the game starts.": "設定は _veyra_mod に保存され、ゲーム起動時に読み込まれます。",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "_veyra_mod に保存されます。字幕オフセットは即時反映され、その他の字幕設定はゲーム起動時に読み込まれます。",
   "Show the original line under the translation. Off keeps Chinese only.": "訳文の下に原文を表示します。オフにすると中国語のみ表示します。",
   "Subtitle settings saved.": "字幕設定を保存しました。",
   "Subtitle settings": "字幕設定",
@@ -1655,5 +1655,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "ウィンドウの高さに対する割合（％）。正の値で字幕が上に移動し、ゲーム本体の字幕から離れます。負の値で下に移動します。",
   "Enter a percentage between -25 and 25.": "-25 から 25 の間の割合（％）を入力してください。",
   "Caption offset saved.": "字幕オフセットを保存しました。",
+  "Applies immediately, even while the game is running.": "ゲームの実行中でもすぐに反映されます。",
   "Waiting for the game": "ゲームの起動を待っています"
 } satisfies Record<string, string>

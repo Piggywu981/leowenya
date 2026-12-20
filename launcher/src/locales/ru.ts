@@ -1731,7 +1731,7 @@ export default {
   "Parked as .disabled; enable it to load with the game.": "Отложено как .disabled; включите, чтобы загружалось с игрой.",
   "Plugin host under mods/ that loads .asi overlays such as the subtitles.": "Хост плагинов в mods/, загружающий наложения .asi, такие как субтитры.",
   "Restore the _veyra_mod folder before editing caption settings.": "Восстановите папку _veyra_mod перед изменением настроек субтитров.",
-  "Settings are saved to _veyra_mod and read when the game starts.": "Настройки сохраняются в _veyra_mod и читаются при запуске игры.",
+  "Saved to _veyra_mod. Caption offset applies live; other subtitle settings are read when the game starts.": "Сохраняется в _veyra_mod. Смещение субтитров применяется сразу; остальные настройки субтитров читаются при запуске игры.",
   "Show the original line under the translation. Off keeps Chinese only.": "Показывать исходную строку под переводом. Выключено — только китайский.",
   "Subtitle settings saved.": "Настройки субтитров сохранены.",
   "Subtitle settings": "Настройки субтитров",
@@ -1744,5 +1744,6 @@ export default {
   "Percent of the window height. Positive moves captions up, away from the game's own subtitles; negative moves them down.": "Процент высоты окна. Положительное значение поднимает наши субтитры выше, подальше от собственных субтитров игры; отрицательное — опускает их вниз.",
   "Enter a percentage between -25 and 25.": "Введите процент от -25 до 25.",
   "Caption offset saved.": "Смещение субтитров сохранено.",
+  "Applies immediately, even while the game is running.": "Применяется сразу, даже во время запущенной игры.",
   "Waiting for the game": "Ожидание игры"
 } satisfies Record<string, string>
