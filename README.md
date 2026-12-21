@@ -118,7 +118,7 @@ The launcher's **Subtitles** page manages an installed Veyra/GameSub captions mo
 
 The page looks for `_veyra_mod` in the folder that holds `Leowenya.exe` and in its parent folders, and reports on four pieces: the caption overlay `gamesub_caption.asi` under `mods\`, its host `ViceHook.dll`, the audio sidecar (`sidecar\feeder.py` and its Python environment), and the caption libraries declared in `_veyra_mod\GameSub\resources.json` (radio, NPC, music, police). **Enable** / **Disable** only renames the overlay to `.disabled` and back; nothing is deleted, and the game has to be closed while switching.
 
-The **Live captions** block shows whether the overlay is loaded in the running game (`Local\leowenya_gamesub_feeder`) and previews the caption currently on screen, refreshed every 1.5 seconds while the page is open. Nothing is drawn while the game is closed.
+The **Live captions** block shows whether the overlay is loaded in the running game (`Local\leowenya_gamesub_feeder`). The **Caption box preview** at the top of the page is a 16:9 stand-in for the game window: it draws either a sample caption (**Sample**) or the text currently on screen (**Live**, refreshed every 1.5 seconds while the page is open). Its black-backed box mirrors the overlay v2.3 geometry for one or two lines and moves as you type a valid offset, before you save. The dashed label underneath marks the game's own subtitle band as an approximate reference. This is an illustration only: in game the box hugs the measured text width, and nothing is drawn by the overlay while the game is closed.
 
 **Subtitle settings** are stored in `_veyra_mod\subtitle-settings.json` and read by the sidecar when the game starts:
 

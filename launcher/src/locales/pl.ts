@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "Wpisz wartość procentową od -25 do 25.",
   "Caption offset saved.": "Przesunięcie napisów zapisane.",
   "Applies immediately, even while the game is running.": "Działa natychmiast, nawet podczas uruchomionej gry.",
+  "Caption box preview": "Podgląd pola napisów",
+  "Sample": "Przykład",
+  "Live": "Na żywo",
+  "Sample translation": "Przykładowe tłumaczenie",
+  "Sample original line": "Przykładowy wiersz oryginału",
+  "Game subtitles (reference)": "Napisy w grze (odniesienie)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Tylko poglądowo: w grze pole dopasowuje się do tekstu, a położenie natywnych napisów jest przybliżone.",
   "Waiting for the game": "Oczekiwanie na grę"
 } satisfies Record<string, string>

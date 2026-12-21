@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "Digite uma porcentagem entre -25 e 25.",
   "Caption offset saved.": "Deslocamento das legendas salvo.",
   "Applies immediately, even while the game is running.": "É aplicado na hora, mesmo com o jogo em execução.",
+  "Caption box preview": "Prévia da caixa de legendas",
+  "Sample": "Exemplo",
+  "Live": "Ao vivo",
+  "Sample translation": "Tradução de exemplo",
+  "Sample original line": "Linha original de exemplo",
+  "Game subtitles (reference)": "Legendas do jogo (referência)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Apenas ilustrativo: no jogo, a caixa se ajusta ao texto e a posição das legendas nativas é aproximada.",
   "Waiting for the game": "Aguardando o jogo"
 } satisfies Record<string, string>

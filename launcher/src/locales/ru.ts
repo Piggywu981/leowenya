@@ -1745,5 +1745,12 @@ export default {
   "Enter a percentage between -25 and 25.": "Введите процент от -25 до 25.",
   "Caption offset saved.": "Смещение субтитров сохранено.",
   "Applies immediately, even while the game is running.": "Применяется сразу, даже во время запущенной игры.",
+  "Caption box preview": "Предпросмотр блока субтитров",
+  "Sample": "Пример",
+  "Live": "В реальном времени",
+  "Sample translation": "Пример перевода",
+  "Sample original line": "Пример строки оригинала",
+  "Game subtitles (reference)": "Субтитры игры (ориентир)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Только для наглядности: в игре рамка подстраивается под текст, а положение родных субтитров указано приблизительно.",
   "Waiting for the game": "Ожидание игры"
 } satisfies Record<string, string>

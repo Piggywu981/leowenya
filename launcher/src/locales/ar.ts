@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "أدخل نسبة مئوية بين -25 و25.",
   "Caption offset saved.": "تم حفظ إزاحة الترجمة.",
   "Applies immediately, even while the game is running.": "يُطبَّق فورًا حتى أثناء تشغيل اللعبة.",
+  "Caption box preview": "معاينة مربع الترجمة",
+  "Sample": "عيّنة",
+  "Live": "مباشر",
+  "Sample translation": "ترجمة تجريبية",
+  "Sample original line": "سطر الأصل التجريبي",
+  "Game subtitles (reference)": "ترجمة اللعبة (مرجع)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "للتوضيح فقط: داخل اللعبة يحيط المربع بالنص بإحكام، وموضع ترجمة اللعبة الأصلية تقريبي.",
   "Waiting for the game": "في انتظار اللعبة"
 } satisfies Record<string, string>

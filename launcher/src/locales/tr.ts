@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "-25 ile 25 arasında bir yüzde girin.",
   "Caption offset saved.": "Altyazı kaydırması kaydedildi.",
   "Applies immediately, even while the game is running.": "Oyun çalışırken bile anında uygulanır.",
+  "Caption box preview": "Altyazı kutusu önizlemesi",
+  "Sample": "Örnek",
+  "Live": "Canlı",
+  "Sample translation": "Örnek çeviri",
+  "Sample original line": "Örnek orijinal satır",
+  "Game subtitles (reference)": "Oyun altyazıları (referans)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Yalnızca örnek amaçlıdır: oyunda kutu metne göre daralır ve oyunun kendi altyazı konumu yaklaşıktır.",
   "Waiting for the game": "Oyun bekleniyor"
 } satisfies Record<string, string>

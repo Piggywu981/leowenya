@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "Gib einen Prozentwert zwischen -25 und 25 ein.",
   "Caption offset saved.": "Untertitel-Versatz gespeichert.",
   "Applies immediately, even while the game is running.": "Wird sofort übernommen, auch während das Spiel läuft.",
+  "Caption box preview": "Vorschau des Untertitelkastens",
+  "Sample": "Beispiel",
+  "Live": "Echtzeit",
+  "Sample translation": "Beispielübersetzung",
+  "Sample original line": "Originalzeile (Beispiel)",
+  "Game subtitles (reference)": "Untertitel des Spiels (Referenz)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Nur zur Veranschaulichung: Im Spiel umschließt der Kasten den Text eng, und die Position der nativen Untertitel ist ungefähr.",
   "Waiting for the game": "Warte auf das Spiel"
 } satisfies Record<string, string>

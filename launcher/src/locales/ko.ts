@@ -1706,5 +1706,12 @@ export default {
   "Enter a percentage between -25 and 25.": "-25에서 25 사이의 백분율을 입력하세요.",
   "Caption offset saved.": "자막 오프셋이 저장되었습니다.",
   "Applies immediately, even while the game is running.": "게임이 실행 중이어도 즉시 적용됩니다.",
+  "Caption box preview": "자막 상자 미리보기",
+  "Sample": "예시",
+  "Live": "실시간",
+  "Sample translation": "번역 예시",
+  "Sample original line": "원문 예시",
+  "Game subtitles (reference)": "게임 자막(참고)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "설명용입니다. 게임에서는 자막 상자가 텍스트 폭에 맞춰 조정되며, 게임 자막의 위치는 대략적인 기준입니다.",
   "Waiting for the game": "게임 시작을 기다리는 중"
 } satisfies Record<string, string>

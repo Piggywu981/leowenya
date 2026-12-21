@@ -159,7 +159,17 @@ beside `ViceHook.dll`, which loads it.
   back, the same way the Mods page parks plugins. Nothing is deleted.
 - **Live captions**: while the game runs, the overlay's feeder keeps the
   mutex `Local\leowenya_gamesub_feeder` and writes the current caption to
-  `gamesub_caption.txt` beside the overlay; the page previews that text.
+  `gamesub_caption.txt` beside the overlay.
+- **Caption box preview**: a 16:9 illustration of the game window, placed at
+  the top of the page. Without live text it shows a sample; while captions
+  are live it replaces the sample with the actual one or two lines (refreshed
+  every 1.5 seconds while the page is open). The box uses the overlay v2.3
+  geometry: default text lines at 70% and 74% of the window height, clamped
+  at extreme offsets, with the black backing sized to the lines shown. Typing
+  a valid offset moves the box immediately, before saving. The dashed label
+  below it marks the game's native subtitle band at an approximate position.
+  The in-game box hugs the measured text width, so this remains an
+  illustration rather than a pixel-exact capture.
 - **Settings**: `_veyra_mod\subtitle-settings.json` keeps `show_source`
   (bilingual captions, default `true`) and `device` (`auto` follows the
   current default playback loopback; `loopback:N` pins one). The sidecar

@@ -207,6 +207,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.subtitlesSettingsBusy = false
       state.subtitlesOffset = undefined
       state.subtitlesOffsetBusy = false
+      state.subtitlesOffsetDraft = undefined
       state.subtitlesRequest++
       if (state.tab === 'Subtitles') void refreshSubtitles()
     }

@@ -1495,5 +1495,12 @@ export default {
   "Enter a percentage between -25 and 25.": "Introduce un porcentaje entre -25 y 25.",
   "Caption offset saved.": "Desplazamiento de subtítulos guardado.",
   "Applies immediately, even while the game is running.": "Se aplica al instante, incluso mientras el juego está en ejecución.",
+  "Caption box preview": "Vista previa del recuadro de subtítulos",
+  "Sample": "Ejemplo",
+  "Live": "En directo",
+  "Sample translation": "Traducción de ejemplo",
+  "Sample original line": "Línea original de ejemplo",
+  "Game subtitles (reference)": "Subtítulos del juego (referencia)",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Solo ilustrativo: en el juego, el recuadro se ajusta al texto y la posición de los subtítulos nativos es aproximada.",
   "Waiting for the game": "Esperando al juego"
 } satisfies Record<string, string>

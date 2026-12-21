@@ -76,6 +76,7 @@ class LauncherState {
   subtitlesSettingsBusy = false
   subtitlesOffset: SubtitleOffset | undefined
   subtitlesOffsetBusy = false
+  subtitlesOffsetDraft: string | undefined
   subtitlesDevices: SubtitleDevice[] | undefined
   subtitlesDevicesBusy = false
   settingsRequest = 0

@@ -1729,5 +1729,12 @@ export default {
   "Enter a percentage between -25 and 25.": "請輸入 -25 到 25 之間的百分比。",
   "Caption offset saved.": "字幕偏移已儲存。",
   "Applies immediately, even while the game is running.": "即使在遊戲執行中，也會立即生效。",
+  "Caption box preview": "字幕框預覽",
+  "Sample": "範例",
+  "Live": "即時",
+  "Sample translation": "譯文範例",
+  "Sample original line": "原文範例",
+  "Game subtitles (reference)": "遊戲原生字幕（參考位置）",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "僅作示意：遊戲內的字幕框會貼合文字寬度，原生字幕的位置為近似參考。",
   "Waiting for the game": "等待遊戲啟動"
 } satisfies Record<string, string>

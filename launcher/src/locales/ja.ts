@@ -1656,5 +1656,12 @@ export default {
   "Enter a percentage between -25 and 25.": "-25 から 25 の間の割合（％）を入力してください。",
   "Caption offset saved.": "字幕オフセットを保存しました。",
   "Applies immediately, even while the game is running.": "ゲームの実行中でもすぐに反映されます。",
+  "Caption box preview": "字幕枠のプレビュー",
+  "Sample": "サンプル",
+  "Live": "リアルタイム",
+  "Sample translation": "翻訳のサンプル",
+  "Sample original line": "原文のサンプル",
+  "Game subtitles (reference)": "ゲームの字幕（参考）",
+  "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "あくまでイメージです。ゲーム内では字幕ボックスが文字幅に合わせて縮み、ゲーム本来の字幕位置はおよその目安です。",
   "Waiting for the game": "ゲームの起動を待っています"
 } satisfies Record<string, string>

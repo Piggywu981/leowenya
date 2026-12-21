@@ -26,7 +26,7 @@ import {
   updateShaderDrawer,
 } from './pages/play'
 import { refreshSaveSources } from './pages/saves'
-import { refreshSubtitles, saveSubtitleOffset, saveSubtitleSetting, updateSubtitlesLive } from './pages/subtitles'
+import { refreshSubtitles, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, updateSubtitlesLive } from './pages/subtitles'
 import {
   selectSettingsSection,
   drawSettingsTabContent,
@@ -297,7 +297,9 @@ function wireEvents(): void {
     if (state.updateInstalling) return
     const target = event.target as HTMLInputElement
 
-    if (target.dataset.path === 'cacheDir') {
+    if (target.dataset.subtitlesOffset !== undefined) {
+      setSubtitleOffsetDraft(target.value)
+    } else if (target.dataset.path === 'cacheDir') {
       // Invalidate older checks as soon as typing resumes, before the next blur.
       state.cacheEdit = { value: target.value }
     } else if (target.id === 'setting-search') {

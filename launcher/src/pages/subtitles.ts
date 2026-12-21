@@ -1,4 +1,13 @@
 import { icons } from '../controls'
+import {
+  captionBoxGeometry,
+  captionPreviewLines,
+  formatOffsetReadout,
+  formatPercentMetric,
+  previewOffsetPercent,
+  type CaptionBoxGeometry,
+  type CaptionPreviewLines,
+} from '../captionPreview'
 import { setNotice } from '../feedback'
 import { t } from '../i18n'
 import { el, isBusyProcess, leowenyaRootDir, tx } from '../render'
@@ -71,9 +80,55 @@ function librariesDetail(libraries: SubtitleLibrary[]): string {
   return libraries.map(library => `${library.id} ${library.ready ? '✓' : '—'}`).join(' · ')
 }
 
-function captionPreview(caption: string): string {
-  if (!caption) return `<span class="subtitles-caption-empty">${tx('No caption yet.')}</span>`
-  return esc(caption).split('\n').map(line => `<span class="subtitles-caption-line">${line}</span>`).join('')
+interface CaptionPreviewView extends CaptionPreviewLines {
+  geometry: CaptionBoxGeometry
+}
+
+function previewView(): CaptionPreviewView {
+  const preview = captionPreviewLines(
+    state.subtitles?.caption ?? '',
+    state.subtitlesSettings?.values.showSource ?? true,
+    t('Sample translation'),
+    t('Sample original line'),
+  )
+  const percent = previewOffsetPercent(state.subtitlesOffsetDraft, state.subtitlesOffset?.offset ?? 0)
+  return { ...preview, geometry: captionBoxGeometry(percent, preview.lines.length > 1) }
+}
+
+function previewLinesHtml(lines: string[]): string {
+  return lines
+    .map((line, index) => `<span class="subtitles-preview-line ${index === 0 ? 'is-primary' : 'is-secondary'}">${esc(line)}</span>`)
+    .join('')
+}
+
+function previewBoxStyle(geometry: CaptionBoxGeometry): string {
+  return `--caption-top:${formatPercentMetric(geometry.topPercent)};--caption-height:${formatPercentMetric(geometry.heightPercent)}`
+}
+
+/** Repaints the preview without replacing the settings input or its focus. */
+function paintSubtitlesPreview(): void {
+  const box = el('subtitles-preview-box')
+  const mode = el('subtitles-preview-mode')
+  const offset = el('subtitles-preview-offset')
+  if (!box || !mode || !offset) return
+  const preview = previewView()
+  const signature = encodeURIComponent(preview.lines.join('\u001f'))
+  if (box.dataset.lines !== signature) {
+    box.dataset.lines = signature
+    box.innerHTML = previewLinesHtml(preview.lines)
+  }
+  box.style.setProperty('--caption-top', formatPercentMetric(preview.geometry.topPercent))
+  box.style.setProperty('--caption-height', formatPercentMetric(preview.geometry.heightPercent))
+  box.dataset.offsetPercent = String(preview.geometry.offsetPercent)
+  mode.textContent = preview.live ? t('Live') : t('Sample')
+  mode.dataset.live = String(preview.live)
+  offset.textContent = formatOffsetReadout(preview.geometry.offsetPercent)
+  offset.dataset.offsetPercent = String(preview.geometry.offsetPercent)
+}
+
+function setSubtitleOffsetDraft(value: string): void {
+  state.subtitlesOffsetDraft = value
+  paintSubtitlesPreview()
 }
 
 function liveText(s: SubtitleStatus | undefined): string {
@@ -97,7 +152,7 @@ function renderSettings(s: SubtitleStatus | undefined, root: string | null, sett
   // editable during play; the two sidecar settings above still need a restart.
   const offsetLocked = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || !leowenyaRootDir()
   const offsetDisabled = offsetLocked || !offset ? ' disabled' : ''
-  const offsetValue = formatOffsetPercent(offset?.offset ?? 0)
+  const offsetValue = state.subtitlesOffsetDraft ?? formatOffsetPercent(offset?.offset ?? 0)
   const devices = state.subtitlesDevices
   let deviceOptions = `<option value="auto"${v.device === 'auto' ? ' selected' : ''}>${tx('Auto')}</option>`
   if (devices && devices.length) {
@@ -166,6 +221,22 @@ function renderSubtitles(): string {
   const pythonAny = !!s && (s.feederPresent || s.pythonPresent)
   const librariesOk = !!s && s.resourcesPresent && s.libraries.length > 0 && s.libraries.every(library => library.ready)
   const warning = s?.warning ? `<p class="runtime-files-note">${esc(s.warning)}</p>` : ''
+  const preview = previewView()
+  const previewCard = `
+      <section class="card subtitles-preview-card" aria-labelledby="subtitles-preview-title">
+        <div class="subtitles-preview-head">
+          <h2 class="card-title" id="subtitles-preview-title">${tx('Caption box preview')}</h2>
+          <div class="subtitles-preview-chips">
+            <span class="subtitles-preview-chip subtitles-preview-mode" id="subtitles-preview-mode" data-live="${preview.live}">${preview.live ? tx('Live') : tx('Sample')}</span>
+            <span class="subtitles-preview-chip subtitles-preview-offset" id="subtitles-preview-offset" title="${esc(tx('Caption vertical offset'))}" data-offset-percent="${preview.geometry.offsetPercent}">${esc(formatOffsetReadout(preview.geometry.offsetPercent))}</span>
+          </div>
+        </div>
+        <div class="subtitles-preview-stage" id="subtitles-preview-stage" role="group" aria-labelledby="subtitles-preview-title" aria-describedby="subtitles-preview-note">
+          <span class="subtitles-preview-native" aria-hidden="true">${tx('Game subtitles (reference)')}</span>
+          <div class="subtitles-preview-box" id="subtitles-preview-box" data-lines="${encodeURIComponent(preview.lines.join('\u001f'))}" data-offset-percent="${preview.geometry.offsetPercent}" style="${previewBoxStyle(preview.geometry)}">${previewLinesHtml(preview.lines)}</div>
+        </div>
+        <p class="subtitles-preview-note" id="subtitles-preview-note">${tx('Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.')}</p>
+      </section>`
   return `
     <div class="runtimes-stack">
       <div class="runtimes-header-bar">
@@ -178,6 +249,10 @@ function renderSubtitles(): string {
           <span class="component-status" data-status="${esc(overallState(s) === 'on' ? 'ok' : overallState(s) === 'off' ? 'off' : overallState(s) === 'missing' ? 'missing' : overallState(s) === 'partial' ? 'warn' : 'checking')}">${overallText()}</span>
           <button type="button" class="btn sm ghost" id="subtitles-recheck" data-action="refresh-subtitles" ${busy ? 'disabled' : ''}>${icons.refresh}${tx('Refresh')}</button>
         </div>
+      </div>
+      <div class="subtitles-workbench">
+        ${previewCard}
+        ${renderSettings(s, root, state.subtitlesSettings)}
       </div>
       <div class="card runtime-card">
         ${row('gamesub_caption.asi',
@@ -212,9 +287,7 @@ function renderSubtitles(): string {
           <span class="subtitles-live-text" id="subtitles-live-text">${liveText(s)}</span>
         </div>
         <p class="runtime-files-note">${tx('The overlay only draws while the game is running.')}</p>
-        <div class="subtitles-caption-preview" id="subtitles-caption-preview" aria-live="polite">${captionPreview(s?.caption ?? '')}</div>
       </section>
-      ${renderSettings(s, root, state.subtitlesSettings)}
     </div>`
 }
 
@@ -222,18 +295,10 @@ function updateSubtitlesLive(): void {
   const s = state.subtitles
   const dot = el('subtitles-live-dot')
   const text = el('subtitles-live-text')
-  const preview = el('subtitles-caption-preview')
   const running = !!s?.engineRunning
   if (dot) dot.className = `dot ${running ? 'ok' : 'hollow'}`
   if (text) text.textContent = liveText(s)
-  if (preview) {
-    const caption = s?.caption ?? ''
-    const signature = preview.dataset.caption ?? ''
-    if (caption !== signature) {
-      preview.dataset.caption = caption
-      preview.innerHTML = captionPreview(caption)
-    }
-  }
+  paintSubtitlesPreview()
 }
 
 async function loadSubtitlesDevices(rerender = false): Promise<void> {
@@ -317,6 +382,7 @@ async function saveSubtitleOffset(input: string): Promise<void> {
   const text = input.trim()
   const percent = Number(text)
   if (!text || !Number.isFinite(percent) || percent < -MAX_OFFSET_PERCENT || percent > MAX_OFFSET_PERCENT) {
+    state.subtitlesOffsetDraft = undefined
     setNotice(t('Enter a percentage between -25 and 25.'), true)
     if (state.tab === 'Subtitles') views.renderPane()
     return
@@ -329,11 +395,13 @@ async function saveSubtitleOffset(input: string): Promise<void> {
       offset: percent / 100,
     })
     state.subtitlesOffset = next
+    state.subtitlesOffsetDraft = undefined
     setNotice(t('Caption offset saved.'))
   } catch (error) {
     setNotice(error, true)
   } finally {
     state.subtitlesOffsetBusy = false
+    state.subtitlesOffsetDraft = undefined
     if (state.tab === 'Subtitles') views.renderPane()
   }
 }
@@ -373,4 +441,4 @@ const subtitlesPage: Page = {
   },
 }
 
-export { loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleOffset, saveSubtitleSetting, subtitlesPage, updateSubtitlesLive }
+export { loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, subtitlesPage, updateSubtitlesLive }

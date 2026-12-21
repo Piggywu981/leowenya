@@ -2887,7 +2887,7 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   width: 112px;
 }
 
-/* Subtitles page: live caption preview */
+/* Subtitles page: live status and caption-box preview */
 .subtitles-live-row {
   display: flex;
   align-items: center;
@@ -2900,25 +2900,168 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   color: var(--fg);
 }
 
-.subtitles-caption-preview {
+.subtitles-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.subtitles-workbench > * {
+  min-width: 0;
+}
+
+.subtitles-preview-card {
+  padding: 13px 14px 12px;
+}
+
+.subtitles-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.subtitles-preview-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subtitles-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.subtitles-preview-mode[data-live="true"] {
+  border-color: currentColor;
+  color: var(--ok);
+}
+
+.subtitles-preview-offset {
+  min-width: 46px;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.subtitles-preview-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background:
+    radial-gradient(90% 65% at 70% 24%, rgba(107, 157, 204, 0.24) 0%, rgba(107, 157, 204, 0) 66%),
+    linear-gradient(157deg, #1c2a3c 0%, #111b2a 48%, #080d15 100%);
+  container-type: inline-size;
+  isolation: isolate;
+}
+
+.subtitles-preview-stage::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, transparent 48%, rgba(4, 8, 14, 0.16) 66%, rgba(3, 6, 11, 0.62) 100%),
+    radial-gradient(80% 34% at 24% 78%, rgba(61, 101, 130, 0.2) 0%, rgba(61, 101, 130, 0) 70%);
+  content: "";
+  pointer-events: none;
+}
+
+.subtitles-preview-native {
+  position: absolute;
+  top: 87.4%;
+  left: 50%;
+  z-index: 1;
+  max-width: 78%;
+  padding: 0.28em 0.8em;
+  overflow: hidden;
+  border: 1px dashed rgba(232, 239, 248, 0.26);
+  border-radius: 3px;
+  background: rgba(4, 8, 14, 0.32);
+  color: rgba(235, 241, 248, 0.62);
+  font-size: clamp(9px, 1.45cqw, 15px);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+.subtitles-preview-box {
+  position: absolute;
+  top: var(--caption-top, 69.2%);
+  left: 50%;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
   justify-content: center;
-  min-height: 46px;
-  padding: 10px 12px;
-  border-radius: var(--r);
-  background: var(--surface-hover);
-  font-size: 15px;
+  gap: 0.05em;
+  width: max-content;
+  min-width: 10%;
+  max-width: 80%;
+  height: var(--caption-height, 7.2%);
+  padding-inline: 1.6%;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  text-align: center;
+  transform: translateX(-50%);
+  transition: top 140ms var(--ease), height 140ms var(--ease);
+}
+
+.subtitles-preview-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.08;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitles-preview-line.is-primary {
+  color: #fff;
+  font-size: clamp(10px, 1.55cqw, 22px);
+  font-weight: 500;
+}
+
+.subtitles-preview-line.is-secondary {
+  color: #c8c8c8;
+  font-size: clamp(8.5px, 1.24cqw, 18px);
+  font-weight: 400;
+}
+
+.subtitles-preview-note {
+  margin: 9px 0 0;
+  color: var(--fg-muted);
+  font-size: 11.5px;
   line-height: 1.45;
 }
 
-.subtitles-caption-line {
-  display: block;
-  color: var(--fg);
+@media (prefers-reduced-motion: reduce) {
+  .subtitles-preview-box {
+    transition: none;
+  }
 }
 
-.subtitles-caption-empty {
-  color: var(--fg-subtle);
-  font-size: 13px;
+@media (max-width: 940px) {
+  .subtitles-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
