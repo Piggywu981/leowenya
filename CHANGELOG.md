@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.3 - 2026-12-22
+
+- Launcher / Subtitles: new **Caption vertical offset** control, saved in
+  `_veyra_mod\caption-offset.txt` as a signed fraction of the game window
+  height (`-0.25` to `0.25`; shown as `-25%` to `25%`). Positive values move
+  the captions up and negative values move them down. Overlay plugin v2.3
+  polls the file about every 100 ms, so a saved offset applies during play.
+- Launcher / Subtitles: **Caption box preview**, a 16:9 stand-in that shows
+  sample captions or the current live caption (refreshed every 1.5 s), with
+  the main line, optional original-language line, and approximate native
+  subtitle reference. It mirrors the overlay's one/two-line placement and
+  moves as a valid offset is typed, before saving. The sample follows the
+  Bilingual captions switch; the tight backing is illustrative.
+- Launcher / Subtitles: the **Audio capture device** `auto` description and
+  other page strings now explain that an Auto capture follows the Windows
+  default output while the sidecar runs, rebinding loopback without
+  restarting recognition. Pinning a `loopback:N` device stays fixed;
+  changing the selection in the launcher is read at the next game start.
+  Strings updated in all 13 languages.
+- Docs: README, `docs/mods-and-plugins.md` and `docs/releases.md` describe the
+  live caption offset, the preview and the Auto loopback behaviour. The
+  overlay plugin and Python sidecar are maintained outside this repository
+  and are not bundled in the release archives. No core game or shader code
+  changed in this release.
+
 ## 0.2.2 - 2026-12-18
 
 - Launcher: new **Subtitles** page for the third-party Veyra/GameSub captions

@@ -4,7 +4,8 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.2.2 (this tree)** | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. Also adds the launcher's **Subtitles** page for the third-party Veyra/GameSub captions mod. |
+| **v0.2.3 (this tree)** | Launcher-focused update on the v0.2.2 / Vodka v0.7.7 core. **Subtitles** gains a live caption vertical offset control, an illustrative 16:9 caption box preview driven by sample or live text, and updated Auto audio-capture wording. The overlay plugin and audio sidecar are separate third-party components outside this repository and are not in the release archives. |
+| v0.2.2 | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. Also adds the launcher's **Subtitles** page for the third-party Veyra/GameSub captions mod. |
 | v0.2.1 | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
 | — | The earlier DelusionFix/CNF per-item graft line on top of the 2026-12-10 base is **retired**: it is kept only as the git tag `backup/pre-rollback-20261213`. It is not the base of this tree and none of its commits are included. |
 
@@ -30,6 +31,25 @@ case-insensitive, so saves written before the swap are still found.
   saves.
 - **Shader cache**: a new `leowenya.exe` invalidates it automatically; a cache
   built by the retired tree is never reused.
+
+## Compatibility notes for v0.2.3
+
+- **Upgrade from v0.2.2**: plug in the new launcher; saves, settings, installed
+  runtimes and mods stay where they are. No core game or shader code changed
+  in this release.
+- **Subtitles page**: existing subtitle settings remain readable. The new
+  caption offset is optional and lives in `_veyra_mod\caption-offset.txt`;
+  a missing file means the default position. Saving an offset works during
+  play only with the external overlay plugin v2.3 or later, which polls the
+  file about every 100 ms. The preview is illustrative: it mirrors the
+  placement of one or two caption lines, not the measured in-game box width.
+- **Audio capture**: an Auto capture already running keeps following the
+  current Windows default output when playback moves, without restarting the
+  recognition worker. Choosing another device (or switching to Auto) in the
+  launcher takes effect when the sidecar next starts.
+- **Not bundled**: the Veyra/GameSub mod tree, caption overlay, Python
+  sidecar, models and caption databases remain outside the installers and
+  Portable ZIP.
 
 ## Compatibility notes for v0.2.2 (Vodka v0.7.7)
 
