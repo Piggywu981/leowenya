@@ -3017,7 +3017,9 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   min-width: 10%;
   max-width: 80%;
   height: var(--caption-height, 7.2%);
-  padding-inline: 1.6%;
+  /* Keep the illustrative plate snug around its text instead of padding it
+     like the overlay's full-window horizontal estimate. */
+  padding-inline: 0.8%;
   border-radius: 2px;
   background: rgba(0, 0, 0, 0.6);
   color: #fff;
