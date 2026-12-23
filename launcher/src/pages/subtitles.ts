@@ -135,7 +135,7 @@ function liveText(s: SubtitleStatus | undefined): string {
   return s?.engineRunning ? tx('Overlay loaded in game') : tx('Waiting for the game')
 }
 
-function renderSettings(s: SubtitleStatus | undefined, root: string | null, settings: SubtitleSettings | undefined): string {
+function renderSubtitlesSettings(s: SubtitleStatus | undefined, root: string | null, settings: SubtitleSettings | undefined): string {
   const heading = `<div class="card-head"><h2 class="card-title" id="subtitles-settings-heading">${tx('Subtitle settings')}</h2></div>`
   if (!root || !settings) {
     return `
@@ -254,7 +254,7 @@ function renderSubtitles(): string {
       </div>
       <div class="subtitles-workbench">
         ${previewCard}
-        ${renderSettings(s, root, state.subtitlesSettings)}
+        ${renderSubtitlesSettings(s, root, state.subtitlesSettings)}
       </div>
       <div class="card runtime-card">
         ${row('gamesub_caption.asi',

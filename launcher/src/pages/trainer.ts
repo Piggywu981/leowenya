@@ -54,7 +54,7 @@ function fileRow(title: string, detail: string, present: boolean, verified: bool
 }
 
 /** Editable subset of `mods/Kerosene/settings.ini` (the trainer's own menu). */
-function renderSettings(): string {
+function renderTrainerSettings(): string {
   const settings = state.trainerSettings
   if (!settings?.exists) {
     return `
@@ -165,7 +165,7 @@ function renderTrainer(): string {
       </div>
       <p class="runtime-files-note">${tx('Disabling only parks the trainer files in .leowenya-trainer-disabled/ beside leowenya.exe; enabling moves them back. Nothing is deleted.')}</p>
       <p class="runtime-files-note">${tx('In game, press F4 for the trainer menu. Logs: mods/ViceHookLoader.log and mods/ViceHook.log.')}</p>
-      ${renderSettings()}
+      ${renderTrainerSettings()}
     </div>`
 }
 

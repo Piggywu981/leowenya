@@ -376,7 +376,7 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
     progress(app, "Checking subtitle package");
     let sums = fetch_sums(&client, &sums_url)?;
     let expected = expected_digest(&sums, ASSET_NAME)?;
-    let file = runtimes::download(
+    let file = runtimes::download_url(
         app,
         &client,
         PROGRESS_ID,

@@ -1,6 +1,8 @@
 # Leowenya
 
-Leowenya (by **Piggywu981**) is a high-performance standalone Windows x64 fork of `Leowenya` (synced to Vodka v0.7.7), an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup. Releases are published on GitHub; the launcher can check them for updates and install in place.
+Leowenya (by **Piggywu981**) is a high-performance standalone Windows x64 fork of **Vodka** (synced to **v0.9.1**, `b97d1a94`), an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup. Releases are published on GitHub; the launcher can check them for updates and install in place.
+
+**New in 0.2.4 (Vodka v0.9.1):** upstream's redesigned single-window launcher with six themes, the PS5 Pro profile, live VRAM estimator and built-in Benchmark tab; compact F9 performance HUD and F10 settings overlay; **Raw reflections** for RTX; smoother frame pacing and Reflex improvements; faster texture streaming on the road; reduced VRAM pressure and fixes for AMD RDNA road/lighting artifacts, shadows, DLSS RR and Frame Generation. The fork's Trainer, Subtitles, one-click component installs and self-update remain in place. See [CHANGELOG.md](CHANGELOG.md) for the sync notes and cache impact.
 
 **This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
 

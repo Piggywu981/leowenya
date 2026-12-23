@@ -129,6 +129,11 @@ for key in LEOWENYA_FSR_PATH LEOWENYA_DLSS_PATH LEOWENYA_DLSS_INT8_DIR LEOWENYA_
 done
 export VKD3D_CONFIG=${VKD3D_CONFIG-pipeline_library_app_cache}
 if [[ $runner == proton ]]; then
+    # MFG-Unlocker under Proton needs nvcuda exposed so Streamline's DLSS-G
+    # wrapper can be patched (#3059). Respect an explicit override (including 0).
+    if [[ -n ${LEOWENYA_MFG_UNLOCKER:-} && ${LEOWENYA_MFG_UNLOCKER} != 0 && ! -v PROTON_NVIDIA_NVCUDA ]]; then
+        export PROTON_NVIDIA_NVCUDA=1
+    fi
     export STEAM_COMPAT_INSTALL_PATH=${STEAM_COMPAT_INSTALL_PATH:-$bin}
     expose_paths "$bin" "$shaders" "$data" "$cache" "$WINEPREFIX" "${extra_paths[@]}"
     if [[ -n $game_dir ]]; then expose_paths "$game_dir"; fi
@@ -143,6 +148,7 @@ if ((print_env)); then
     printf 'Runner=%s\nWINEPREFIX=%s\nLEOWENYA_DATA_DIR=%s\nLEOWENYA_CACHE_DIR=%s\nLEOWENYA_SHADER_REPLACE=%s\n' \
         "$runner" "$WINEPREFIX" "$LEOWENYA_DATA_DIR" "$LEOWENYA_CACHE_DIR" "$LEOWENYA_SHADER_REPLACE"
     if [[ $runner == proton ]]; then printf 'PROTONPATH=%s\n' "$PROTONPATH"; fi
+    if [[ -n ${PROTON_NVIDIA_NVCUDA:-} ]]; then printf 'PROTON_NVIDIA_NVCUDA=%s\n' "$PROTON_NVIDIA_NVCUDA"; fi
     if [[ -n ${LEOWENYA_LOG_FILE:-} ]]; then printf 'LEOWENYA_LOG_FILE=%s\n' "$LEOWENYA_LOG_FILE"; fi
     if [[ -n ${LEOWENYA_FSR_PATH:-} ]]; then printf 'LEOWENYA_FSR_PATH=%s\n' "$LEOWENYA_FSR_PATH"; fi
     printf '%q ' "${cmd[@]}"

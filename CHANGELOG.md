@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.2.4 - 2026-12-24
+
+- Core: synced from Vodka v0.7.7 (`6a4f304`) to **v0.9.1** (`b97d1a94`),
+  imported through the official `git.gtahub.st/skuza/vodka` mirror after the
+  GitHub repository was blocked. The sync covers v0.8.0, v0.8.1, v0.9.0 and
+  v0.9.1, renamed `larp`/`vodka`→`leowenya` for this fork.
+- GPU/game: new `leowenya-overlay` crate; compact configurable F9 performance
+  HUD and F10 settings overlay; Raw reflections (opt-in, RTX/DLSS RR),
+  improved ray-reconstruction guides and local shadows; smooth frame pacing
+  on by default, high-resolution frame waits, Reflex auto-sleep changes and
+  triple-buffered native swapchains; direct texture streaming, low-RAM
+  protection, descriptor/heap cleanup, NIS sharpening, 16x anisotropy and
+  wide-tile/local-shadow/road-headlight shader fixes; PS5 Pro quality and
+  wider NVIDIA/AMD stability work from upstream.
+- Launcher: follows upstream v0.9.1's single-window redesign with Dawn
+  splash, six syncable themes, PS5 Pro profile, live VRAM model/estimator,
+  built-in Benchmark tab, reworked System health and 13 complete locales.
+  Re-applied the fork's Leowenya branding, Trainer (Kerosene), Subtitles
+  page, legacy config migration and fork-release self-update. The updater
+  now accepts upstream's stricter paired-build checks, keeps its fork GitHub
+  endpoint and 1 GiB Portable ZIP limit, and never queries Vodka's official
+  update channels as a fork update.
+- Launcher: one-click install/update for Trainer (Kerosene 0.14.5-alpha) and
+  the external Veyra/GameSub subtitles bundle, with checksum verification,
+  staged replacement, backup rollback and preservation of subtitle settings,
+  caption offset and a disabled overlay. Frontend and backend progress are
+  wired for both components; publishing `Leowenya-Subtitles.zip` remains a
+  separate release-asset step.
+- Scripts: merged upstream's release build changes (PGO/toolchain arguments,
+  shader-pack SHA-256 gate, new licence files and Linux verification) while
+  keeping Leowenya asset names, Setup/Portable split and fork runtime mirror
+  handling. The manifest probe runs only when a local translation table is
+  present, because the precomputed game-derived table is not committed.
+- Policy/tests: allowlisted upstream's OFL overlay TTF faces, Virage icon and
+  SVG brand marks, raised the per-source cap to 2 MiB for the 1.2 MiB GPU
+  host module, and added normalized evidence replay helpers. Updated
+  cache-compat/legacy pins and expected values for the renamed tree.
+- Shader cache impact: the shader tree and GPU translation/cache inputs
+  changed substantially. Keep existing settings, but expect a one-time
+  shader translation/startup refresh on first launch; compatible warm
+  entries may be reused and stale entries are rebuilt automatically.
+
 ## 0.2.3 - 2026-12-22
 
 - Launcher / Subtitles: new **Caption vertical offset** control, saved in

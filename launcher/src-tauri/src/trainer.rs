@@ -399,7 +399,7 @@ fn download_install(app: &AppHandle, root: &Path, target_enabled: bool, pins: &P
     ensure_runtime_root(root)?;
     let client = crate::runtimes::http_client()?;
     fs::create_dir_all(root)?;
-    let file = crate::runtimes::download(
+    let file = crate::runtimes::download_url(
         app,
         &client,
         PROGRESS_ID,

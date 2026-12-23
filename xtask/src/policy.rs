@@ -10,10 +10,10 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-// (The two largest files of source are `crates/leowenya-gpu/src/host.rs`,
-// 684 KiB, and the translator's lowering, `crates/leowenya-shader/src/emit/lower.rs`,
-// 653 KiB, on 2026-12-07.)
-const MAX_FILE_SIZE: usize = 1024 * 1024;
+// (Upstream v0.9.1 grew the GPU host source to ~1.2 MiB through the frame
+// pacing, streaming and resource-lifetime work. Keep a little headroom for
+// ordinary Rust source while preserving the cap and the embedded-data checks.)
+const MAX_FILE_SIZE: usize = 2 * 1024 * 1024;
 // Replacement shaders under shaders/replace/ are our own HLSL source but run
 // large (up to ~3.2 MiB); they get their own cap rather than an exception
 // per file.
@@ -25,6 +25,8 @@ const ALLOWED_EXTENSIONS: &[&str] = &[
     "py", "bat", "ini", "h", "cpp", "views", "interface",
     // The Tauri launcher's frontend sources (launcher/src, launcher/index.html).
     "ts", "css", "html",
+    // Upstream v0.9.1 launcher brand artwork (text SVG, Dawn and H5 marks).
+    "svg",
     // Vodka base (2026-12-13): C glue we compile (d3d12ma/seh_guard.c) and the
     // maintainer scripts that came with the tree.
     "c", "mjs", "cjs", "nsi",
@@ -71,6 +73,34 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     (
         "launcher/src-tauri/icons/icon.png",
         "the launcher's source icon; no image data beyond the icon itself",
+    ),
+    (
+        "launcher/src/assets/virage-icon.png",
+        "the built-in Benchmark tab's icon, shipped by upstream Vodka v0.9.1; a small UI asset with no title data",
+    ),
+    (
+        "crates/leowenya-overlay/assets/Bold.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
+    ),
+    (
+        "crates/leowenya-overlay/assets/Heading.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
+    ),
+    (
+        "crates/leowenya-overlay/assets/ItalicBlack.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
+    ),
+    (
+        "crates/leowenya-overlay/assets/ItalicBold.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
+    ),
+    (
+        "crates/leowenya-overlay/assets/Regular.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
+    ),
+    (
+        "crates/leowenya-overlay/assets/SemiBold.ttf",
+        "OFL-licensed TTF face compiled into the perf HUD and settings overlay; licence and generation script are beside it",
     ),
 ];
 

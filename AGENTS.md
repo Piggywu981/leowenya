@@ -2,21 +2,25 @@
 
 leowenya is a tuned larp-family build: an Xbox Series compatibility layer that
 runs a title natively on Windows from files the user supplies. Base:
-Vodka v0.7.7 (`skuza-oss/vodka` `6a4f304`), wholesale-imported and renamed
-larp->leowenya (imported 2026-12-13 at v0.7.0, synced to v0.7.5 on
-2026-12-15, synced to v0.7.7 on 2026-12-17); the earlier DelusionFix/CNF
+Vodka v0.9.1 (`skuza-oss/vodka` `b97d1a94`, fetched from the official
+`git.gtahub.st/skuza/vodka` mirror after the GitHub repository was blocked),
+wholesale-imported and renamed larp->leowenya (imported 2026-12-13 at
+v0.7.0, synced to v0.7.5 on 2026-12-15, to v0.7.7 on 2026-12-17 and to
+v0.9.1 on 2026-12-24); the earlier DelusionFix/CNF
 per-item grafts were
 rolled back (`backup/pre-rollback-20261213`). The Tauri launcher under
-`launcher/` follows the upstream v0.7.7 architecture, with the fork's
+`launcher/` follows the upstream v0.9.1 architecture, with the fork's
 Trainer page, Subtitles page (`subtitles.rs` + `pages/subtitles.ts`, a
 control panel for an optional Veyra/GameSub captions mod outside the repo),
-mirror downloads, updater stub and Setup/Portable split re-applied on top.
+one-click component installs, fork release self-update and Setup/Portable
+split re-applied on top. The new `leowenya-overlay` crate holds the in-game
+performance HUD/settings drawing that upstream extracted from `leowenya-gpu`.
 Origin note in README.
 
 ## 1. Layout
 
 - `apps/leowenya/` — the `leowenya` binary (`run`, `translate`, `inspect`, …).
-- `crates/leowenya-{core,pe,loader,hle,gpu,shader,formats,pipeline,game,tracy,deflate,opus,ultrawide}/`
+- `crates/leowenya-{core,pe,loader,hle,gpu,shader,formats,pipeline,game,tracy,deflate,opus,ultrawide,overlay}/`
 - `shaders/replace/` — our replacement shaders (`.hlsl` + `.views`/`.interface` notes, plus `.cbvs`/`.srvs`/`.tsrvs`/`.tuavs` sidecars).
 - `xtask/` — asset-policy checker (`cargo xtask policy`).
 - Env prefix is `LEOWENYA_`; user data lives outside the repo

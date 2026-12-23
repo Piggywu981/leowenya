@@ -4,7 +4,8 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.2.3 (this tree)** | Launcher-focused update on the v0.2.2 / Vodka v0.7.7 core. **Subtitles** gains a live caption vertical offset control, an illustrative 16:9 caption box preview driven by sample or live text, and updated Auto audio-capture wording. The overlay plugin and audio sidecar are separate third-party components outside this repository and are not in the release archives. |
+| **v0.2.4 (this tree)** | Vodka **v0.9.1** (`skuza-oss/vodka` `b97d1a94`, official mirror) synced over v0.7.7 and renamed to Leowenya. Brings the CPU/VRAM/streaming pass, Raw reflections, smooth frame pacing, NIS/16x AF, PS5 Pro profile, redesigned single-window launcher, F9/F10 overlays and Benchmark tab. Re-applies Trainer, Subtitles, one-click component installs, fork self-update and Setup/Portable packaging. |
+| v0.2.3 | Launcher-focused update on the v0.2.2 / Vodka v0.7.7 core. **Subtitles** gains a live caption vertical offset control, an illustrative 16:9 caption box preview driven by sample or live text, and updated Auto audio-capture wording. The overlay plugin and audio sidecar are separate third-party components outside this repository and are not in the release archives. |
 | v0.2.2 | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. Also adds the launcher's **Subtitles** page for the third-party Veyra/GameSub captions mod. |
 | v0.2.1 | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
 | — | The earlier DelusionFix/CNF per-item graft line on top of the 2026-12-10 base is **retired**: it is kept only as the git tag `backup/pre-rollback-20261213`. It is not the base of this tree and none of its commits are included. |
@@ -50,6 +51,33 @@ case-insensitive, so saves written before the swap are still found.
 - **Not bundled**: the Veyra/GameSub mod tree, caption overlay, Python
   sidecar, models and caption databases remain outside the installers and
   Portable ZIP.
+
+## Compatibility notes for v0.2.4 (Vodka v0.9.1)
+
+- **Upgrade from v0.2.3**: close the game and launcher before replacing them.
+  Settings, saves, profiles, installed runtimes and the external mods folder
+  remain in place. Keep the cache folder: compatible entries are reused, but
+  this sync changes shader and pipeline inputs, so allow a one-time shader
+  translation/startup refresh. Raw reflections are off by default and need
+  an NVIDIA RTX card with DLSS Ray Reconstruction.
+- **AMD**: Radeon RDNA 2 or newer remains experimental. Start with FSR and
+  frame generation off. Upstream v0.9.x includes RDNA 3/4 road, lighting and
+  ray-query fixes, but hardware/driver coverage is still incomplete.
+- **Launcher/settings**: upstream v0.9.0+ adds themes, PS5 Pro, Raw
+  reflections, remappable overlay/menu shortcuts, texture sharpness and
+  overlay opacity. Profiles from older launchers are upgraded on load. The
+  fork still stores its config in the Leowenya app-data folder or beside
+  `Leowenya-portable.txt`, and keeps the old fork folder migration.
+- **Self-update**: checks only `Piggywu981/leowenya` releases and expects
+  `Leowenya-Portable.zip` with a matching `SHA256SUMS.txt`. Official Vodka
+  source channels are not treated as fork updates.
+- **Translation table**: upstream's precomputed game-derived digest table is
+  still excluded by asset policy. Builds fall back to source keys; release
+  packaging skips the embedded-manifest probe unless a local generated table
+  exists.
+- **Subtitles one-click update**: the launcher-side installer is present, but
+  the optional `Leowenya-Subtitles.zip` bundle and its checksum entry must be
+  published as a fork release asset before the online button can succeed.
 
 ## Compatibility notes for v0.2.2 (Vodka v0.7.7)
 
