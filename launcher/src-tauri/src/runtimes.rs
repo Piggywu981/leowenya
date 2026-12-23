@@ -444,7 +444,7 @@ fn progress(app: &AppHandle, id: &str, message: &str, bytes: u64, total: Option<
 // through the same mirror the release scripts use by default; every file is
 // still SHA-256 verified after download, so the mirror cannot alter content.
 // Set LEOWENYA_GITHUB_MIRROR=off (or "direct") to fetch from github.com.
-fn mirrored(url: &str) -> String {
+pub(crate) fn mirrored(url: &str) -> String {
     let mirror = std::env::var("LEOWENYA_GITHUB_MIRROR").unwrap_or_default();
     if mirror.eq_ignore_ascii_case("off") || mirror.eq_ignore_ascii_case("direct") {
         return url.to_owned();

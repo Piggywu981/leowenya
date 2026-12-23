@@ -43,6 +43,11 @@ pub struct LibraryStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub root: Option<PathBuf>,
+    /// Version recorded by a launcher-installed bundle; manual installs have none.
+    pub package_version: Option<String>,
+    /// Version the launcher can install or update to.
+    pub available_version: &'static str,
+    pub update_available: bool,
     pub asi_present: bool,
     pub asi_enabled: bool,
     pub asi_conflict: bool,
@@ -364,7 +369,7 @@ fn libraries(game_sub_dir: &Path) -> Vec<LibraryStatus> {
 }
 
 #[cfg(windows)]
-fn engine_running() -> bool {
+pub(crate) fn engine_running() -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
     use windows::core::w;
@@ -428,6 +433,8 @@ pub fn status(config: &Config) -> Status {
         }
     }
     let root = locate(config);
+    let package_version = root.as_deref().and_then(crate::subtitle_update::installed_version);
+    let update_available = crate::subtitle_update::update_available(root.as_deref());
     let (feeder_present, python_present, resources_present, libs) = match &root {
         Some(root) => {
             let game_sub = root.join("GameSub");
@@ -452,6 +459,9 @@ pub fn status(config: &Config) -> Status {
     };
     Status {
         root,
+        package_version,
+        available_version: crate::subtitle_update::VERSION,
+        update_available,
         asi_present,
         asi_enabled,
         asi_conflict,

@@ -1697,5 +1697,10 @@ export default {
   "Sample original line": "原文示例",
   "Game subtitles (reference)": "游戏原生字幕（参考位置）",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "仅作示意：游戏内的字幕框会贴合文字宽度，原生字幕的位置为近似参考。",
+  "Install Subtitles": "安装字幕",
+  "Update Subtitles": "更新字幕",
+  "Reinstall Subtitles": "重装字幕",
+  "Subtitles installed.": "字幕已安装。",
+  "Subtitles updated.": "字幕已更新。",
   "Waiting for the game": "等待游戏启动"
 } satisfies Record<string, string>

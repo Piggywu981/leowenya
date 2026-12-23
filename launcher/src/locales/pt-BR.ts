@@ -1502,5 +1502,10 @@ export default {
   "Sample original line": "Linha original de exemplo",
   "Game subtitles (reference)": "Legendas do jogo (referência)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Apenas ilustrativo: no jogo, a caixa se ajusta ao texto e a posição das legendas nativas é aproximada.",
+  "Install Subtitles": "Instalar legendas",
+  "Update Subtitles": "Atualizar legendas",
+  "Reinstall Subtitles": "Reinstalar legendas",
+  "Subtitles installed.": "Legendas instaladas.",
+  "Subtitles updated.": "Legendas atualizadas.",
   "Waiting for the game": "Aguardando o jogo"
 } satisfies Record<string, string>

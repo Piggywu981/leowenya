@@ -1502,5 +1502,10 @@ export default {
   "Sample original line": "Örnek orijinal satır",
   "Game subtitles (reference)": "Oyun altyazıları (referans)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Yalnızca örnek amaçlıdır: oyunda kutu metne göre daralır ve oyunun kendi altyazı konumu yaklaşıktır.",
+  "Install Subtitles": "Altyazıları yükle",
+  "Update Subtitles": "Altyazıları güncelle",
+  "Reinstall Subtitles": "Altyazıları yeniden yükle",
+  "Subtitles installed.": "Altyazılar yüklendi.",
+  "Subtitles updated.": "Altyazılar güncellendi.",
   "Waiting for the game": "Oyun bekleniyor"
 } satisfies Record<string, string>

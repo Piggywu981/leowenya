@@ -18,6 +18,7 @@ mod runtimes;
 mod save_import;
 mod settings;
 mod shortcut;
+mod subtitle_update;
 mod subtitles;
 mod trainer;
 mod updater;
@@ -615,6 +616,32 @@ fn subtitles_open_folder(config: Config) -> Reply<()> {
     })())
 }
 
+/// One-click install/update for the external Veyra/GameSub subtitle bundle.
+/// The download and unpack run under the same global operation and runtime
+/// install locks as other component updates; the frontend also blocks this
+/// while the game is running because its overlay and Python files are in use.
+#[tauri::command]
+async fn subtitles_update(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    config: Config,
+) -> Reply<subtitles::Status> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| -> Result<subtitles::Status> {
+            let (_operation, settings) = begin_operation(&state, "Another installation or update is already in progress")
+                .map_err(anyhow::Error::msg)?;
+            drop(settings);
+            ensure!(!state.runner.busy(), "Stop Leowenya before updating subtitles");
+            let root = process::runtime_dir(&config.paths.leowenya_exe)?;
+            let _installation = instance::lock_install(&root)?;
+            subtitle_update::update(&app, &config)
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 async fn install_runtimes(
     app: AppHandle,
@@ -931,6 +958,7 @@ fn main() {
             subtitles_save_offset,
             subtitles_set_enabled,
             subtitles_open_folder,
+            subtitles_update,
             check_update,
             previous_releases,
             install_update,

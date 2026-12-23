@@ -621,6 +621,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'subtitles-disable':
       await runSubtitlesAction('disable')
       break
+    case 'subtitles-update':
+      await runSubtitlesAction('update')
+      break
     case 'copy-runtime-dir': {
       const dir = leowenyaRootDir()
       if (!dir) break

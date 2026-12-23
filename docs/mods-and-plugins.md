@@ -30,10 +30,10 @@ are loaded directly as a fallback.
 .\scripts\get-kerosene.ps1
 ```
 
-The script pins Kerosene **0.12.1-alpha** (the `larp` build, which covers Vodka
+The script pins Kerosene **0.14.5-alpha** (the `larp` build, which covers Vodka
 and its forks), downloads
-`Kerosene-0.12.1-alpha-larp.zip` from the official GitHub release, verifies the
-SHA-256 (`C37936F8…7806`), and installs into `target\release` by default —
+`Kerosene-0.14.5-alpha-larp.zip` from the official GitHub release, verifies the
+SHA-256 (`499CDBD3…63EA`), and installs into `target\release` by default —
 `-Destination` points it at any folder containing `leowenya.exe`. Set
 `LEOWENYA_GITHUB_MIRROR` to a mirror prefix (or `off`) to download through the
 same mirror the launcher uses. It refuses to run while the game is open, and
@@ -157,6 +157,19 @@ beside `ViceHook.dll`, which loads it.
   database.
 - **Enable / Disable**: renames `gamesub_caption.asi` to `.disabled` and
   back, the same way the Mods page parks plugins. Nothing is deleted.
+- **Install / Update**: one button installs the component when missing,
+  updates an older or manually installed tree, and can reinstall the current
+  version. It downloads the separately published `Leowenya-Subtitles.zip`
+  asset from the latest launcher release and verifies its SHA-256 row from
+  that release's `SHA256SUMS.txt` before unpacking into a staging folder
+  beside `_veyra_mod`. The archive must contain only `_veyra_mod/` members and
+  a `subtitle-package.json` marker whose version matches the launcher. The
+  launcher preserves `subtitle-settings.json` and `caption-offset.txt`,
+  installs the overlay plugin (and ViceHook when no host is present), and
+  keeps the previous tree as a `_veyra_mod-backup-*` folder for recovery.
+  Installation and updates require the game to be closed; progress is shown
+  in the component status card. The subtitle bundle is not committed to the
+  source tree or packed inside the base Setup/Portable archives.
 - **Live captions**: while the game runs, the overlay's feeder keeps the
   mutex `Local\leowenya_gamesub_feeder` and writes the current caption to
   `gamesub_caption.txt` beside the overlay.

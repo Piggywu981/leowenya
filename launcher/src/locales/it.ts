@@ -1502,5 +1502,10 @@ export default {
   "Sample original line": "Riga originale di esempio",
   "Game subtitles (reference)": "Sottotitoli del gioco (riferimento)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Solo a scopo illustrativo: nel gioco il riquadro si adatta al testo e la posizione dei sottotitoli nativi è approssimativa.",
+  "Install Subtitles": "Installa sottotitoli",
+  "Update Subtitles": "Aggiorna sottotitoli",
+  "Reinstall Subtitles": "Reinstalla sottotitoli",
+  "Subtitles installed.": "Sottotitoli installati.",
+  "Subtitles updated.": "Sottotitoli aggiornati.",
   "Waiting for the game": "In attesa del gioco"
 } satisfies Record<string, string>

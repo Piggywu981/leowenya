@@ -259,6 +259,11 @@ export interface SubtitleLibrary {
 /** Whether the subtitle overlay `.asi`, its ViceHook loader and sidecar are in place. */
 export interface SubtitleStatus {
   root: string | null
+  /** Version recorded by a launcher-installed bundle; manual installs have none. */
+  packageVersion: string | null
+  /** Version the launcher can install or update to. */
+  availableVersion: string
+  updateAvailable: boolean
   asiPresent: boolean
   asiEnabled: boolean
   asiConflict: boolean
@@ -271,6 +276,8 @@ export interface SubtitleStatus {
   caption: string
   warning: string | null
 }
+
+export type SubtitlesProgress = RuntimeProgress
 
 /** Sidecar settings stored in `_veyra_mod/subtitle-settings.json`. */
 export interface SubtitleSettingsValues {

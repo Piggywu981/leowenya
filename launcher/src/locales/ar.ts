@@ -1502,5 +1502,10 @@ export default {
   "Sample original line": "سطر الأصل التجريبي",
   "Game subtitles (reference)": "ترجمة اللعبة (مرجع)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "للتوضيح فقط: داخل اللعبة يحيط المربع بالنص بإحكام، وموضع ترجمة اللعبة الأصلية تقريبي.",
+  "Install Subtitles": "تثبيت الترجمة",
+  "Update Subtitles": "تحديث الترجمة",
+  "Reinstall Subtitles": "إعادة تثبيت الترجمة",
+  "Subtitles installed.": "تم تثبيت الترجمة.",
+  "Subtitles updated.": "تم تحديث الترجمة.",
   "Waiting for the game": "في انتظار اللعبة"
 } satisfies Record<string, string>

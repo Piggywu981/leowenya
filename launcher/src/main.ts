@@ -26,7 +26,7 @@ import {
   updateShaderDrawer,
 } from './pages/play'
 import { refreshSaveSources } from './pages/saves'
-import { refreshSubtitles, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, updateSubtitlesLive } from './pages/subtitles'
+import { drawSubtitlesProgress, refreshSubtitles, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, updateSubtitlesLive } from './pages/subtitles'
 import {
   selectSettingsSection,
   drawSettingsTabContent,
@@ -555,6 +555,12 @@ async function main(): Promise<void> {
         state.trainerProgress = payload
         updateTopbarLiveChip()
         if (state.tab === 'Trainer') drawTrainerProgress()
+        return
+      }
+      if (payload.id === 'subtitles') {
+        state.subtitlesProgress = payload
+        updateTopbarLiveChip()
+        if (state.tab === 'Subtitles') drawSubtitlesProgress()
         return
       }
       state.runtimeProgress = payload

@@ -1713,5 +1713,10 @@ export default {
   "Sample original line": "원문 예시",
   "Game subtitles (reference)": "게임 자막(참고)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "설명용입니다. 게임에서는 자막 상자가 텍스트 폭에 맞춰 조정되며, 게임 자막의 위치는 대략적인 기준입니다.",
+  "Install Subtitles": "자막 설치",
+  "Update Subtitles": "자막 업데이트",
+  "Reinstall Subtitles": "자막 다시 설치",
+  "Subtitles installed.": "자막이 설치되었습니다.",
+  "Subtitles updated.": "자막이 업데이트되었습니다.",
   "Waiting for the game": "게임 시작을 기다리는 중"
 } satisfies Record<string, string>

@@ -1663,5 +1663,10 @@ export default {
   "Sample original line": "原文のサンプル",
   "Game subtitles (reference)": "ゲームの字幕（参考）",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "あくまでイメージです。ゲーム内では字幕ボックスが文字幅に合わせて縮み、ゲーム本来の字幕位置はおよその目安です。",
+  "Install Subtitles": "字幕をインストール",
+  "Update Subtitles": "字幕を更新",
+  "Reinstall Subtitles": "字幕を再インストール",
+  "Subtitles installed.": "字幕をインストールしました。",
+  "Subtitles updated.": "字幕を更新しました。",
   "Waiting for the game": "ゲームの起動を待っています"
 } satisfies Record<string, string>

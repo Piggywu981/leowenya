@@ -10,14 +10,14 @@ import {
 } from '../captionPreview'
 import { setNotice } from '../feedback'
 import { t } from '../i18n'
-import { el, isBusyProcess, leowenyaRootDir, tx } from '../render'
+import { el, formatBytes, isBusyProcess, leowenyaRootDir, tx } from '../render'
 import { state } from '../state'
 import { type SubtitleDevice, type SubtitleLibrary, type SubtitleOffset, type SubtitleSettings, type SubtitleSettingsValues, type SubtitleStatus } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
 
-type SubtitlesAction = 'enable' | 'disable'
+type SubtitlesAction = 'enable' | 'disable' | 'update'
 
 type Overall = 'on' | 'off' | 'partial' | 'missing' | 'checking'
 
@@ -215,8 +215,10 @@ function renderSubtitles(): string {
   const root = state.subtitles?.root ?? null
   const s = state.subtitles
   const busy = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess() || !leowenyaRootDir()
-  const rootLine = root ? `Veyra · ${esc(root)}` : ''
+  const rootLine = root ? `Veyra${s?.packageVersion ? ` ${esc(s.packageVersion)}` : ''} · ${esc(root)}` : ''
   const asiOke = !!s?.asiEnabled
+  const installed = !!root || !!s?.asiPresent || !!s?.feederPresent
+  const updateLabel = !installed ? tx('Install Subtitles') : s?.updateAvailable ? tx('Update Subtitles') : tx('Reinstall Subtitles')
   const pythonOk = !!s && s.feederPresent && s.pythonPresent
   const pythonAny = !!s && (s.feederPresent || s.pythonPresent)
   const librariesOk = !!s && s.resourcesPresent && s.libraries.length > 0 && s.libraries.every(library => library.ready)
@@ -271,12 +273,22 @@ function renderSubtitles(): string {
           librariesDetail(s?.libraries ?? []),
           !s?.resourcesPresent ? 'Not installed' : librariesOk ? 'Verified' : 'Needs repair',
           !s?.resourcesPresent ? 'hollow' : librariesOk ? 'ok' : 'warn')}
+        <div class="runtime-progress-slot" id="subtitles-progress-slot" hidden role="status">
+          <div class="runtime-progress-meta">
+            <span id="subtitles-progress-label"></span>
+            <span id="subtitles-progress-pct"></span>
+          </div>
+          <div class="progress-track indeterminate" id="subtitles-progress-track">
+            <div class="progress-fill" id="subtitles-progress-fill"></div>
+          </div>
+        </div>
       </div>
       ${warning}
       <div class="trainer-actions">
         ${asiOke
           ? `<button type="button" class="btn" data-action="subtitles-disable" ${busy ? 'disabled' : ''}>${tx('Disable')}</button>`
           : `<button type="button" class="btn primary" data-action="subtitles-enable" ${busy || !s?.asiPresent ? 'disabled' : ''}>${tx('Enable')}</button>`}
+        <button type="button" class="btn${installed ? '' : ' primary'}" data-action="subtitles-update" ${busy ? 'disabled' : ''}>${updateLabel}</button>
         <button type="button" class="btn sm ghost" id="subtitles-open-folder" ${!root ? 'disabled' : ''}>${icons.folder}${tx('Open folder')}</button>
       </div>
       <p class="runtime-files-note">${tx('The overlay starts with the game when gamesub_caption.asi is enabled. Disabling renames it to .disabled; nothing is deleted.')}</p>
@@ -299,6 +311,38 @@ function updateSubtitlesLive(): void {
   if (dot) dot.className = `dot ${running ? 'ok' : 'hollow'}`
   if (text) text.textContent = liveText(s)
   paintSubtitlesPreview()
+}
+
+function drawSubtitlesProgress(): void {
+  const slot = el('subtitles-progress-slot')
+  const recheck = el<HTMLButtonElement>('subtitles-recheck')
+  if (recheck) {
+    recheck.disabled = state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || !leowenyaRootDir()
+  }
+  if (!slot) return
+  const update = state.subtitlesProgress
+  if (state.subtitlesBusy && update?.id === 'subtitles') {
+    slot.hidden = false
+    const labelEl = el('subtitles-progress-label')
+    const pctEl = el('subtitles-progress-pct')
+    const track = el('subtitles-progress-track')
+    const fill = el('subtitles-progress-fill')
+    const sizeText = update.total
+      ? `${formatBytes(update.bytes)} / ${formatBytes(update.total)}`
+      : update.bytes > 0
+        ? formatBytes(update.bytes)
+        : ''
+    if (labelEl) labelEl.textContent = sizeText ? `${update.message} · ${sizeText}` : update.message
+    const hasTotal = update.total != null && update.total > 0
+    const pct = hasTotal ? Math.min(100, Math.round((Math.min(update.bytes, update.total!) / update.total!) * 100)) : null
+    if (pctEl) pctEl.textContent = pct != null ? `${pct}%` : '…'
+    if (track && fill) {
+      track.classList.toggle('indeterminate', !hasTotal)
+      fill.style.width = pct != null ? `${pct}%` : '34%'
+    }
+  } else {
+    slot.hidden = true
+  }
 }
 
 async function loadSubtitlesDevices(rerender = false): Promise<void> {
@@ -408,19 +452,25 @@ async function saveSubtitleOffset(input: string): Promise<void> {
 
 async function runSubtitlesAction(action: SubtitlesAction): Promise<void> {
   if (state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess()) return
+  const installing = !state.subtitles?.root
   state.subtitlesBusy = true
+  if (action === 'update') state.subtitlesProgress = { id: 'subtitles', message: t('Preparing…'), bytes: 0, total: null }
   setNotice()
   views.updateChrome()
   if (state.tab === 'Subtitles') views.renderPane()
+  if (action === 'update') drawSubtitlesProgress()
   try {
-    const next = await invoke<SubtitleStatus>('subtitles_set_enabled', { config: state.config, enabled: action === 'enable' })
+    const next = action === 'update'
+      ? await invoke<SubtitleStatus>('subtitles_update', { config: state.config })
+      : await invoke<SubtitleStatus>('subtitles_set_enabled', { config: state.config, enabled: action === 'enable' })
     state.subtitles = next
     state.subtitlesRequest++
-    setNotice(t(action === 'enable' ? 'Subtitle overlay enabled.' : 'Subtitle overlay disabled.'))
+    setNotice(t(action === 'update' ? (installing ? 'Subtitles installed.' : 'Subtitles updated.') : action === 'enable' ? 'Subtitle overlay enabled.' : 'Subtitle overlay disabled.'))
   } catch (error) {
     setNotice(error, true)
   } finally {
     state.subtitlesBusy = false
+    state.subtitlesProgress = undefined
     try {
       state.subtitles = await invoke<SubtitleStatus>('subtitles_status', { config: state.config })
     } catch {
@@ -435,10 +485,11 @@ const subtitlesPage: Page = {
   render: renderSubtitles,
   restoreFocus: true,
   mounted() {
+    drawSubtitlesProgress()
     el<HTMLButtonElement>('subtitles-open-folder')?.addEventListener('click', () => {
       void invoke('subtitles_open_folder', { config: state.config }).catch(error => setNotice(error, true))
     })
   },
 }
 
-export { loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, subtitlesPage, updateSubtitlesLive }
+export { drawSubtitlesProgress, loadSubtitlesDevices, refreshSubtitles, runSubtitlesAction, saveSubtitleOffset, saveSubtitleSetting, setSubtitleOffsetDraft, subtitlesPage, updateSubtitlesLive }

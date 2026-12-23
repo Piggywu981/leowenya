@@ -25,6 +25,7 @@ import {
   type SubtitleOffset,
   type SubtitleSettings,
   type SubtitleStatus,
+  type SubtitlesProgress,
   type Tab,
   type UpdateInfo,
   type UpdateProgress,
@@ -70,6 +71,7 @@ class LauncherState {
   trainerSettingsBusy = false
   subtitles: SubtitleStatus | undefined
   subtitlesBusy = false
+  subtitlesProgress: SubtitlesProgress | undefined
   subtitlesLoading = false
   subtitlesRequest = 0
   subtitlesSettings: SubtitleSettings | undefined

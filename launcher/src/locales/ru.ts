@@ -1752,5 +1752,10 @@ export default {
   "Sample original line": "Пример строки оригинала",
   "Game subtitles (reference)": "Субтитры игры (ориентир)",
   "Illustrative only: in game the box hugs the text, and the native subtitle position is approximate.": "Только для наглядности: в игре рамка подстраивается под текст, а положение родных субтитров указано приблизительно.",
+  "Install Subtitles": "Установить субтитры",
+  "Update Subtitles": "Обновить субтитры",
+  "Reinstall Subtitles": "Переустановить субтитры",
+  "Subtitles installed.": "Субтитры установлены.",
+  "Subtitles updated.": "Субтитры обновлены.",
   "Waiting for the game": "Ожидание игры"
 } satisfies Record<string, string>
