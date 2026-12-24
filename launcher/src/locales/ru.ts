@@ -2477,4 +2477,11 @@ export default {
   "Subtitles installed.": "Субтитры установлены.",
   "Subtitles updated.": "Субтитры обновлены.",
   "Waiting for the game": "Ожидание игры",
+  "Save slots": "Ячейки сохранения",
+  "Newest first": "Сначала новые",
+  "Story progress": "Прогресс сюжета",
+  "Overall progress": "Общий прогресс",
+  "Progress unavailable": "Прогресс недоступен",
+  "Autosave": "Автосохранение",
+  "Manual save": "Ручное сохранение",
 } satisfies Record<string, string>

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Launcher / Saves: current story saves are listed as individual slot cards,
+  newest first by the game's own saved time. Each readable slot shows its
+  localized mission/checkpoint node name, an automatic/manual save badge,
+  storage id and save date. Story and overall completion percentages are
+  decoded from the same packed word in the plaintext ASAV v2 header that the
+  in-game load menu reads, with the game's own header label supplying the
+  localized node name. Opaque, legacy or unrecognised headers keep the slot
+  visible without inventing a name or percentage. Read-only: no save bytes
+  are changed. No core runtime or shader changes.
+
 ## 0.2.5 - 2026-12-24
 
 - Launcher / Subtitles: download the complete `Leowenya-Subtitles.zip` runtime

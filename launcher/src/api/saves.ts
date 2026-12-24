@@ -1,6 +1,19 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { SaveSource } from '../types'
 
+export interface SaveSlotDetails {
+  /** Storage id such as SARC0015. */
+  slot: string
+  /** The game's saved time from the story header, when readable. */
+  savedAt: number | null
+  /** Localized mission/checkpoint name without an autosave prefix. */
+  nodeName: string | null
+  autosave: boolean
+  /** Percentages decoded from the same packed word the in-game load menu uses. */
+  storyProgress: number | null
+  overallProgress: number | null
+}
+
 // All dates are Unix seconds. Labels come from the save itself and may be absent.
 export interface CurrentSaves {
   dataDir: string
@@ -10,6 +23,8 @@ export interface CurrentSaves {
   otherProfiles: number
   newest: number | null
   label: string | null
+  /** Readable story slots, newest first; metadata is absent on opaque saves. */
+  slotDetails: SaveSlotDetails[]
 }
 
 export interface SaveBackup {

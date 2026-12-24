@@ -1,6 +1,6 @@
 import {
   backupSaves, checkSaveFolder, currentSaves, findSaves, importSaves, listSaveBackups,
-  openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup,
+  openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup, type SaveSlotDetails,
 } from '../api/saves'
 import { backendText } from '../backend-text'
 import { icons } from '../controls'
@@ -8,6 +8,7 @@ import { setNotice } from '../feedback'
 import { listSeparator, t } from '../i18n'
 import { el, isBusyProcess, tx } from '../render'
 import { state } from '../state'
+import { saveSlotView } from '../saveSlots'
 import type { SaveSource } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
@@ -136,6 +137,33 @@ function otherProfiles(slots: number): string {
   return slots ? `<p class="runtime-detail save-warning">${tx('{0} belong to another player profile. The game does not show them.', slotCount(slots))}</p>` : ''
 }
 
+function saveSlotRow(slot: SaveSlotDetails): string {
+  const view = saveSlotView(slot)
+  const kind = view.autosave ? tx('Autosave') : tx('Manual save')
+  const date = saveDate(view.savedAt)
+  const hasProgress = view.primaryProgress != null
+  const primaryLabel = view.primaryLabel === 'story' ? tx('Story progress')
+    : view.primaryLabel === 'overall' ? tx('Overall progress') : tx('Progress unavailable')
+  const primary = hasProgress
+    ? `${view.primaryProgress}<span class="save-slot-unit">%</span>`
+    : '<span class="save-slot-unknown">—</span>'
+  return `<article class="save-slot${view.autosave ? ' save-slot-autosave' : ''}" data-slot="${esc(view.slot)}" data-story-progress="${slot.storyProgress ?? ''}" data-overall-progress="${slot.overallProgress ?? ''}">
+    <div class="save-slot-meter">
+      <div class="save-slot-percent">${primary}</div>
+      <div class="save-slot-meter-label">${esc(primaryLabel)}</div>
+    </div>
+    <div class="save-slot-copy">
+      <div class="save-slot-title-line">
+        <h3 class="save-slot-name"><bdi>${esc(view.title)}</bdi></h3>
+        <span class="save-slot-kind">${esc(kind)}</span>
+      </div>
+      <p class="save-slot-meta"><bdi dir="ltr">${esc(view.slot)}</bdi><span aria-hidden="true">·</span><time>${esc(date)}</time></p>
+      ${hasProgress ? `<div class="save-slot-track" role="progressbar" aria-label="${esc(primaryLabel)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${view.primaryProgress}"><span style="width:${view.primaryProgress}%"></span></div>` : ''}
+      ${view.secondaryProgress != null ? `<p class="save-slot-secondary">${esc(tx('Overall progress'))} <strong>${view.secondaryProgress}%</strong></p>` : ''}
+    </div>
+  </article>`
+}
+
 function renderSaves(): string {
   const dataDir = state.config.paths.dataDir
   if (!dataDir) return `<button type="button" class="btn sm" data-jump-settings="launcher" data-focus-path="dataDir">${tx('Choose data folder')}</button>`
@@ -154,6 +182,7 @@ function renderSaves(): string {
   const destination = `data-destination="${esc(dataDir)}"`
   const sources = (state.saveSources ?? []).filter(src => src.dataDir !== dataDir)
   const lost = current && !current.slots ? backups?.find(b => b.readable) : undefined
+  const slotRows = (current?.slotDetails ?? []).map(saveSlotRow).join('')
   const rows = sources.map((src, index) => {
     const older = !!(current?.newest && src.newest && src.newest < current.newest)
     const result = state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
@@ -205,6 +234,10 @@ function renderSaves(): string {
         ${backups?.some(b => b.id === undo) ? `<button type="button" class="btn sm" data-action="saves-restore" data-backup="${esc(undo)}" ${destination}${disabled}>${tx('Restore backup')}</button>` : ''}
       </div>` : ''}
     </section>
+    ${slotRows ? `<section class="card save-slots" aria-labelledby="save-slots-heading">
+      <div class="card-head save-slots-head"><h2 class="card-title" id="save-slots-heading">${tx('Save slots')}</h2><span class="save-slots-order">${tx('Newest first')}</span></div>
+      <div class="save-slot-list">${slotRows}</div>
+    </section>` : ''}
     <div class="page-cols">
     <section class="page-main" aria-labelledby="save-backups-heading">
       <div class="card-head"><h2 class="card-title" id="save-backups-heading">${tx('Backups')}</h2></div>

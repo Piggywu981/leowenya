@@ -4,9 +4,10 @@ import { setImmediate as tick } from 'node:timers/promises'
 import { Script } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
+import { saveSlotView } from '../src/saveSlots.ts'
 
 // Exercise the launcher handlers with deferred IPC and no native dialogs or file access.
-const names = ['formerFolders', 'rememberFolder', 'useSaveSource', 'clearSaveSourcesNotice', 'redrawSaves', 'saveError', 'otherProfiles', 'saveReason', 'backupRow', 'saveDate', 'slotCount', 'saveChangesBlocked', 'changeSaves',
+const names = ['formerFolders', 'rememberFolder', 'useSaveSource', 'clearSaveSourcesNotice', 'redrawSaves', 'saveError', 'otherProfiles', 'saveSlotRow', 'saveReason', 'backupRow', 'saveDate', 'slotCount', 'saveChangesBlocked', 'changeSaves',
   'rememberBackup', 'importSaveSource', 'isBusyProcess', 'refreshSetup', 'shaderFolderIssue', 'refreshPcChecks', 'refreshSaveSources', 'renderSaves', 'setNotice', 'runAction', 'runSaveAction', 'changePath', 'savePath']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
@@ -27,7 +28,7 @@ function fixture() {
     settingsRequest: 0, pathFields: [], icons: {},
     bindingsRevision: 0, bindingsState: { keys: {} }, bindingsSource: { path: 'A/bindings.ini' },
     bindingsLoading: false, capturingBind: null, bindingsReloads: 0,
-    document: {}, getLanguage: () => 'en', settingValue: () => '', t: key => 'translated ' + key, tx: key => key, listSeparator: () => ', ', esc: String, backendText: String,
+    document: {}, getLanguage: () => 'en', settingValue: () => '', t: key => 'translated ' + key, tx: key => key, listSeparator: () => ', ', esc: String, backendText: String, saveSlotView,
     el() {}, renderNotice() {}, updateSetupBadge() {}, updateSystemBadge() {}, flushPendingWrites() {},
     // Like the real one: a staged value counts only once it is written.
     saveConfig: async (_label, edit) => { await state.write?.(); if (edit) state.config.paths[edit.key] = edit.value },

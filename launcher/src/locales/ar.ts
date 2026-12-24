@@ -2223,4 +2223,11 @@ export default {
   "Subtitles installed.": "تم تثبيت الترجمة.",
   "Subtitles updated.": "تم تحديث الترجمة.",
   "Waiting for the game": "في انتظار اللعبة",
+  "Save slots": "خانات الحفظ",
+  "Newest first": "الأحدث أولًا",
+  "Story progress": "تقدم القصة",
+  "Overall progress": "التقدم الإجمالي",
+  "Progress unavailable": "التقدم غير متاح",
+  "Autosave": "حفظ تلقائي",
+  "Manual save": "حفظ يدوي",
 } satisfies Record<string, string>

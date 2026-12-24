@@ -2223,4 +2223,11 @@ export default {
   "Subtitles installed.": "Subtítulos instalados.",
   "Subtitles updated.": "Subtítulos actualizados.",
   "Waiting for the game": "Esperando al juego",
+  "Save slots": "Ranuras de guardado",
+  "Newest first": "Más recientes primero",
+  "Story progress": "Progreso de la historia",
+  "Overall progress": "Progreso general",
+  "Progress unavailable": "Progreso no disponible",
+  "Autosave": "Guardado automático",
+  "Manual save": "Guardado manual",
 } satisfies Record<string, string>

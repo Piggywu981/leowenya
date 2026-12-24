@@ -2434,4 +2434,11 @@ export default {
   "Committing subtitle component": "写入字幕组件（保留回滚备份）",
   "Enabling subtitle overlay and host": "安装游戏内叠加层与宿主",
   "Subtitle installation complete": "字幕安装完成",
+  "Save slots": "存档位",
+  "Newest first": "最新的在前",
+  "Story progress": "剧情进度",
+  "Overall progress": "总进度",
+  "Progress unavailable": "无法读取进度",
+  "Autosave": "自动保存",
+  "Manual save": "手动存档",
 } satisfies Record<string, string>

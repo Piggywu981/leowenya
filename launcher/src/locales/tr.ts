@@ -2223,4 +2223,11 @@ export default {
   "Subtitles installed.": "Altyazılar yüklendi.",
   "Subtitles updated.": "Altyazılar güncellendi.",
   "Waiting for the game": "Oyun bekleniyor",
+  "Save slots": "Kayıt yuvaları",
+  "Newest first": "En yeniler önce",
+  "Story progress": "Hikâye ilerlemesi",
+  "Overall progress": "Genel ilerleme",
+  "Progress unavailable": "İlerleme kullanılamıyor",
+  "Autosave": "Otomatik kayıt",
+  "Manual save": "Manuel kayıt",
 } satisfies Record<string, string>

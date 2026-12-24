@@ -2473,4 +2473,11 @@ export default {
   "Committing subtitle component": "寫入字幕元件（保留復原備份）",
   "Enabling subtitle overlay and host": "安裝遊戲內疊加層與宿主",
   "Subtitle installation complete": "字幕安裝完成",
+  "Save slots": "存檔位",
+  "Newest first": "最新的在前",
+  "Story progress": "劇情進度",
+  "Overall progress": "總進度",
+  "Progress unavailable": "無法讀取進度",
+  "Autosave": "自動儲存",
+  "Manual save": "手動存檔",
 } satisfies Record<string, string>

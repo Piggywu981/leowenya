@@ -3,7 +3,8 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -88,6 +89,99 @@ struct Story {
     newest: Option<u64>,
     label: Option<String>,
     version: Option<PathBuf>,
+    details: SaveSlotDetails,
+}
+
+/// Read-only metadata from the plaintext ASAV v2 story header. The game's load
+/// menu uses the packed word at +0x154, not the nearby float or its own label:
+/// bits 31..25 overall completion and 24..18 story completion, each stored as
+/// round(percent * 1.27), clamped at 127. Bits 15..8 select the localized
+/// mission/checkpoint name shown by the menu. The header label is the game's
+/// own localized text for that node, with an autosave prefix when applicable.
+const SAVE_HEADER_LEN: usize = 0x170;
+const SAVE_TIME: usize = 0x20;
+const SAVE_LABEL: usize = 0x28;
+const SAVE_LABEL_LEN: usize = 0x100;
+const SAVE_MENU_WORD: usize = 0x154;
+
+#[derive(Debug)]
+struct StoryHeader {
+    saved_at: Option<u64>,
+    label: Option<String>,
+    node_name: Option<String>,
+    autosave: bool,
+    story_progress: u8,
+    overall_progress: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSlotDetails {
+    /// Storage slot id such as `SARC0015`.
+    slot: String,
+    /// The game's own saved time, when the readable header supplies one.
+    saved_at: Option<u64>,
+    /// Localized checkpoint/mission name without an autosave prefix.
+    node_name: Option<String>,
+    autosave: bool,
+    /// Percentages decoded like the in-game load menu. Absent on opaque or
+    /// older saves whose header this read-only view does not understand.
+    story_progress: Option<u8>,
+    overall_progress: Option<u8>,
+}
+
+fn split_story_label(label: &str) -> (String, bool) {
+    let label = label.trim();
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if let Some(inner) = label.strip_prefix(open) {
+            if let Some(end) = inner.find(close) {
+                let prefix = &inner[..end];
+                let rest = inner[end + close.len_utf8()..].trim();
+                if !rest.is_empty() && prefix.chars().count() <= 24 {
+                    return (rest.to_owned(), true);
+                }
+            }
+        }
+    }
+    (label.to_owned(), false)
+}
+
+fn parse_story_header(header: &[u8]) -> Option<StoryHeader> {
+    if header.len() < SAVE_HEADER_LEN || &header[0..4] != b"ASAV" {
+        return None;
+    }
+    let version = u32::from_le_bytes(header[4..8].try_into().ok()?);
+    let kind = u32::from_le_bytes(header[8..12].try_into().ok()?);
+    if version != 2 || kind != 1 {
+        return None;
+    }
+    let time = u64::from_le_bytes(header[SAVE_TIME..SAVE_TIME + 8].try_into().ok()?);
+    let mut units = Vec::new();
+    for pair in header[SAVE_LABEL..SAVE_LABEL + SAVE_LABEL_LEN].chunks_exact(2) {
+        let unit = u16::from_le_bytes([pair[0], pair[1]]);
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+    }
+    let raw_label = String::from_utf16_lossy(&units).trim().to_owned();
+    let (node, autosave) = split_story_label(&raw_label);
+    let menu = u32::from_le_bytes(header[SAVE_MENU_WORD..SAVE_MENU_WORD + 4].try_into().ok()?);
+    let decode_progress = |ticks: u32| ((ticks as f64 / 1.27).round() as u8).min(100);
+    Some(StoryHeader {
+        saved_at: (time != 0).then_some(time),
+        label: (!raw_label.is_empty()).then_some(raw_label),
+        node_name: (!node.is_empty()).then_some(node),
+        autosave,
+        story_progress: decode_progress((menu >> 18) & 0x7f),
+        overall_progress: decode_progress((menu >> 25) & 0x7f),
+    })
+}
+
+fn story_header(path: &Path) -> Option<StoryHeader> {
+    let mut header = [0u8; SAVE_HEADER_LEN];
+    fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    parse_story_header(&header)
 }
 
 /// Use the runtime's readable version and display name, without migration or cleanup.
@@ -119,6 +213,14 @@ fn story(slot: &fs::DirEntry) -> Option<Story> {
             .map(|(_, path, _)| modified_seconds(&path))
             .max()?;
         return Some(Story {
+            details: SaveSlotDetails {
+                slot: legacy.clone(),
+                saved_at: newest,
+                node_name: None,
+                autosave: false,
+                story_progress: None,
+                overall_progress: None,
+            },
             name: legacy,
             newest,
             label: contents.display,
@@ -127,11 +229,33 @@ fn story(slot: &fs::DirEntry) -> Option<Story> {
     }
 
     let (path, manifest) = current_version(&slot.path()).ok()??;
-    (!manifest.blobs.is_empty() && data_file(&path.join("0"))).then(|| Story {
+    if manifest.blobs.is_empty() || !data_file(&path.join("0")) {
+        return None;
+    }
+    let file_time = modified_seconds(&path.join(save_layout::MANIFEST));
+    let header = story_header(&path.join("0"));
+    let saved_at = header
+        .as_ref()
+        .and_then(|value| value.saved_at)
+        .or(file_time);
+    let label = header
+        .as_ref()
+        .and_then(|value| value.label.clone())
+        .or_else(|| Some(manifest.display.clone()));
+    let details = SaveSlotDetails {
+        slot: manifest.name.clone(),
+        saved_at,
+        node_name: header.as_ref().and_then(|value| value.node_name.clone()),
+        autosave: header.as_ref().is_some_and(|value| value.autosave),
+        story_progress: header.as_ref().map(|value| value.story_progress),
+        overall_progress: header.as_ref().map(|value| value.overall_progress),
+    };
+    Some(Story {
         name: manifest.name,
-        newest: modified_seconds(&path.join(save_layout::MANIFEST)),
-        label: Some(manifest.display),
+        newest: saved_at,
+        label,
         version: Some(path),
+        details,
     })
 }
 
@@ -176,6 +300,7 @@ struct Inventory {
     slots: BTreeMap<Slot, SlotStorage>,
     newest: Option<u64>,
     label: Option<String>,
+    details: Vec<SaveSlotDetails>,
 }
 
 #[derive(Debug)]
@@ -211,6 +336,7 @@ fn add_slots(title: &Path, result: &mut Inventory) {
             // Don't guess which of two equally recent slots to label.
             result.label = None;
         }
+        result.details.push(story.details);
         result.slots.insert(
             Slot {
                 profile: name(title.parent()),
@@ -261,6 +387,7 @@ pub struct CurrentSaves {
     other_profiles: usize,
     newest: Option<u64>,
     label: Option<String>,
+    slot_details: Vec<SaveSlotDetails>,
 }
 
 fn current_saves(data_dir: &Path) -> Result<CurrentSaves> {
@@ -269,7 +396,13 @@ fn current_saves(data_dir: &Path) -> Result<CurrentSaves> {
     if regular_directory(&path)? {
         fs::read_dir(&path).with_context(|| format!("Reading {}", path.display()))?;
     }
-    let found = playable(&path);
+    let mut found = playable(&path);
+    // Newest first mirrors the load menu, regardless of SARC storage number.
+    found.details.sort_by(|a, b| {
+        b.saved_at
+            .cmp(&a.saved_at)
+            .then_with(|| a.slot.cmp(&b.slot))
+    });
     Ok(CurrentSaves {
         data_dir,
         slots: found.slots.len(),
@@ -277,6 +410,7 @@ fn current_saves(data_dir: &Path) -> Result<CurrentSaves> {
         path,
         newest: found.newest,
         label: found.label,
+        slot_details: found.details,
     })
 }
 
@@ -744,6 +878,72 @@ mod tests {
     fn write(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    fn story_header_fixture(
+        label: &str,
+        overall_ticks: u32,
+        story_ticks: u32,
+        saved_at: u64,
+    ) -> Vec<u8> {
+        let mut header = vec![0u8; SAVE_HEADER_LEN];
+        header[..4].copy_from_slice(b"ASAV");
+        header[4..8].copy_from_slice(&2u32.to_le_bytes());
+        header[8..12].copy_from_slice(&1u32.to_le_bytes());
+        header[12..16].copy_from_slice(&3u32.to_le_bytes());
+        header[0x18..0x1c].copy_from_slice(&(SAVE_HEADER_LEN as u32 + 1234).to_le_bytes());
+        header[0x1c..0x20].copy_from_slice(&(SAVE_HEADER_LEN as u32 + 5678).to_le_bytes());
+        header[SAVE_TIME..SAVE_TIME + 8].copy_from_slice(&saved_at.to_le_bytes());
+        for (index, unit) in label.encode_utf16().enumerate() {
+            let offset = SAVE_LABEL + index * 2;
+            header[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+        let menu = (overall_ticks << 25) | (story_ticks << 18) | (68 << 8);
+        header[SAVE_MENU_WORD..SAVE_MENU_WORD + 4].copy_from_slice(&menu.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn story_header_decodes_load_menu_completion_and_autosave_node_name() {
+        let saved_at = 1_798_120_824;
+        let header = story_header_fixture("(自动保存) 公务车", 66, 84, saved_at);
+        let parsed = parse_story_header(&header).unwrap();
+        assert_eq!(parsed.saved_at, Some(saved_at));
+        assert_eq!(parsed.label.as_deref(), Some("(自动保存) 公务车"));
+        assert_eq!(parsed.node_name.as_deref(), Some("公务车"));
+        assert!(parsed.autosave);
+        assert_eq!(parsed.story_progress, 66);
+        assert_eq!(parsed.overall_progress, 52);
+    }
+
+    #[test]
+    fn manual_and_fullwidth_labels_clamp_progress_and_keep_real_names() {
+        let parsed = parse_story_header(&story_header_fixture("岛屿之梦", 7, 127, 100)).unwrap();
+        assert!(!parsed.autosave);
+        assert_eq!(parsed.node_name.as_deref(), Some("岛屿之梦"));
+        assert_eq!(parsed.overall_progress, 6);
+        assert_eq!(parsed.story_progress, 100);
+        let wide =
+            parse_story_header(&story_header_fixture("（自动保存）来路不明", 0, 13, 0)).unwrap();
+        assert!(wide.autosave);
+        assert_eq!(wide.node_name.as_deref(), Some("来路不明"));
+        assert_eq!(wide.saved_at, None);
+        assert_eq!(wide.story_progress, 10);
+        assert_eq!(wide.overall_progress, 0);
+    }
+
+    #[test]
+    fn opaque_short_or_other_save_headers_are_not_guessed() {
+        assert!(parse_story_header(b"story").is_none());
+        let mut header = story_header_fixture("x", 1, 1, 1);
+        header[..4].copy_from_slice(b"NOPE");
+        assert!(parse_story_header(&header).is_none());
+        let mut header = story_header_fixture("x", 1, 1, 1);
+        header[8..12].copy_from_slice(&3u32.to_le_bytes());
+        assert!(parse_story_header(&header).is_none());
+        let mut header = story_header_fixture("x", 1, 1, 1);
+        header[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert!(parse_story_header(&header).is_none());
     }
 
     fn assert_unchanged(title: &Path) {

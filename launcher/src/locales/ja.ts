@@ -2386,4 +2386,11 @@ export default {
   "Subtitles installed.": "字幕をインストールしました。",
   "Subtitles updated.": "字幕を更新しました。",
   "Waiting for the game": "ゲームの起動を待っています",
+  "Save slots": "セーブスロット",
+  "Newest first": "新しい順",
+  "Story progress": "ストーリー進行度",
+  "Overall progress": "全体進行度",
+  "Progress unavailable": "進行度を読み取れません",
+  "Autosave": "オートセーブ",
+  "Manual save": "手動セーブ",
 } satisfies Record<string, string>

@@ -2435,4 +2435,11 @@ export default {
   "Subtitles installed.": "자막이 설치되었습니다.",
   "Subtitles updated.": "자막이 업데이트되었습니다.",
   "Waiting for the game": "게임 시작을 기다리는 중",
+  "Save slots": "저장 슬롯",
+  "Newest first": "최신 순",
+  "Story progress": "스토리 진행률",
+  "Overall progress": "전체 진행률",
+  "Progress unavailable": "진행률을 읽을 수 없음",
+  "Autosave": "자동 저장",
+  "Manual save": "수동 저장",
 } satisfies Record<string, string>
