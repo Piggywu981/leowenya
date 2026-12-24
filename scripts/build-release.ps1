@@ -841,3 +841,52 @@ Trainer page without downloading anything.
 $installerNote = if ($makensis) { ", $(Join-Path $dist $setupName)" } else { '' }
 $linuxNote = if ($WithLinux) { ", $(Join-Path $dist $linuxName)" } else { '' }
 Write-Host "Wrote $(Join-Path $dist $zipName)$installerNote$linuxNote and SHA256SUMS.txt: v$version, build $buildId ($($shaderFiles.Count) shader files)."
+
+# Alternate packaging targets live outside the normal Cargo output folders.
+# Keep the canonical development pair on every real release build too, so the
+# paths used by local shortcuts never remain on an older launcher/core.
+if (-not $SkipBuild -and -not $AllowDirty) {
+    $devPairs = @(
+        @{ Source = $exe; Dest = (Join-Path $repo 'target\release\leowenya.exe'); Label = 'core' },
+        @{ Source = $launcherExe; Dest = (Join-Path $repo 'launcher\src-tauri\target\release\leowenya-launcher.exe'); Label = 'launcher' }
+    )
+    foreach ($pair in $devPairs) {
+        try {
+            if (-not (Test-Path -LiteralPath $pair.Source -PathType Leaf)) {
+                throw "Freshly built source missing: $($pair.Source)"
+            }
+            $destination = $pair.Dest
+            $destinationDir = Split-Path -Parent $destination
+            [void][IO.Directory]::CreateDirectory($destinationDir)
+            if ((Test-Path -LiteralPath $destination -PathType Leaf) -and
+                ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -eq
+                 (Get-FileHash -LiteralPath $pair.Source -Algorithm SHA256).Hash)) {
+                Write-Host "Canonical dev $($pair.Label) already matches build $buildId."
+                continue
+            }
+            $previous = "$destination.previous-$PID"
+            $movedOld = $false
+            if (Test-Path -LiteralPath $destination -PathType Leaf) {
+                # A running Windows executable cannot be overwritten, but its
+                # image can be renamed. The existing process keeps its mapped
+                # copy; the canonical path immediately names the fresh build.
+                Move-Item -LiteralPath $destination -Destination $previous -ErrorAction Stop
+                $movedOld = $true
+            }
+            try {
+                Copy-Item -LiteralPath $pair.Source -Destination $destination -ErrorAction Stop
+            } catch {
+                if ($movedOld -and -not (Test-Path -LiteralPath $destination)) {
+                    Move-Item -LiteralPath $previous -Destination $destination -ErrorAction SilentlyContinue
+                }
+                throw
+            }
+            # If an older process still maps the renamed image this delete is
+            # refused; it is harmless and can be removed after that process exits.
+            if ($movedOld) { Remove-Item -LiteralPath $previous -Force -ErrorAction SilentlyContinue }
+            Write-Host "Updated canonical dev $($pair.Label): $destination (build $buildId). Restart a running launcher to use it."
+        } catch {
+            Write-Warning "Built release $buildId, but could not refresh canonical dev $($pair.Label): $_"
+        }
+    }
+}

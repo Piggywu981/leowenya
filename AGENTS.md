@@ -60,6 +60,14 @@ the background and keep working.
 
 - One focused change per commit; no formatting sweeps (`rustfmt.toml` exists,
   but do not reformat unrelated files).
+- Canonical development executables are
+  `target\release\leowenya.exe` and
+  `launcher\src-tauri\target\release\leowenya-launcher.exe`. Build both from
+  the current working tree with `scripts\build-dev.ps1`; do not leave these
+  paths on an older dev build when using an alternate Cargo target directory.
+  Real `scripts\build-release.ps1` builds automatically refresh both canonical
+  paths after packaging. A running launcher keeps its mapped old image until
+  restarted, even when its executable path has been replaced.
 - Keep `docs/` truthful: if a change alters CLI, env vars, or setup, update
   the matching doc in the same commit.
 - Commit messages: `feat:`/`fix:`/`chore:`/`docs:` prefix, one line, then body
