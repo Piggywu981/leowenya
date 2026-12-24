@@ -11,6 +11,7 @@ publish.workspace = true
 memchr.workspace = true
 leowenya-core.workspace = true
 leowenya-formats.workspace = true
+leowenya-overlay = { path = "../leowenya-overlay" }
 zlib-rs.workspace = true
 
 [target.'cfg(windows)'.dependencies]

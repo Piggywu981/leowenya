@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Experimental upstream sync — Vodka v0.9.2 (`330ec304`).** Ported the
+  final public upstream tree over v0.9.1: the two-stage frame pacer and frame
+  generation hitch diagnostics; native USB/Bluetooth DualSense inputs,
+  haptics, controller speaker, button remapping and controller-only mode;
+  independent DLSS SR/RR presets, readback ordering and Raw Reflections
+  startup/residency fixes; launcher game-display selection and remembered
+  placement, playtime counter, single-channel RAM warning, independent mod
+  profiles with rollback, metadata-only mod release checks, Vietnamese UI;
+  and the associated Linux, memory-reservation, crash/GPU diagnostics and
+  release-script updates. Leowenya's branding, Trainer, Subtitles page,
+  save-slot progress cards, component installs, fork GitHub/mirror
+  self-update and alternate-target development build refresh are retained.
+  Kept the fork's multi-source updater and existing benchmark downloader
+  instead of adopting upstream's GTAHub-only endpoints. Experimental only:
+  not published as a release package; real-game controller/frame-pacing
+  behaviour still needs play testing.
 - Launcher / Saves: current story saves are listed as individual slot cards,
   newest first by the game's own saved time. Each readable slot shows its
   localized mission/checkpoint node name, an automatic/manual save badge,

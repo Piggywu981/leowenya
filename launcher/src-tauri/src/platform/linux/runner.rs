@@ -162,6 +162,8 @@ impl LaunchContext {
             "LEOWENYA_MFG_UNLOCKER",
             "LEOWENYA_DLSS_INT8_FG",
             "LEOWENYA_DLSS_INT8",
+            "LEOWENYA_DLSS_PRESET",
+            "LEOWENYA_RR_PRESET",
         ] {
             env.0.remove(OsStr::new(key));
         }
@@ -327,6 +329,8 @@ mod tests {
                 ("LEOWENYA_MFG_UNLOCKER".into(), "/old/unlocker.dll".into()),
                 ("LEOWENYA_DLSS_INT8_FG".into(), "1".into()),
                 ("LEOWENYA_DLSS_INT8".into(), "m-int8".into()),
+                ("LEOWENYA_DLSS_PRESET".into(), "L".into()),
+                ("LEOWENYA_RR_PRESET".into(), "D".into()),
                 ("LEOWENYA_STREAMLINE_DIR".into(), "/custom/streamline".into()),
                 ("LEOWENYA_FRAME_GENERATOR".into(), "dlss".into()),
                 ("LEOWENYA_FRAME_GENERATION".into(), "3x".into()),
@@ -352,7 +356,7 @@ mod tests {
         assert_eq!(ctx.inherited("LEOWENYA_XESS_FG"), Some(OsStr::new("2")));
         for kind in [Kind::Play, Kind::Shaders] {
             let child = ctx.command(kind);
-            for key in ["LEOWENYA_MFG_UNLOCKER", "LEOWENYA_DLSS_INT8_FG", "LEOWENYA_DLSS_INT8"] {
+            for key in ["LEOWENYA_MFG_UNLOCKER", "LEOWENYA_DLSS_INT8_FG", "LEOWENYA_DLSS_INT8", "LEOWENYA_DLSS_PRESET", "LEOWENYA_RR_PRESET"] {
                 assert!(ctx.inherited(key).is_none(), "{key}");
                 assert!(
                     !child.get_envs().any(|(k, v)| k == key && v.is_some()),

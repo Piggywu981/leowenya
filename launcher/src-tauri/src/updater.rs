@@ -231,6 +231,13 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     }
 }
 
+/// Compare two release or installed-mod versions for the metadata-only mod
+/// update checker. Keeps the launcher's existing SemVer parser as the one
+/// source of truth instead of adding a second ordering implementation.
+pub(crate) fn compare_versions(current: &str, latest: &str) -> Option<Ordering> {
+    Some(parse_semver(current)?.cmp(&parse_semver(latest)?))
+}
+
 fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
     for line in contents.lines() {
         let trimmed = line.trim();

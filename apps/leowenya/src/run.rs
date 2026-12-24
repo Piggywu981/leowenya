@@ -51,6 +51,28 @@ pub(crate) fn load_title(
     title
 }
 
+/// `game-window.json` of the title in `dir`, if its manifest tells the id.
+/// Makes no folder.
+fn window_file(data_dir: &Path, dir: &Path) -> Option<std::path::PathBuf> {
+    let title = Title::from_manifest(&fs::read_to_string(find_title_manifest(dir)?).ok()?);
+    let storage = data_dir.join(format!("{:08X}", title.id)).join("storage");
+    (title.id != 0).then(|| Title { storage, ..title }.window_file())
+}
+
+/// Reads where the game window was last before [`run`] does: Ultrawide takes
+/// its size from that display and starts first. Without a title id here, [`run`]
+/// still reads it for the window itself.
+pub fn remember_window(exe: &Path) {
+    // The old process writes the file until it is gone.
+    leowenya_hle::modules::lifecycle::wait_for_previous();
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    if let Ok(cfg) = leowenya_core::Config::load()
+        && let Some(file) = window_file(&cfg.data_dir, dir)
+    {
+        leowenya_gpu::windowplace::remember_in(file);
+    }
+}
+
 #[cfg(feature = "pgo-flush")]
 fn start_pgo_flusher() {
     unsafe extern "C" {
@@ -201,7 +223,8 @@ pub fn run(
     leowenya_gpu::dlss::nr::begin_run(temp.with_file_name("nr-session.lock"), crate::BUILD_ID);
     // Host device creation (including upscaler setup) can map driver caches
     // before the title has a chance to reserve its 32-bit graphics heap.
-    leowenya_hle::modules::xmem::reserve_low4g_cushion();
+    // `main` reserved its place first of all: this is the second try.
+    leowenya_hle::modules::xmem::reserve_low4g_cushion().log("before device creation");
     // Issue #121 / #96: prevent Windows display sleep and screensavers while playing
     // (especially on gamepad / cutscenes where no mouse/keyboard events arrive).
     struct SleepInhibitGuard;
@@ -232,7 +255,7 @@ pub fn run(
     };
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
     //   LEOWENYA_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
-    //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
+    //   Auto follows real input, using connected pads until the first activity.
     {
         use leowenya_game::prompts::Style;
         use leowenya_hle::modules::gameinput::mnk::{self, PromptMode};
@@ -253,23 +276,12 @@ pub fn run(
         if let Some(b) = leowenya_game::identify(&hash) {
             match selected {
                 SelectedPrompts::Auto => {
-                    let at_start = if leowenya_hle::modules::gameinput::playstation::connected() {
-                        Some(Style::PlayStation)
-                    } else if leowenya_hle::modules::gameinput::xinput_connected() {
-                        None
-                    } else if mnk::enabled() {
-                        Some(Style::KeyCaps)
-                    } else {
-                        None
-                    };
-                    let pick: leowenya_game::prompts::hook::Pick = Box::new(move || {
-                        use leowenya_hle::modules::gameinput::LastInput;
-                        match leowenya_hle::modules::gameinput::last_input() {
-                            None => at_start,
-                            Some(LastInput::KeyboardMouse) => Some(Style::KeyCaps),
-                            Some(LastInput::PlayStationPad) => Some(Style::PlayStation),
-                            Some(LastInput::Pad) => None,
-                        }
+                    use leowenya_hle::modules::gameinput::{LastInput, auto_prompt_input};
+                    let input = auto_prompt_input();
+                    let pick: leowenya_game::prompts::hook::Pick = Box::new(move || match input() {
+                        LastInput::KeyboardMouse => Some(Style::KeyCaps),
+                        LastInput::PlayStationPad => Some(Style::PlayStation),
+                        LastInput::Pad => None,
                     });
                     // SAFETY: image is mapped and no title threads run yet.
                     match unsafe {
@@ -305,7 +317,7 @@ pub fn run(
     // DualSense adaptive triggers, R2 notch, PS5 rumble curve, light bar and
     // USB haptics (ported from larpcity/larp #1525/#1380/#1672): hooks into
     // the title before it runs, and their release when `run` returns.
-    leowenya_hle::modules::gameinput::install_dualsense_triggers();
+    leowenya_hle::modules::gameinput::install_dualsense_triggers(&hash);
     struct PadReleaseGuard;
     impl Drop for PadReleaseGuard {
         fn drop(&mut self) {
@@ -319,6 +331,7 @@ pub fn run(
     let settings = leowenya_hle::runtime::title().settings_file();
     let evidence = crate::evidence::begin(&settings, false)?;
     leowenya_hle::settings::load(settings);
+    leowenya_gpu::windowplace::remember_in(leowenya_hle::runtime::title().window_file());
     leowenya_loader::report_crashes();
     if std::env::var_os("LEOWENYA_PARACHUTE_GUARD").is_some_and(|value| value == "1") {
         if leowenya_loader::enable_parachute_guard(&hash, image.base()) {
@@ -363,6 +376,7 @@ pub fn run(
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
     leowenya_hle::mouselook::install_for(&hash, image.base());
+    leowenya_hle::mapmark::install_for(&hash, image.base());
     leowenya_hle::vehicle::install_for(&hash, image.base());
     leowenya_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
@@ -786,6 +800,21 @@ mod tests {
         assert_eq!(load_title(&f.0, || None).id, 0x1234);
         f.write("mICROSOFTgAME.Config", "<Game><TitleId>abcd</TitleId></Game>");
         assert_eq!(load_title(&f.0, || panic!("valid ID needs no fallback")).id, 0xabcd);
+    }
+
+    #[test]
+    fn the_window_file_is_known_before_the_title_is_set() {
+        let f = Fixture::new();
+        let data = f.0.join("data");
+        assert_eq!(window_file(&data, &f.0), None);
+        f.write("MicrosoftGame.config", "<Game><StoreId>abc</StoreId></Game>");
+        assert_eq!(window_file(&data, &f.0), None);
+        f.write("MicrosoftGame.config", "<Game><TitleId>7952987a</TitleId></Game>");
+        // The same file `run` finds through the title's storage folder.
+        let storage = data.join(format!("{ID:08X}/storage"));
+        let title = Title { storage, ..load_title(&f.0, || None) };
+        assert_eq!(window_file(&data, &f.0), Some(title.window_file()));
+        assert!(!data.exists());
     }
 
     #[test]

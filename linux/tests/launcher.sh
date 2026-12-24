@@ -65,6 +65,9 @@ reject() {
     grep -Fq -- "$expected" "$scratch/error" || { cat "$scratch/error" >&2; exit 1; }
 }
 
+mv "$package/leowenya.exe" "$scratch/core"
+reject '/leowenya.exe. Extract the complete portable ZIP' bash "$run" --print-env --config
+mv "$scratch/core" "$package/leowenya.exe"
 reject 'selected runtime changed' env LEOWENYA_EXPECTED_CORE="$scratch/other.exe" bash "$setup" --install-compiler
 reject 'Missing Microsoft shader compiler' env LEOWENYA_EXPECTED_CORE="$package/leowenya.exe" bash "$setup" --check
 [[ ! -e $RECORD.curl ]]
@@ -107,10 +110,15 @@ reject 'Install GE-Proton' env -u PROTONPATH bash "$run" --print-env --config
 install_fake_proton "$flatpak/steamapps/common/Proton - Experimental"
 expect_proton "$flatpak/steamapps/common/Proton - Experimental" warn
 install_fake_proton "$steam/compatibilitytools.d/GE-Proton-custom"
-expect_proton "$steam/compatibilitytools.d/GE-Proton-custom" warn
+expect_proton "$flatpak/steamapps/common/Proton - Experimental" warn
+install_fake_proton "$steam/compatibilitytools.d/GE-Proton11-7-x86_64"
+expect_proton "$flatpak/steamapps/common/Proton - Experimental" warn
 install_fake_proton "$steam/compatibilitytools.d/GE-Proton11-9"
 install_fake_proton "$system/GE-Proton11-15"
+expect_proton "$flatpak/steamapps/common/Proton - Experimental" warn
+chmod -x "$flatpak/steamapps/common/Proton - Experimental/proton"
 expect_proton "$system/GE-Proton11-15" warn
+chmod +x "$flatpak/steamapps/common/Proton - Experimental/proton"
 install_fake_proton "$steam/compatibilitytools.d/GE-Proton11-16"
 expect_proton "$steam/compatibilitytools.d/GE-Proton11-16"
 # Only a trailing numeric patch breaks a tie. Scan .2 before .10.

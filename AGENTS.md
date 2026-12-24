@@ -2,14 +2,16 @@
 
 leowenya is a tuned larp-family build: an Xbox Series compatibility layer that
 runs a title natively on Windows from files the user supplies. Base:
-Vodka v0.9.1 (`skuza-oss/vodka` `b97d1a94`, fetched from the official
-`git.gtahub.st/skuza/vodka` mirror after the GitHub repository was blocked),
+Vodka v0.9.2 (`330ec304`, recovered from surviving public fork objects after
+the official GitHub and self-hosted sites went offline; published releases
+through v0.2.5 remain on v0.9.1 `b97d1a94`, while this experimental branch
+is synced to v0.9.2),
 wholesale-imported and renamed larp->leowenya (imported 2026-12-13 at
 v0.7.0, synced to v0.7.5 on 2026-12-15, to v0.7.7 on 2026-12-17 and to
-v0.9.1 on 2026-12-24); the earlier DelusionFix/CNF
+v0.9.1 on 2026-12-24; experimental v0.9.2 sync on 2026-12-25); the earlier DelusionFix/CNF
 per-item grafts were
 rolled back (`backup/pre-rollback-20261213`). The Tauri launcher under
-`launcher/` follows the upstream v0.9.1 architecture, with the fork's
+`launcher/` follows the upstream v0.9.2 architecture on this experimental branch, with the fork's
 Trainer page, Subtitles page (`subtitles.rs` + `pages/subtitles.ts`, a
 control panel for an optional Veyra/GameSub captions mod outside the repo),
 one-click component installs, fork release self-update and Setup/Portable

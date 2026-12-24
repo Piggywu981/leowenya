@@ -1,6 +1,6 @@
 {
   "name": "leowenya-launcher",
-  "version": "0.2.5",
+  "version": "0.2.6-dev",
   "private": true,
   "type": "module",
   "scripts": {

@@ -81,6 +81,7 @@ pub(super) const MANAGED_LEOWENYA_ENV_KEYS: &[&str] = &[
     "LEOWENYA_XESS_FG",
     "LEOWENYA_MFG_UNLOCKER",
     "LEOWENYA_DLSS_PRESET",
+    "LEOWENYA_RR_PRESET",
     "LEOWENYA_DLSS_INT8",
     "LEOWENYA_DLSS_INT8_DIR",
     "LEOWENYA_DLSS_INT8_FG",
@@ -105,6 +106,7 @@ pub(super) const MANAGED_LEOWENYA_ENV_KEYS: &[&str] = &[
     "LEOWENYA_MIP_BIAS",
     "LEOWENYA_KEPT_MIPS_MB",
     "LEOWENYA_DSTORAGE_CACHE_GB",
+    "LEOWENYA_DISPLAY",
 ];
 
 /// A `LEOWENYA_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -493,6 +495,11 @@ fn build_for_adapter(
         return Ok(child);
     }
 
+    // Keep both hints for F10 toggles and frames where RR falls back to SR.
+    // Auto leaves the runtime's driver-aware choice intact. "default" asks NGX.
+    if launch.rr_preset != "auto" {
+        child.env("LEOWENYA_RR_PRESET", &launch.rr_preset);
+    }
     if launch.dlss_preset != DEFAULT {
         child.env("LEOWENYA_DLSS_PRESET", &launch.dlss_preset);
     }
@@ -570,6 +577,12 @@ fn build_for_adapter(
 
     if kind == Kind::Shaders {
         return Ok(child);
+    }
+    // The Linux launcher cannot list the displays, so it has no such choice.
+    if cfg!(windows)
+        && let Some(display) = crate::displays::launch_value(&launch.game_display)
+    {
+        child.env("LEOWENYA_DISPLAY", display);
     }
     ctx.play(&mut child, config);
     child.args(["--console", &launch.console]);

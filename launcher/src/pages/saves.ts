@@ -5,13 +5,14 @@ import {
 import { backendText } from '../backend-text'
 import { icons } from '../controls'
 import { setNotice } from '../feedback'
-import { listSeparator, t } from '../i18n'
+import { getLanguage, listSeparator, t } from '../i18n'
 import { el, isBusyProcess, tx } from '../render'
 import { state } from '../state'
 import { saveSlotView } from '../saveSlots'
 import type { SaveSource } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
+import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { confirmSaveImport, confirmSaveRestore, confirmUseFolder, saveDate, slotCount } from './saves/confirm'
 import './saves.css'
@@ -220,6 +221,7 @@ function renderSaves(): string {
             : !current.slots ? tx('No story saves yet.') : current.slots === 1 ? tx('1 save slot') : tx('{0} save slots', current.slots)}</h1>
           ${overview?.currentError ? saveError(overview.currentError)
             : current?.slots ? `<p>${tx('Newest save {0}', saveDate(current.newest))}${current.label ? ` · <bdi>${esc(current.label)}</bdi>` : ''}</p>` : ''}
+          <p class="runtime-detail" id="total-playtime" hidden></p>
           ${current ? otherProfiles(current.otherProfiles) : ''}
         </div>
         <div class="runtime-actions">
@@ -255,10 +257,34 @@ function renderSaves(): string {
     </div>`
 }
 
+function playtimeLabel(seconds: number | null): string {
+  if (seconds == null || !Number.isSafeInteger(seconds) || seconds < 60) return ''
+  const minutes = Math.floor(seconds / 60)
+  const unit = (value: number, unit: 'hour' | 'minute') =>
+    new Intl.NumberFormat(getLanguage(), { style: 'unit', unit, unitDisplay: 'short' }).format(value)
+  const parts = []
+  if (minutes >= 60) parts.push(unit(Math.floor(minutes / 60), 'hour'))
+  if (minutes % 60) parts.push(unit(minutes % 60, 'minute'))
+  return t('Total playtime: {0}', parts.join(' '))
+}
+
+let playtimeRequest = 0
+
+export async function refreshPlaytime(): Promise<void> {
+  const label = el('total-playtime')
+  if (!label) return
+  const request = ++playtimeRequest
+  const seconds = await invoke<number | null>('playtime_seconds').catch(() => null)
+  if (request !== playtimeRequest || !label.isConnected) return
+  label.textContent = playtimeLabel(seconds)
+  label.hidden = !label.textContent
+}
+
 const savesPage: Page = {
   render: () => `<div class="runtimes-stack saves-page">${renderSaves()}</div>`,
   restoreFocus: true,
   mounted() {
+    void refreshPlaytime()
     if (document.activeElement?.id === 'saves-heading') document.activeElement.scrollIntoView({ block: 'start' })
   },
   update() {
