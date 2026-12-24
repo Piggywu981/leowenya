@@ -11,6 +11,7 @@ import {
 import { setNotice } from '../feedback'
 import { t } from '../i18n'
 import { el, formatBytes, isBusyProcess, leowenyaRootDir, tx } from '../render'
+import { formatProgressEvent } from '../downloadProgress'
 import { state } from '../state'
 import { type SubtitleDevice, type SubtitleLibrary, type SubtitleOffset, type SubtitleSettings, type SubtitleSettingsValues, type SubtitleStatus } from '../types'
 import { esc } from '../ui'
@@ -281,6 +282,7 @@ function renderSubtitles(): string {
           <div class="progress-track indeterminate" id="subtitles-progress-track">
             <div class="progress-fill" id="subtitles-progress-fill"></div>
           </div>
+          <ol class="subtitles-progress-events" id="subtitles-progress-events" aria-label="Installation events"></ol>
         </div>
       </div>
       ${warning}
@@ -321,24 +323,34 @@ function drawSubtitlesProgress(): void {
   }
   if (!slot) return
   const update = state.subtitlesProgress
-  if (state.subtitlesBusy && update?.id === 'subtitles') {
+  const active = state.subtitlesBusy && update?.id === 'subtitles'
+  if (active || state.subtitlesEvents.length > 0) {
     slot.hidden = false
     const labelEl = el('subtitles-progress-label')
     const pctEl = el('subtitles-progress-pct')
     const track = el('subtitles-progress-track')
     const fill = el('subtitles-progress-fill')
-    const sizeText = update.total
-      ? `${formatBytes(update.bytes)} / ${formatBytes(update.total)}`
-      : update.bytes > 0
-        ? formatBytes(update.bytes)
-        : ''
-    if (labelEl) labelEl.textContent = sizeText ? `${update.message} · ${sizeText}` : update.message
-    const hasTotal = update.total != null && update.total > 0
-    const pct = hasTotal ? Math.min(100, Math.round((Math.min(update.bytes, update.total!) / update.total!) * 100)) : null
+    const shown = active && update ? update : state.subtitlesEvents[state.subtitlesEvents.length - 1]
+    if (labelEl && shown) labelEl.textContent = formatProgressEvent(shown, formatBytes, tx)
+    const hasTotal = shown?.total != null && shown.total > 0
+    const pct = active
+      ? (hasTotal ? Math.min(100, Math.round((Math.min(shown!.bytes, shown!.total!) / shown!.total!) * 100)) : null)
+      : 100
     if (pctEl) pctEl.textContent = pct != null ? `${pct}%` : '…'
     if (track && fill) {
-      track.classList.toggle('indeterminate', !hasTotal)
+      track.classList.toggle('indeterminate', !hasTotal && active)
       fill.style.width = pct != null ? `${pct}%` : '34%'
+    }
+    const eventsEl = el('subtitles-progress-events')
+    if (eventsEl) {
+      const rows = state.subtitlesEvents.map((event, index) => {
+        const row = document.createElement('li')
+        row.textContent = formatProgressEvent(event, formatBytes, tx)
+        row.dataset.current = String(active && index === state.subtitlesEvents.length - 1)
+        return row
+      })
+      eventsEl.replaceChildren(...rows)
+      if (active) eventsEl.scrollTop = eventsEl.scrollHeight
     }
   } else {
     slot.hidden = true
@@ -454,6 +466,7 @@ async function runSubtitlesAction(action: SubtitlesAction): Promise<void> {
   if (state.subtitlesBusy || state.subtitlesLoading || state.subtitlesSettingsBusy || state.subtitlesOffsetBusy || isBusyProcess()) return
   const installing = !state.subtitles?.root
   state.subtitlesBusy = true
+  state.subtitlesEvents = []
   if (action === 'update') state.subtitlesProgress = { id: 'subtitles', message: t('Preparing…'), bytes: 0, total: null }
   setNotice()
   views.updateChrome()
@@ -467,6 +480,7 @@ async function runSubtitlesAction(action: SubtitlesAction): Promise<void> {
     state.subtitlesRequest++
     setNotice(t(action === 'update' ? (installing ? 'Subtitles installed.' : 'Subtitles updated.') : action === 'enable' ? 'Subtitle overlay enabled.' : 'Subtitle overlay disabled.'))
   } catch (error) {
+    state.subtitlesEvents = []
     setNotice(error, true)
   } finally {
     state.subtitlesBusy = false

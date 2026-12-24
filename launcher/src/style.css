@@ -2043,6 +2043,29 @@ html[dir="rtl"] .link-btn[data-jump-settings="graphics"] > svg {
   color: var(--fg-muted);
 }
 
+.subtitles-progress-events {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 145px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.subtitles-progress-events li {
+  overflow-wrap: anywhere;
+}
+
+.subtitles-progress-events li[data-current="true"] {
+  color: var(--fg);
+}
+
 /* ============================================================================
  * LOGS VIEW
  * ============================================================================ */

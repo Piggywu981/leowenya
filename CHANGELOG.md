@@ -14,6 +14,20 @@
   then runs the existing ZIP/version verification, staging, backup, overlay
   and host-install flow. The explicit single-URL staging override remains
   available through `LEOWENYA_SUBTITLES_URL`.
+- Large parts are fetched directly as authenticated 64 MiB byte ranges with
+  a per-range deadline and up to four attempts, then the whole part SHA-256
+  is checked. This avoids long single-stream CDN stalls: a failed range is
+  truncated back to the last completed boundary and retried without
+  discarding the rest of the download.
+- The Subtitles progress row now shows cumulative size across both parts,
+  a smoothed transfer rate in MiB/s, and the estimated time remaining for the
+  complete 3.67 GB download. A visible twelve-event history marks each
+  numbered step from `[1/12]` checking the package through `[12/12]`
+  completion. Extraction reports live extracted/total bytes and file counts
+  instead of a generic “Installing subtitles” message, followed by separate
+  events for preserving settings/offset, committing the component, enabling
+  the overlay/host and finishing. Saved events remain visible after success
+  until the next action.
 - The subtitle component is now maintained in a separate repository; its
   bridge plugin and feeder were made relocatable and the runtime carries its
   own pinned Python environment and four libraries. Launcher/core game code

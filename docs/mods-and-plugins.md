@@ -164,7 +164,12 @@ beside `ViceHook.dll`, which loads it.
   [Leowenya Subtitles](https://github.com/Piggywu981/leowenya-subtitles)
   `v2.4.0` release, verifies each part against that release's
   `SHA256SUMS.txt`, joins them into the full ZIP, and verifies its assembled
-  SHA-256 row before unpacking into a staging folder
+  SHA-256 row before unpacking into a staging folder. While downloading, the
+  Subtitles page shows cumulative progress across both parts, smoothed speed
+  in MiB/s and estimated time remaining. A numbered `[1/12]`–`[12/12]` event
+  list remains visible through completion; the extraction event reports live
+  unpacked bytes and `files done / 2032`, followed by separate settings,
+  commit/backup, overlay/host and completion events
   beside `_veyra_mod`. The archive must contain only `_veyra_mod/` members and
   a `subtitle-package.json` marker whose version matches the launcher. The
   launcher preserves `subtitle-settings.json` and `caption-offset.txt`,

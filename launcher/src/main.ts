@@ -619,6 +619,14 @@ async function main(): Promise<void> {
         return
       }
       if (payload.id === 'subtitles') {
+        if (typeof payload.step === 'number') {
+          const last = state.subtitlesEvents[state.subtitlesEvents.length - 1]
+          if (last && last.step === payload.step && last.message === payload.message) {
+            state.subtitlesEvents[state.subtitlesEvents.length - 1] = payload
+          } else {
+            state.subtitlesEvents.push(payload)
+          }
+        }
         state.subtitlesProgress = payload
         updateTopbarLiveChip()
         if (state.tab === 'Subtitles') drawSubtitlesProgress()

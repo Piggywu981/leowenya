@@ -228,6 +228,18 @@ export interface RuntimeProgress {
   message: string
   bytes: number
   total: number | null
+  /** Smoothed transfer rate in bytes per second, when the producer measures it. */
+  speedBps?: number | null
+  /** Estimated seconds until the complete operation finishes, when known. */
+  etaSeconds?: number | null
+  /** One-based numbered installer event, with the total event count. */
+  step?: number
+  steps?: number
+  /** Artifact name or other secondary identifier for the current step. */
+  detail?: string | null
+  /** Extraction counters, when the current step is writing files. */
+  filesDone?: number | null
+  filesTotal?: number | null
 }
 
 export interface TrainerStatus {

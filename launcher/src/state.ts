@@ -80,6 +80,8 @@ class LauncherState {
   subtitles: SubtitleStatus | undefined
   subtitlesBusy = false
   subtitlesProgress: SubtitlesProgress | undefined
+  /** Numbered events from the current or just-completed subtitle installation. */
+  subtitlesEvents: SubtitlesProgress[] = []
   subtitlesLoading = false
   subtitlesRequest = 0
   subtitlesSettings: SubtitleSettings | undefined

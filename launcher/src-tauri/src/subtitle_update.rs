@@ -8,9 +8,9 @@
 
 use std::{
     fs,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -28,6 +28,12 @@ pub const ASSET_NAME: &str = "Leowenya-Subtitles.zip";
 const RELEASE_BASE: &str =
     "https://github.com/Piggywu981/leowenya-subtitles/releases/download/v2.4.0";
 const PART_NAMES: [&str; 2] = ["Leowenya-Subtitles.zip.001", "Leowenya-Subtitles.zip.002"];
+/// Immutable sizes of the v2.4.0 release parts. They let the progress bar,
+/// speed and ETA describe the complete download rather than restarting at
+/// each part boundary. Each response's Content-Range total is checked
+/// against the corresponding entry.
+const PART_SIZES: [u64; 2] = [1_900_000_000, 1_769_789_087];
+const BUNDLE_BYTES: u64 = PART_SIZES[0] + PART_SIZES[1];
 const SUMS_NAME: &str = "SHA256SUMS.txt";
 const MARKER_NAME: &str = "subtitle-package.json";
 const ARCHIVE_PREFIX: &str = "_veyra_mod/";
@@ -42,6 +48,15 @@ const MAX_ARCHIVE_DOWNLOAD: u64 = 8 * 1024 * 1024 * 1024;
 /// published chunks are each below that ceiling and concatenate byte-exactly
 /// into ASSET_NAME.
 const MAX_PART_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024 - 1;
+/// Long single-response transfers can be throttled or reset by a CDN after a
+/// few hundred MiB. Fetch each part in bounded independent byte ranges and
+/// retry only the failed range; every range is still covered by the release
+/// manifest's full-part SHA-256 check.
+const PART_RANGE_BYTES: u64 = 64 * 1024 * 1024;
+const PART_RANGE_ATTEMPTS: u32 = 4;
+const PART_RANGE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Numbered user-visible events for one complete split-bundle installation.
+const INSTALL_STEPS: u32 = 12;
 const MAX_UNCOMPRESSED: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_MEMBERS: usize = 30_000;
@@ -104,6 +119,180 @@ fn append_parts(first: NamedTempFile, rest: Vec<NamedTempFile>) -> Result<NamedT
     Ok(first)
 }
 
+fn parse_content_range(value: &str) -> Result<(u64, u64, u64)> {
+    let rest = value
+        .strip_prefix("bytes ")
+        .with_context(|| format!("Unsupported Content-Range: {value}"))?;
+    let (span, total) = rest
+        .split_once('/')
+        .with_context(|| format!("Unsupported Content-Range: {value}"))?;
+    let (start, end) = span
+        .split_once('-')
+        .with_context(|| format!("Unsupported Content-Range: {value}"))?;
+    let start = start.parse::<u64>()?;
+    let end = end.parse::<u64>()?;
+    let total = total.parse::<u64>()?;
+    ensure!(
+        start <= end && end < total,
+        "Invalid Content-Range: {value}"
+    );
+    Ok((start, end, total))
+}
+
+/// Download one large immutable release part in bounded byte ranges. Each
+/// attempt forces a new connection and has a per-range deadline; a stalled or
+/// reset range is truncated back to the last completed boundary and retried.
+/// The caller verifies the SHA-256 of the complete part, so retries cannot
+/// change its authenticated contents.
+fn download_part_ranged(
+    app: &AppHandle,
+    url: &str,
+    name: &str,
+    step: u32,
+    message: &str,
+    dir: &Path,
+    expected_size: u64,
+    completed_before: u64,
+) -> Result<NamedTempFile> {
+    let client = Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(PART_RANGE_TIMEOUT)
+        .user_agent("Leowenya Launcher/0.2.5")
+        .build()
+        .context("Could not create subtitle range client")?;
+    let mut output = NamedTempFile::new_in(dir)?;
+    let mut offset = 0u64;
+    let mut total: Option<u64> = None;
+    let mut last_time = std::time::Instant::now();
+    let mut last_bytes = 0u64;
+    let mut smoothed_speed: Option<f64> = None;
+    let report = |bytes: u64, speed_bps: Option<f64>, eta_seconds: Option<u64>| {
+        let _ = tauri::Emitter::emit(
+            app,
+            "runtime-progress",
+            serde_json::json!({
+                "id": PROGRESS_ID,
+                "message": message,
+                "step": step,
+                "steps": INSTALL_STEPS,
+                "detail": name,
+                "bytes": bytes,
+                "total": BUNDLE_BYTES,
+                "speedBps": speed_bps,
+                "etaSeconds": eta_seconds,
+            }),
+        );
+    };
+    report(completed_before, None, None);
+    loop {
+        if total.is_some_and(|size| offset >= size) {
+            break;
+        }
+        let prior_total = total;
+        let end = prior_total.map_or(offset + PART_RANGE_BYTES - 1, |size| {
+            (offset + PART_RANGE_BYTES).min(size) - 1
+        });
+        let mut last_error: Option<anyhow::Error> = None;
+        let mut completed = false;
+        for attempt in 1..=PART_RANGE_ATTEMPTS {
+            let result = (|| -> Result<u64> {
+                output.as_file_mut().set_len(offset)?;
+                output.as_file_mut().seek(SeekFrom::Start(offset))?;
+                let mut response = client
+                    .get(url)
+                    .header("Range", format!("bytes={offset}-{end}"))
+                    .header("Connection", "close")
+                    .send()
+                    .and_then(reqwest::blocking::Response::error_for_status)?;
+                ensure!(
+                    response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+                    "{name}: server did not honor byte range {offset}-{end} (HTTP {})",
+                    response.status()
+                );
+                let header = response
+                    .headers()
+                    .get("content-range")
+                    .and_then(|value| value.to_str().ok())
+                    .context("Subtitle server omitted Content-Range")?;
+                let (actual_start, actual_end, actual_total) = parse_content_range(header)?;
+                ensure!(
+                    actual_start == offset && actual_end == end,
+                    "{name}: unexpected byte range {actual_start}-{actual_end}, wanted {offset}-{end}"
+                );
+                ensure!(
+                    prior_total.is_none_or(|size| size == actual_total),
+                    "{name}: release part size changed during download"
+                );
+                ensure!(
+                    actual_total <= MAX_PART_DOWNLOAD,
+                    "{name} exceeds the per-part download size limit"
+                );
+                ensure!(
+                    actual_total == expected_size,
+                    "{name}: release part size changed (expected {expected_size}, got {actual_total})"
+                );
+                let expected = end - offset + 1;
+                ensure!(
+                    response.content_length().is_none_or(|length| length == expected),
+                    "{name}: byte range length mismatch"
+                );
+                let mut remaining = expected;
+                let mut buffer = [0u8; 128 * 1024];
+                while remaining > 0 {
+                    let read = response.read(&mut buffer)?;
+                    ensure!(read > 0, "{name}: connection ended with {remaining} bytes left in range");
+                    ensure!(read as u64 <= remaining, "{name}: byte range exceeded its declared length");
+                    output.write_all(&buffer[..read])?;
+                    remaining -= read as u64;
+                }
+                Ok(actual_total)
+            })();
+            match result {
+                Ok(size) => {
+                    total = Some(size);
+                    offset = end + 1;
+                    completed = true;
+                    let now = std::time::Instant::now();
+                    let elapsed = now.duration_since(last_time).as_secs_f64().max(0.001);
+                    let instant = (offset - last_bytes) as f64 / elapsed;
+                    let speed = smoothed_speed.map_or(instant, |previous| previous * 0.65 + instant * 0.35);
+                    smoothed_speed = Some(speed);
+                    last_time = now;
+                    last_bytes = offset;
+                    let overall_done = completed_before + offset;
+                    let remaining = BUNDLE_BYTES.saturating_sub(overall_done);
+                    let eta = if remaining == 0 {
+                        0
+                    } else if speed > 0.0 {
+                        (remaining as f64 / speed).ceil() as u64
+                    } else {
+                        0
+                    };
+                    report(overall_done, Some(speed), Some(eta));
+                    break;
+                }
+                Err(error) => {
+                    last_error = Some(error);
+                    if attempt < PART_RANGE_ATTEMPTS {
+                        std::thread::sleep(Duration::from_millis(500 * (1 << (attempt - 1))));
+                    }
+                }
+            }
+        }
+        if !completed {
+            return Err(last_error.unwrap_or_else(|| anyhow::anyhow!("Byte range failed")))
+                .with_context(|| format!("Could not download {name} at byte {offset}"));
+        }
+    }
+    output.as_file_mut().flush()?;
+    ensure!(
+        offset == total.unwrap_or(0) && output.as_file().metadata()?.len() == offset,
+        "{name}: incomplete subtitle part"
+    );
+    Ok(output)
+}
+
 /// Reads the one expected `<sha256>  <asset>` row from a release checksum file.
 /// Extra rows (the installer and portable ZIP) are fine; missing or ambiguous
 /// rows for this asset are not.
@@ -159,15 +348,45 @@ fn fetch_sums(client: &Client, url: &str) -> Result<String> {
     Ok(text)
 }
 
-fn progress(app: &AppHandle, message: &str) {
+fn step_progress(app: &AppHandle, step: u32, message: &str, detail: Option<&str>) {
     let _ = tauri::Emitter::emit(
         app,
         "runtime-progress",
         serde_json::json!({
             "id": PROGRESS_ID,
             "message": message,
+            "step": step,
+            "steps": INSTALL_STEPS,
+            "detail": detail,
             "bytes": 0,
             "total": null,
+        }),
+    );
+}
+
+fn install_progress(
+    app: &AppHandle,
+    step: u32,
+    message: &str,
+    detail: Option<&str>,
+    bytes: u64,
+    total: Option<u64>,
+    files_done: Option<usize>,
+    files_total: Option<usize>,
+) {
+    let _ = tauri::Emitter::emit(
+        app,
+        "runtime-progress",
+        serde_json::json!({
+            "id": PROGRESS_ID,
+            "message": message,
+            "step": step,
+            "steps": INSTALL_STEPS,
+            "detail": detail,
+            "bytes": bytes,
+            "total": total,
+            "filesDone": files_done,
+            "filesTotal": files_total,
         }),
     );
 }
@@ -193,10 +412,11 @@ fn safe_relative(name: &str) -> Option<PathBuf> {
     Some(path)
 }
 
-fn extract_bundle(
+fn extract_bundle<F: FnMut(u32, &str, Option<&str>, u64, Option<u64>, Option<usize>, Option<usize>)>(
     archive_path: &Path,
     stage: &Path,
     expected_version: &str,
+    report: &mut F,
 ) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
     let file = fs::File::open(archive_path)
         .with_context(|| format!("Opening {}", archive_path.display()))?;
@@ -205,6 +425,30 @@ fn extract_bundle(
         archive.len() <= MAX_MEMBERS,
         "The subtitle bundle has too many entries"
     );
+    let mut total_files = 0usize;
+    let mut total_bytes = 0u64;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .context("Reading the subtitle bundle")?;
+        if entry.is_dir() || entry.name().ends_with('/') || entry.name().ends_with('\\') {
+            continue;
+        }
+        total_files += 1;
+        total_bytes = total_bytes.saturating_add(entry.size());
+    }
+    report(
+        8,
+        "Extracting subtitle files",
+        None,
+        0,
+        Some(total_bytes),
+        Some(0),
+        Some(total_files),
+    );
+    let mut extracted_bytes = 0u64;
+    let mut extracted_files = 0usize;
+    let mut last_report = std::time::Instant::now();
     let mut total = 0u64;
     for index in 0..archive.len() {
         let mut entry = archive
@@ -247,6 +491,20 @@ fn extract_bundle(
             "{name} was truncated in the subtitle bundle"
         );
         output.sync_all()?;
+        extracted_bytes += written;
+        extracted_files += 1;
+        if extracted_files == total_files || last_report.elapsed() >= Duration::from_millis(100) {
+            report(
+                8,
+                "Extracting subtitle files",
+                None,
+                extracted_bytes,
+                Some(total_bytes),
+                Some(extracted_files),
+                Some(total_files),
+            );
+            last_report = std::time::Instant::now();
+        }
     }
     let marker_text = fs::read_to_string(stage.join(MARKER_NAME))
         .context("The subtitle bundle has no package marker")?;
@@ -268,11 +526,28 @@ fn extract_bundle(
 
 /// Installs an already authenticated bundle. Kept separate from networking so
 /// traversal, version checks, preservation and rollback are unit-testable.
+#[cfg(test)]
 fn install_bundle(
     archive_path: &Path,
     target: &Path,
     mods_dir: &Path,
     expected_version: &str,
+) -> Result<PathBuf> {
+    install_bundle_reporting(
+        archive_path,
+        target,
+        mods_dir,
+        expected_version,
+        &mut |_, _, _, _, _, _, _| {},
+    )
+}
+
+fn install_bundle_reporting<F: FnMut(u32, &str, Option<&str>, u64, Option<u64>, Option<usize>, Option<usize>)>(
+    archive_path: &Path,
+    target: &Path,
+    mods_dir: &Path,
+    expected_version: &str,
+    report: &mut F,
 ) -> Result<PathBuf> {
     let parent = target
         .parent()
@@ -284,10 +559,19 @@ fn install_bundle(
         .tempdir_in(parent)
         .context("Creating a staging folder for subtitles")?;
     let (plugin, bundled_vicehook) =
-        extract_bundle(archive_path, staging.path(), expected_version)?;
+        extract_bundle(archive_path, staging.path(), expected_version, report)?;
 
     // The user's saved choices survive a component update. Everything else
     // (runtime code and databases) comes from the verified bundle.
+    report(
+        9,
+        "Preserving saved settings and caption offset",
+        None,
+        0,
+        None,
+        None,
+        None,
+    );
     for keep in ["subtitle-settings.json", "caption-offset.txt"] {
         let old = target.join(keep);
         if old.is_file() {
@@ -307,6 +591,7 @@ fn install_bundle(
     let vicehook = mods_dir.join("ViceHook.dll");
     let install_host = !vicehook.exists();
 
+    report(10, "Committing subtitle component", None, 0, None, None, None);
     let backup = if target.exists() {
         let backup = parent.join(format!("_veyra_mod-backup-{}", stamp()));
         fs::rename(target, &backup).with_context(|| format!("Backing up {}", target.display()))?;
@@ -327,6 +612,7 @@ fn install_bundle(
         restore(&staging_path, &backup);
         return Err(error);
     }
+    report(11, "Enabling subtitle overlay and host", None, 0, None, None, None);
     let overlay = (|| -> Result<()> {
         crate::settings::atomic_write(&plugin_target, &plugin)?;
         if install_host {
@@ -374,6 +660,7 @@ fn install_bundle(
             }
         }
     }
+    report(12, "Subtitle installation complete", None, 0, None, None, None);
     Ok(backup.unwrap_or_default())
 }
 
@@ -395,7 +682,7 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
         "LEOWENYA_SUBTITLES_SUMS_URL",
         &format!("{RELEASE_BASE}/{SUMS_NAME}"),
     );
-    progress(app, "Checking subtitle package");
+    step_progress(app, 1, "Checking subtitle package", None);
     let sums = fetch_sums(&client, &sums_url)?;
     let expected = expected_digest(&sums, ASSET_NAME)?;
     // Explicit single-file override remains useful for local staging. Normal
@@ -420,20 +707,29 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
             .map(|name| expected_digest(&sums, name).map(|digest| (*name, digest)))
             .collect::<Result<Vec<_>>>()?;
         let mut parts = Vec::with_capacity(expected_parts.len());
-        for (name, part_digest) in expected_parts {
+        for (index, (name, part_digest)) in expected_parts.into_iter().enumerate() {
             let url = format!("{RELEASE_BASE}/{name}");
-            let part = runtimes::download_url(
+            let part_number = index + 1;
+            // Large immutable parts go directly to GitHub in bounded ranges.
+            // A single multi-gigabyte stream can stall behind CDNs or shared
+            // mirrors; retrying one 64 MiB range is both faster to recover and
+            // keeps the same whole-part authentication below.
+            let part = download_part_ranged(
                 app,
-                &client,
-                PROGRESS_ID,
-                "Subtitles",
-                MAX_PART_DOWNLOAD,
-                &parent,
                 &url,
                 name,
-            )
-            .with_context(|| format!("Could not download {name}"))?;
-            progress(app, &format!("Verifying {name}"));
+                part_number as u32 * 2,
+                if part_number == 1 { "Downloading part 1/2" } else { "Downloading part 2/2" },
+                &parent,
+                PART_SIZES[index],
+                PART_SIZES[..index].iter().sum(),
+            )?;
+            step_progress(
+                app,
+                part_number as u32 * 2 + 1,
+                if part_number == 1 { "Verifying part 1/2" } else { "Verifying part 2/2" },
+                Some(name),
+            );
             let actual = sha256_file(part.path())?;
             runtimes::verify(&actual, &part_digest, name)?;
             parts.push(part);
@@ -442,22 +738,44 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
         let first = iter
             .next()
             .context("The subtitle release has no downloadable parts")?;
-        progress(app, "Joining subtitle parts");
+        step_progress(app, 6, "Joining subtitle parts", None);
         append_parts(first, iter.collect())?
     };
-    progress(app, "Verifying subtitle package");
+    step_progress(app, 7, "Verifying complete subtitle package", None);
     let actual = sha256_file(file.path())?;
     runtimes::verify(&actual, &expected, ASSET_NAME)?;
     ensure!(
         file.as_file().metadata()?.len() <= MAX_ARCHIVE_DOWNLOAD,
         "{ASSET_NAME} exceeds the download size limit"
     );
-    progress(app, "Installing subtitles");
     let mods_dir = runtime.join("mods");
-    let result = install_bundle(file.path(), &target, &mods_dir, VERSION);
+    let mut report = |step: u32,
+                      message: &str,
+                      detail: Option<&str>,
+                      bytes: u64,
+                      total: Option<u64>,
+                      files_done: Option<usize>,
+                      files_total: Option<usize>| {
+        install_progress(
+            app,
+            step,
+            message,
+            detail,
+            bytes,
+            total,
+            files_done,
+            files_total,
+        );
+    };
+    let result = install_bundle_reporting(
+        file.path(),
+        &target,
+        &mods_dir,
+        VERSION,
+        &mut report,
+    );
     drop(file);
     result?;
-    progress(app, "Subtitles installed");
     Ok(subtitles::status(config))
 }
 
@@ -503,6 +821,8 @@ E6568AC58370A1DE454CA5BB23FD5B920701845D4E73DD6721C22D86CFC3175C  Leowenya-Subti
         }
         assert!(expected_digest(&sums.replace(PART_NAMES[1], "wrong.zip.002"), PART_NAMES[1]).is_err());
         assert!(MAX_PART_DOWNLOAD < 2 * 1024 * 1024 * 1024);
+        assert_eq!(BUNDLE_BYTES, 3_669_789_087);
+        assert!(PART_SIZES.iter().all(|size| *size <= MAX_PART_DOWNLOAD));
     }
 
     #[test]
@@ -520,6 +840,27 @@ E6568AC58370A1DE454CA5BB23FD5B920701845D4E73DD6721C22D86CFC3175C  Leowenya-Subti
         let combined = append_parts(first, vec![second, third]).unwrap();
         assert_eq!(fs::read(combined.path()).unwrap(), b"abcdefghi");
         assert_eq!(sha256_file(combined.path()).unwrap(), "19CC02F26DF43CC571BC9ED7B0C4D29224A3EC229529221725EF76D021C8326F");
+    }
+
+    #[test]
+    fn content_range_must_describe_a_complete_nonempty_slice_of_the_part() {
+        assert_eq!(
+            parse_content_range("bytes 0-67108863/1900000000").unwrap(),
+            (0, 67_108_863, 1_900_000_000)
+        );
+        assert_eq!(
+            parse_content_range("bytes 1887436800-1899999999/1900000000").unwrap(),
+            (1_887_436_800, 1_899_999_999, 1_900_000_000)
+        );
+        for invalid in [
+            "bytes */1900000000",
+            "items 0-1/2",
+            "bytes 2-1/10",
+            "bytes 0-10/10",
+            "bytes 0-10/*",
+        ] {
+            assert!(parse_content_range(invalid).is_err(), "accepted {invalid}");
+        }
     }
 
     #[test]
@@ -559,6 +900,34 @@ E6568AC58370A1DE454CA5BB23FD5B920701845D4E73DD6721C22D86CFC3175C  Leowenya-Subti
             b"bundled-host"
         );
         assert!(!temp.path().join("leowenya-subtitles-new").exists());
+    }
+
+    #[test]
+    fn installation_reports_extraction_files_bytes_and_final_commit_events() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("bundle.zip");
+        let marker = format!(r#"{{"version":"{VERSION}"}}"#);
+        let entries = standard(marker.as_bytes(), b"new-plugin");
+        bundle(&archive_path, &entries);
+        let expected_bytes: u64 = entries.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+        let target = temp.path().join("_veyra_mod");
+        let mods = temp.path().join("mods");
+        let mut events: Vec<(u32, String, u64, Option<u64>, Option<usize>, Option<usize>)> = Vec::new();
+        install_bundle_reporting(&archive_path, &target, &mods, VERSION, &mut |step, message, _detail, bytes, total, files_done, files_total| {
+            events.push((step, message.to_owned(), bytes, total, files_done, files_total));
+        }).unwrap();
+        let steps: Vec<u32> = events.iter().map(|event| event.0).collect();
+        for step in [8, 9, 10, 11, 12] {
+            assert!(steps.contains(&step), "missing step {step}: {steps:?}");
+        }
+        let extraction: Vec<_> = events.iter().filter(|event| event.0 == 8).collect();
+        assert_eq!(extraction.first().unwrap().4, Some(0));
+        assert_eq!(extraction.last().unwrap().2, expected_bytes);
+        assert_eq!(extraction.last().unwrap().3, Some(expected_bytes));
+        assert_eq!(extraction.last().unwrap().4, Some(5));
+        assert_eq!(extraction.last().unwrap().5, Some(5));
+        assert!(extraction.windows(2).all(|pair| pair[0].2 <= pair[1].2));
+        assert_eq!(events.last().unwrap().1, "Subtitle installation complete");
     }
 
     #[test]
