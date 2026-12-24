@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.5 - 2026-12-24
+
+- Launcher / Subtitles: download the complete `Leowenya-Subtitles.zip` runtime
+  from the independent `Piggywu981/leowenya-subtitles` release `v2.4.0`.
+  GitHub limits one Release asset to less than 2 GiB, so the 3.67 GB bundle is
+  published as two byte-exact parts (`Leowenya-Subtitles.zip.001` and `.002`)
+  with an independent `SHA256SUMS.txt` containing both part digests and the
+  assembled ZIP digest.
+- The updater fetches the checksum manifest first, downloads each part with
+  its own size ceiling, verifies each part's SHA-256, appends it in ordinal
+  order into the first temporary file, verifies the assembled ZIP's SHA-256,
+  then runs the existing ZIP/version verification, staging, backup, overlay
+  and host-install flow. The explicit single-URL staging override remains
+  available through `LEOWENYA_SUBTITLES_URL`.
+- The subtitle component is now maintained in a separate repository; its
+  bridge plugin and feeder were made relocatable and the runtime carries its
+  own pinned Python environment and four libraries. Launcher/core game code
+  is otherwise unchanged from 0.2.4. Users still on 0.2.4 should install this
+  launcher update before using **Install Subtitles**, because 0.2.4 looks for
+  one asset that cannot fit GitHub's per-file limit.
+- No shader/cache changes.
+
 ## 0.2.4 - 2026-12-24
 
 - Core: synced from Vodka v0.7.7 (`6a4f304`) to **v0.9.1** (`b97d1a94`),

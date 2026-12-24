@@ -4,7 +4,8 @@
 
 | Version | What it is |
 | --- | --- |
-| **v0.2.4 (this tree)** | Vodka **v0.9.1** (`skuza-oss/vodka` `b97d1a94`, official mirror) synced over v0.7.7 and renamed to Leowenya. Brings the CPU/VRAM/streaming pass, Raw reflections, smooth frame pacing, NIS/16x AF, PS5 Pro profile, redesigned single-window launcher, F9/F10 overlays and Benchmark tab. Re-applies Trainer, Subtitles, one-click component installs, fork self-update and Setup/Portable packaging. |
+| **v0.2.5 (this tree)** | Launcher-only subtitles installer update. Fetches the independently hosted `v2.4.0` subtitle bundle from [Leowenya Subtitles](https://github.com/Piggywu981/leowenya-subtitles) as two verified parts, joins them in order and verifies the full ZIP before installing. Users on v0.2.4 need this update because GitHub's 2 GiB asset cap cannot hold the 3.67 GB component in one file. Game/core binaries and shaders are unchanged from v0.2.4. |
+| v0.2.4 | Vodka **v0.9.1** (`skuza-oss/vodka` `b97d1a94`, official mirror) synced over v0.7.7 and renamed to Leowenya. Brings the CPU/VRAM/streaming pass, Raw reflections, smooth frame pacing, NIS/16x AF, PS5 Pro profile, redesigned single-window launcher, F9/F10 overlays and Benchmark tab. Re-applies Trainer, Subtitles, one-click component installs, fork self-update and Setup/Portable packaging. |
 | v0.2.3 | Launcher-focused update on the v0.2.2 / Vodka v0.7.7 core. **Subtitles** gains a live caption vertical offset control, an illustrative 16:9 caption box preview driven by sample or live text, and updated Auto audio-capture wording. The overlay plugin and audio sidecar are separate third-party components outside this repository and are not in the release archives. |
 | v0.2.2 | Vodka **v0.7.7** (`skuza-oss/vodka` `6a4f304`) imported wholesale and renamed `larp`→`leowenya`, carrying the fork's Trainer page and settings editor back onto the upstream v0.7.7 launcher: settings profiles, VRAM fit guide and budget advisor, HDR sliders, Photo Mode PNG capture, GPU-specific shader-cache manifest scaffolding, and the v0.7.6 pacing/streaming/Perf Alerts work. Also adds the launcher's **Subtitles** page for the third-party Veyra/GameSub captions mod. |
 | v0.2.1 | Vodka **v0.7.5** (`skuza-oss/vodka` `926b76c`) imported wholesale and renamed `larp`→`leowenya`, including the upstream v0.7.5 Tauri launcher architecture under `launcher/` (with fork additions: Trainer page with settings editor and Kerosene v0.12.1-alpha pin, mirror downloads, self-update wired to `Piggywu981/leowenya` releases, Setup/Portable split). v0.2.0 was the first tagged release on this base. |
@@ -78,6 +79,20 @@ case-insensitive, so saves written before the swap are still found.
 - **Subtitles one-click update**: the launcher-side installer is present, but
   the optional `Leowenya-Subtitles.zip` bundle and its checksum entry must be
   published as a fork release asset before the online button can succeed.
+
+## Compatibility notes for v0.2.5
+
+- **Update before installing subtitles**: v0.2.4 expects one ZIP smaller than
+  GitHub's 2 GiB asset ceiling. The complete four-library component is 3.67 GB
+  compressed and is published in the separate subtitle repository's `v2.4.0`
+  Release as `.zip.001` plus `.zip.002`. v0.2.5 authenticates each part and
+  the joined archive before using the existing extractor and rollback path.
+- **Assets are cross-repository now**: the subtitle ZIP and its checksum
+  manifest live under `Piggywu981/leowenya-subtitles`, not on this launcher's
+  Release. No `.zip` fragment is required in the launcher's own Release.
+- **No runtime/game update**: core code, shaders, profiles, saves and caches
+  are the same as v0.2.4. Only the launcher binary, version metadata and
+  subtitle downloader change.
 
 ## Compatibility notes for v0.2.2 (Vodka v0.7.7)
 

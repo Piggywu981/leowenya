@@ -159,9 +159,12 @@ beside `ViceHook.dll`, which loads it.
   back, the same way the Mods page parks plugins. Nothing is deleted.
 - **Install / Update**: one button installs the component when missing,
   updates an older or manually installed tree, and can reinstall the current
-  version. It downloads the separately published `Leowenya-Subtitles.zip`
-  asset from the latest launcher release and verifies its SHA-256 row from
-  that release's `SHA256SUMS.txt` before unpacking into a staging folder
+  version. From launcher v0.2.5 it downloads the separately published
+  `Leowenya-Subtitles.zip.001` and `.002` assets from the
+  [Leowenya Subtitles](https://github.com/Piggywu981/leowenya-subtitles)
+  `v2.4.0` release, verifies each part against that release's
+  `SHA256SUMS.txt`, joins them into the full ZIP, and verifies its assembled
+  SHA-256 row before unpacking into a staging folder
   beside `_veyra_mod`. The archive must contain only `_veyra_mod/` members and
   a `subtitle-package.json` marker whose version matches the launcher. The
   launcher preserves `subtitle-settings.json` and `caption-offset.txt`,

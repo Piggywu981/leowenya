@@ -18,13 +18,16 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
+use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
 use crate::{config::Config, runtimes, subtitles};
 
 pub const VERSION: &str = "2.4.0";
 pub const ASSET_NAME: &str = "Leowenya-Subtitles.zip";
-const RELEASE_BASE: &str = "https://github.com/Piggywu981/leowenya/releases/latest/download";
+const RELEASE_BASE: &str =
+    "https://github.com/Piggywu981/leowenya-subtitles/releases/download/v2.4.0";
+const PART_NAMES: [&str; 2] = ["Leowenya-Subtitles.zip.001", "Leowenya-Subtitles.zip.002"];
 const SUMS_NAME: &str = "SHA256SUMS.txt";
 const MARKER_NAME: &str = "subtitle-package.json";
 const ARCHIVE_PREFIX: &str = "_veyra_mod/";
@@ -35,6 +38,10 @@ const PROGRESS_ID: &str = "subtitles";
 /// The complete portable bundle is large (audio models and four caption
 /// databases). Keep a ceiling while leaving room for future databases.
 const MAX_ARCHIVE_DOWNLOAD: u64 = 8 * 1024 * 1024 * 1024;
+/// GitHub Release rejects one uploaded asset at or above 2 GiB. The two
+/// published chunks are each below that ceiling and concatenate byte-exactly
+/// into ASSET_NAME.
+const MAX_PART_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024 - 1;
 const MAX_UNCOMPRESSED: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_FILE: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_MEMBERS: usize = 30_000;
@@ -76,6 +83,25 @@ fn sha256_file(path: &Path) -> Result<String> {
         hash.update(&buffer[..read]);
     }
     Ok(format!("{:X}", hash.finalize()))
+}
+
+/// Join already-authenticated byte-range parts in order. Appending into the
+/// first temporary file avoids making a second full-size copy before
+/// extraction; the caller authenticates the assembled ZIP as a whole.
+fn append_parts(first: NamedTempFile, rest: Vec<NamedTempFile>) -> Result<NamedTempFile> {
+    {
+        let mut output = fs::OpenOptions::new()
+            .append(true)
+            .open(first.path())
+            .with_context(|| format!("Opening subtitle part {}", first.path().display()))?;
+        for part in rest {
+            let mut input =
+                fs::File::open(part.path()).context("Opening a downloaded subtitle part")?;
+            io::copy(&mut input, &mut output).context("Joining subtitle parts")?;
+        }
+        output.sync_all()?;
+    }
+    Ok(first)
 }
 
 /// Reads the one expected `<sha256>  <asset>` row from a release checksum file.
@@ -365,10 +391,6 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
     fs::create_dir_all(&parent)?;
 
     let client = runtimes::http_client()?;
-    let archive_url = source_url(
-        "LEOWENYA_SUBTITLES_URL",
-        &format!("{RELEASE_BASE}/{ASSET_NAME}"),
-    );
     let sums_url = source_url(
         "LEOWENYA_SUBTITLES_SUMS_URL",
         &format!("{RELEASE_BASE}/{SUMS_NAME}"),
@@ -376,19 +398,60 @@ pub fn update(app: &AppHandle, config: &Config) -> Result<subtitles::Status> {
     progress(app, "Checking subtitle package");
     let sums = fetch_sums(&client, &sums_url)?;
     let expected = expected_digest(&sums, ASSET_NAME)?;
-    let file = runtimes::download_url(
-        app,
-        &client,
-        PROGRESS_ID,
-        "Subtitles",
-        MAX_ARCHIVE_DOWNLOAD,
-        &parent,
-        &archive_url,
-        ASSET_NAME,
-    )?;
+    // Explicit single-file override remains useful for local staging. Normal
+    // releases use two assets because GitHub rejects one asset >= 2 GiB.
+    let single = std::env::var("LEOWENYA_SUBTITLES_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let file = if let Some(archive_url) = single {
+        runtimes::download_url(
+            app,
+            &client,
+            PROGRESS_ID,
+            "Subtitles",
+            MAX_ARCHIVE_DOWNLOAD,
+            &parent,
+            &archive_url,
+            ASSET_NAME,
+        )?
+    } else {
+        let expected_parts = PART_NAMES
+            .iter()
+            .map(|name| expected_digest(&sums, name).map(|digest| (*name, digest)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut parts = Vec::with_capacity(expected_parts.len());
+        for (name, part_digest) in expected_parts {
+            let url = format!("{RELEASE_BASE}/{name}");
+            let part = runtimes::download_url(
+                app,
+                &client,
+                PROGRESS_ID,
+                "Subtitles",
+                MAX_PART_DOWNLOAD,
+                &parent,
+                &url,
+                name,
+            )
+            .with_context(|| format!("Could not download {name}"))?;
+            progress(app, &format!("Verifying {name}"));
+            let actual = sha256_file(part.path())?;
+            runtimes::verify(&actual, &part_digest, name)?;
+            parts.push(part);
+        }
+        let mut iter = parts.into_iter();
+        let first = iter
+            .next()
+            .context("The subtitle release has no downloadable parts")?;
+        progress(app, "Joining subtitle parts");
+        append_parts(first, iter.collect())?
+    };
     progress(app, "Verifying subtitle package");
     let actual = sha256_file(file.path())?;
     runtimes::verify(&actual, &expected, ASSET_NAME)?;
+    ensure!(
+        file.as_file().metadata()?.len() <= MAX_ARCHIVE_DOWNLOAD,
+        "{ASSET_NAME} exceeds the download size limit"
+    );
     progress(app, "Installing subtitles");
     let mods_dir = runtime.join("mods");
     let result = install_bundle(file.path(), &target, &mods_dir, VERSION);
@@ -422,6 +485,41 @@ mod tests {
             ("_veyra_mod/sidecar/feeder.py", b"print('feeder')"),
             ("_veyra_mod/GameSub/resources.json", b"{}"),
         ]
+    }
+
+    #[test]
+    fn published_split_manifest_selects_each_part_and_the_assembled_bundle() {
+        let sums = "\
+902E57583750A4A2661DF1DAC5AF998FD8732D93A06C7304100942E8A2995EDE  Leowenya-Subtitles.zip.001
+ECA3590475846C970A8E193F2F611E51C0691D6D3DD265B008DCC908157ACFF1  Leowenya-Subtitles.zip.002
+E6568AC58370A1DE454CA5BB23FD5B920701845D4E73DD6721C22D86CFC3175C  Leowenya-Subtitles.zip
+";
+        for (name, digest) in [
+            (PART_NAMES[0], "902E57583750A4A2661DF1DAC5AF998FD8732D93A06C7304100942E8A2995EDE"),
+            (PART_NAMES[1], "ECA3590475846C970A8E193F2F611E51C0691D6D3DD265B008DCC908157ACFF1"),
+            (ASSET_NAME, "E6568AC58370A1DE454CA5BB23FD5B920701845D4E73DD6721C22D86CFC3175C"),
+        ] {
+            assert_eq!(expected_digest(sums, name).unwrap(), digest);
+        }
+        assert!(expected_digest(&sums.replace(PART_NAMES[1], "wrong.zip.002"), PART_NAMES[1]).is_err());
+        assert!(MAX_PART_DOWNLOAD < 2 * 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn parts_are_appended_in_order_into_the_first_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut first = NamedTempFile::new_in(dir.path()).unwrap();
+        first.write_all(b"abc").unwrap();
+        first.as_file_mut().sync_all().unwrap();
+        let mut second = NamedTempFile::new_in(dir.path()).unwrap();
+        second.write_all(b"def").unwrap();
+        second.as_file_mut().sync_all().unwrap();
+        let mut third = NamedTempFile::new_in(dir.path()).unwrap();
+        third.write_all(b"ghi").unwrap();
+        third.as_file_mut().sync_all().unwrap();
+        let combined = append_parts(first, vec![second, third]).unwrap();
+        assert_eq!(fs::read(combined.path()).unwrap(), b"abcdefghi");
+        assert_eq!(sha256_file(combined.path()).unwrap(), "19CC02F26DF43CC571BC9ED7B0C4D29224A3EC229529221725EF76D021C8326F");
     }
 
     #[test]

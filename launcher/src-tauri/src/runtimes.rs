@@ -901,7 +901,7 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>, batch: &InstallBa
         // connecting and each stalled read; `deadline` bounds the whole transfer.
         .connect_timeout(Duration::from_secs(if automatic { 5 } else { 15 }))
         .read_timeout(Duration::from_secs(if automatic { 45 } else { 900 }))
-        .user_agent("Leowenya Launcher/0.2.4")
+        .user_agent("Leowenya Launcher/0.2.5")
         .build()?;
     if let Some(id) = id {
         let package = lookup(id)?;
@@ -1242,7 +1242,7 @@ pub(crate) fn http_client() -> Result<reqwest::blocking::Client> {
         .https_only(true)
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(900))
-        .user_agent("Leowenya Launcher/0.2.4")
+        .user_agent("Leowenya Launcher/0.2.5")
         .build()?)
 }
 
