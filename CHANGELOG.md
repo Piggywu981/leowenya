@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Runtime / Saves: **allow autosave while launching a chosen slot**. The
+  first launch-slot filter refused writes to hidden sibling containers,
+  including the title's fixed autosave slot, so a manual-slot launch showed
+  “Unable to autosave”. Enumeration still hides existing siblings at startup
+  (so the chosen progress is the one the title selects), but a successful
+  update to one of them now makes that container visible to the running
+  title again. The complete pre-launch tree remains available as the named
+  automatic backup; manual saves in other slots are not rewritten just by
+  launching.
 - Launcher / Saves: **fix inline legacy-folder slot buttons doing nothing**.
   After slot cards became directly visible for Victory, LARP and other
   discovered folders, the click handler still looked them up only in the
@@ -39,10 +48,11 @@
   existed at startup, so its “newest slot” rule cannot pick another
   progress. The launcher still reads and displays the whole active save set
   normally—no backup restore is needed to see or choose the other slots.
-  New save containers created during the run remain visible, and the runtime
-  refuses updates/deletions of hidden original siblings so they cannot be
-  overwritten by a guessed slot name. Progress stays in the real active
-  saves; backup and other-folder sources are read without changing them.
+  New save containers created during the run remain visible. The title's
+  fixed autosave container may be rewritten during play and then becomes
+  visible to the game again; the full pre-launch tree is kept in the named
+  automatic backup. Progress stays in the real active saves; backup and
+  other-folder sources are read without changing them.
   Restore/import clears the launch hint. Available in all 14 launcher
   languages.
 - **Experimental upstream sync — Vodka v0.9.2 (`330ec304`).** Ported the

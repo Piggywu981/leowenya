@@ -23,7 +23,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use super::xasync::{self, AsyncBlock, E_INVALIDARG};
 use super::xgameruntime::{
@@ -75,7 +75,7 @@ static SAVES: LazyLock<Arc<order::Order>> = LazyLock::new(Arc::default);
 /// Launcher-selected start slot. Only the story slots that already existed
 /// when this process first opened the provider are hidden from enumeration;
 /// saves created during this run stay visible. Empty for normal launches.
-static LAUNCH_HIDDEN: OnceLock<HashSet<String>> = OnceLock::new();
+static LAUNCH_HIDDEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn story_slot_name(name: &str) -> bool {
     name.strip_prefix("SARC")
@@ -105,12 +105,25 @@ fn establish_launch_filter(existing: &[Summary]) {
     // A stale selection that is absent from this provider must not turn off
     // filtering for the real configuration provider opened later.
     if selected.as_deref().is_some_and(|name| existing.iter().any(|entry| entry.name == name)) {
-        let _ = LAUNCH_HIDDEN.set(hidden);
+        let _ = LAUNCH_HIDDEN.set(Mutex::new(hidden));
     }
 }
 
 fn launch_hidden(name: &str) -> bool {
-    LAUNCH_HIDDEN.get().is_some_and(|hidden| hidden.contains(name))
+    LAUNCH_HIDDEN
+        .get()
+        .is_some_and(|hidden| hidden.lock().unwrap_or_else(|e| e.into_inner()).contains(name))
+}
+
+/// A successful write to an originally hidden sibling turns it into a save
+/// made by this run (the title's autosave container is fixed). Let subsequent
+/// enumerations see it again so the title can keep rotating/checking it.
+fn reveal_launch_slot(name: &str) {
+    if let Some(hidden) = LAUNCH_HIDDEN.get() {
+        if hidden.lock().unwrap_or_else(|e| e.into_inner()).remove(name) {
+            tracing::info!(container = name, "game save: launch-hidden sibling saved by this run is now visible");
+        }
+    }
 }
 
 fn saves_lock() -> order::Turn<'static> {
@@ -533,11 +546,6 @@ impl Update {
     /// Apply as one new version. Returning releases the turn before
     /// publishing status, which can run title code immediately.
     fn apply(&self, _turn: order::Turn<'_>) -> HRESULT {
-        // Other original slots are invisible to a launch with a selected slot.
-        // Never let the title overwrite one through a guessed container name.
-        if launch_hidden(&self.name) {
-            return NO_ACCESS;
-        }
         let mut current = match current(&self.dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -603,6 +611,7 @@ impl Update {
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error!("commit_update", e);
         }
+        reveal_launch_slot(&self.name);
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
@@ -1365,7 +1374,9 @@ extern "system" fn delete_async(
 ) -> HRESULT {
     let hr = match (get(provider), text(name)) {
         (Some(p), Some(name)) if valid_container(&name) => {
-            if launch_hidden(&name) { S_OK } else { delete(&p.root, &name) }
+            let hr = delete(&p.root, &name);
+            if hr == S_OK { reveal_launch_slot(&name); }
+            hr
         }
         (Some(_), Some(_)) => INVALID_CONTAINER_NAME,
         _ => E_INVALIDARG,
