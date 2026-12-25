@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.2.6 - 2026-12-25
+
+**Leowenya v0.2.6 is the stable release of the Beta 1 / Beta 2 line.**
+It promotes the verified Beta 2 code without feature changes, with release
+artifacts rebuilt from this stable commit; existing Beta 1 and Beta 2
+installations can update to it from the in-app stable channel.
+
+### Highlights
+
+- **Core — Vodka v0.9.2 sync.** The experimental two-stage frame pacer and
+  frame-generation hitch diagnostics, native USB/Bluetooth DualSense input
+  with haptics/controller speaker/remapping and controller-only mode,
+  independent DLSS SR/RR presets, Raw Reflections and readback/residency
+  improvements are now in the stable package. Leowenya branding, Trainer,
+  Subtitles, save-slot cards, component installs and the fork's own
+  GitHub/mirror update path are retained.
+- **Saves — choose, move and protect your progress.** Launch directly from
+  a chosen story slot, see every discovered save folder with its individual
+  slots, keep only the chosen slot card highlighted, and move progress
+  between devices with a verified one-file `.leosave` export/import bundle.
+  Launching a chosen manual slot now allows the title to autosave into its
+  fixed autosave container. Restore/import backs up the destination and
+  clears the old launch hint.
+- **Leowenya identity throughout.** The F9 performance HUD, game window
+  title, F10 settings overlay, diagnostics and remaining product-facing
+  surfaces say Leowenya. Upstream attribution and compatibility detection
+  for historical save folders are preserved.
+- **Clear updates.** Beta builds identify themselves as beta when checking
+  for updates while still following the stable channel. Stable builds on
+  v0.2.6 report that they are up to date when no newer stable release exists.
+
+### Downloads and verification
+
+Use `Leowenya-Portable.zip` for the complete offline package or
+`Leowenya-Setup.exe` for the installer, and verify SHA-256 against this
+release's `SHA256SUMS.txt`. Release binaries are built with fat LTO from the
+tagged commit and the package includes 184 verified shader files.
+
+Validation on this release line: launcher backend 700 passed (12 ignored),
+frontend 520 passed, overlay 53, ultrawide 39, GPU 2800 passed (85 ignored),
+HLE 922 passed (7 ignored). Both overlay layouts were rendered and
+inspected, and the packaged launcher's update path was exercised against
+the real release feed. Wider gameplay coverage of the upstream v0.9.2
+controller and frame-pacing features remains welcome in issue reports.
+
 ## 0.2.6-beta.2 - 2026-12-25
 
 > **Beta 2 test build.** Completes the Leowenya product branding and includes
