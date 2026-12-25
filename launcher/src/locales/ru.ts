@@ -2714,4 +2714,5 @@ export default {
   "Launch with this slot?": "Запустить с этим слотом?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Игра увидит только этот слот сюжета. Все остальные слоты остаются в автоматической резервной копии, и их можно будет выбрать позже.",
   "Progress made after launch stays in the active saves.": "Новый прогресс после запуска сохраняется в активных сохранениях.",
+  "Selected": "Выбрано",
 } satisfies Record<string, string>

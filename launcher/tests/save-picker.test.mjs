@@ -9,10 +9,10 @@ import { saveSlotView } from '../src/saveSlots.ts'
 // Exercise the launcher handlers with deferred IPC and no native dialogs or file access.
 const names = ['formerFolders', 'rememberFolder', 'useSaveSource', 'clearSaveSourcesNotice', 'redrawSaves', 'saveError', 'otherProfiles', 'saveSlotRow', 'saveReason', 'backupRow', 'saveDate', 'slotCount', 'saveChangesBlocked', 'changeSaves',
   'rememberBackup', 'importSaveSource', 'isBusyProcess', 'refreshSetup', 'shaderFolderIssue', 'refreshPcChecks', 'refreshSaveSources', 'renderSaves', 'setNotice', 'runAction', 'runSaveAction', 'changePath', 'savePath',
-  'slotSetKey', 'slotLaunchAttrs', 'slotCards', 'expandedSlots']
+  'slotSetKey', 'slotLaunchAttrs', 'slotCards', 'expandedSlots', 'normalSavePath', 'selectedSlotRecord', 'rememberSelectedSlot', 'clearSelectedSlot', 'isSelectedSet', 'isSelectedSlot']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
-const script = new Script(launcherScript(`const FOLDERS_KEY = 'leowenya-data-folders'\nconst slotSets = new Map(), openSlotSets = new Set()\n` + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:save-picker' })
+const script = new Script(launcherScript(`const FOLDERS_KEY = 'leowenya-data-folders', SELECTED_SLOT_KEY = 'leowenya-selected-save-slot'\nconst slotSets = new Map(), openSlotSets = new Set()\n` + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:save-picker' })
 
 const automatic = { dataDir: 'source', label: 'Automatic', slots: 1, otherProfiles: 0, chosen: false, importable: true, checked: true }
 const chosen = { ...automatic, label: 'Chosen folder', chosen: true }
@@ -558,11 +558,60 @@ test('launching a chosen slot confirms first, backs up through IPC, and only the
   await tick()
   assert.equal(s.saveUndo.backupId, 'b2')
   assert.equal(s.notice.text, 'translated Launching the selected save slot.')
+  const persisted = JSON.parse(s.localStorage.getItem('leowenya-selected-save-slot'))
+  assert.deepEqual(JSON.parse(JSON.stringify(persisted)), { dataDir: 'A', source: { kind: 'backup', id: 'b1' }, slot: 'SARC0001' })
   await done
   assert.equal(s.launched, 'play')
   // The activation is ahead of any inventory refresh it triggers.
   assert.equal(s.requests[afterConfirm - 1].command, 'activate_save_slot')
   assert.ok(s.requests.slice(afterConfirm).some(item => item.command === 'find_saves'))
+  // The chosen backup is reopened automatically after refresh, so both the
+  // backup row and the exact slot card remain visibly marked.
+  const reopened = s.requests.filter(item => item.command === 'list_save_slots').at(-1)
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.args)), { dataDir: 'A', source: { kind: 'backup', id: 'b1' } })
+  reopened.resolve([{ slot: 'SARC0001', savedAt: 90, nodeName: 'Checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 }])
+  await tick()
+  assert.match(s.html, /class="runtime-row save-set-selected" data-backup-row="b1" data-selected="true"/)
+  assert.match(s.html, /class="save-slot save-slot-selected" data-slot="SARC0001" data-selected="true"/)
+  assert.equal(s.html.match(/class="save-selected-badge"/g)?.length, 2, 'one badge on the archive row and one on the selected slot')
+})
+
+test('a persisted selection highlights only its own archive and slot after reopening the launcher', () => {
+  const current = fixture()
+  const currentSlots = [
+    { slot: 'SARC0001', savedAt: 80, nodeName: 'Old checkpoints', autosave: false, storyProgress: 20, overallProgress: 13 },
+    { slot: 'SARC0003', savedAt: 90, nodeName: 'Chosen checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 },
+  ]
+  current.saveOverview = {
+    dataDir: 'A', current: { dataDir: 'A', path: 'A/saves', slots: 2, otherProfiles: 0, newest: 90, label: 'Chosen checkpoint', slotDetails: currentSlots }, backups: [],
+  }
+  current.localStorage.setItem('leowenya-selected-save-slot', JSON.stringify({ dataDir: 'a', source: { kind: 'current' }, slot: 'SARC0003' }))
+  current.renderPane()
+  assert.match(current.html, /class="save-current save-set-selected" data-selected="true"/)
+  assert.match(current.html, /class="save-slot save-slot-selected" data-slot="SARC0003" data-selected="true"/)
+  assert.match(current.html, /class="save-slot" data-slot="SARC0001" data-selected="false"/)
+  assert.equal(current.html.match(/save-slot-selected/g)?.length, 1)
+  assert.equal(current.html.match(/class="save-selected-badge"/g)?.length, 2)
+
+  const folder = fixture()
+  folder.localStorage.setItem('leowenya-selected-save-slot', JSON.stringify({
+    dataDir: 'A', source: { kind: 'folder', dataDir: 'c:\\users\\player\\appdata\\local\\victory\\data\\' }, slot: 'SARC0015',
+  }))
+  const victory = {
+    ...automatic, dataDir: 'C:\\Users\\Player\\AppData\\Local\\victory\\data', label: 'Victory (AppData)', slots: 1, newest: 95,
+    slotDetails: [{ slot: 'SARC0015', savedAt: 95, nodeName: '序幕', autosave: true, storyProgress: 2, overallProgress: 1 }],
+  }
+  const larp = {
+    ...automatic, dataDir: 'C:\\Users\\Player\\AppData\\Local\\larp\\data', label: 'LARP (AppData)', slots: 1, newest: 90,
+    slotDetails: [{ slot: 'SARC0015', savedAt: 90, nodeName: '序幕', autosave: true, storyProgress: 1, overallProgress: 1 }],
+  }
+  folder.saveSources = [victory, larp]
+  folder.renderPane()
+  assert.match(folder.html, /class="runtime-row save-source save-set-selected" data-selected="true"[\s\S]*?Victory \(AppData\)[\s\S]*?class="save-selected-badge">Selected/)
+  assert.match(folder.html, /data-source="C:\\Users\\Player\\AppData\\Local\\victory\\data"[^>]*>Launch with this slot/)
+  assert.match(folder.html, /class="runtime-row save-source" data-selected="false"[\s\S]*?LARP \(AppData\)/)
+  assert.equal(folder.html.match(/save-slot-selected/g)?.length, 1, 'same SARC id in another archive is not selected')
+  assert.equal(folder.html.match(/class="save-selected-badge"/g)?.length, 2)
 })
 
 test('inline discovery failure replaces only the startup save notice and offers data folder repair', async () => {

@@ -2527,4 +2527,5 @@ export default {
   "Launch with this slot?": "Khởi chạy với ô lưu này?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Trò chơi sẽ chỉ thấy ô lưu cốt truyện này. Mọi ô lưu khác được giữ trong bản sao lưu tự động và có thể được chọn lại sau.",
   "Progress made after launch stays in the active saves.": "Tiến độ sau khi khởi chạy được lưu trong các tệp lưu hiện hành.",
+  "Selected": "Đã chọn",
 } satisfies Record<string, string>

@@ -22,6 +22,7 @@ export { confirmSaveImport } from './saves/confirm'
 
 // The data folders this launcher used before, newest first.
 const FOLDERS_KEY = 'leowenya-data-folders'
+const SELECTED_SLOT_KEY = 'leowenya-selected-save-slot'
 
 type SlotSetState = { loading?: boolean; slots?: SaveSlotDetails[]; error?: string }
 const slotSets = new Map<string, SlotSetState>()
@@ -45,6 +46,50 @@ function formerFolders(): string[] {
 function rememberFolder(dataDir: string): void {
   const folders = [dataDir, ...formerFolders().filter(dir => dir !== dataDir)].slice(0, 10)
   try { localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders)) } catch { /* The notice names it too. */ }
+}
+
+type SelectedSaveSlot = { dataDir: string; source: SlotSource; slot: string }
+
+function normalSavePath(path: string): string {
+  return path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+}
+
+function selectedSlotRecord(): SelectedSaveSlot | undefined {
+  try {
+    const record: unknown = JSON.parse(localStorage.getItem(SELECTED_SLOT_KEY) ?? 'null')
+    if (!record || typeof record !== 'object') return undefined
+    const candidate = record as { dataDir?: unknown; source?: { kind?: unknown; id?: unknown; dataDir?: unknown }; slot?: unknown }
+    if (typeof candidate.dataDir !== 'string' || typeof candidate.slot !== 'string' || !candidate.slot) return undefined
+    if (candidate.source?.kind === 'current') return { dataDir: candidate.dataDir, source: { kind: 'current' }, slot: candidate.slot }
+    if (candidate.source?.kind === 'backup' && typeof candidate.source.id === 'string') {
+      return { dataDir: candidate.dataDir, source: { kind: 'backup', id: candidate.source.id }, slot: candidate.slot }
+    }
+    if (candidate.source?.kind === 'folder' && typeof candidate.source.dataDir === 'string') {
+      return { dataDir: candidate.dataDir, source: { kind: 'folder', dataDir: candidate.source.dataDir }, slot: candidate.slot }
+    }
+  } catch { /* No stored selection yet, or local storage is unavailable. */ }
+  return undefined
+}
+
+function rememberSelectedSlot(dataDir: string, source: SlotSource, slot: string): void {
+  const record: SelectedSaveSlot = { dataDir, source, slot }
+  try { localStorage.setItem(SELECTED_SLOT_KEY, JSON.stringify(record)) } catch { /* A denied storage write must not turn a completed activation into an error. */ }
+}
+
+function clearSelectedSlot(): void {
+  try { localStorage.removeItem(SELECTED_SLOT_KEY) } catch { /* Nothing else to clear. */ }
+}
+
+function isSelectedSet(dataDir: string, source: SlotSource): boolean {
+  const selected = selectedSlotRecord()
+  if (!selected || normalSavePath(selected.dataDir) !== normalSavePath(dataDir) || selected.source.kind !== source.kind) return false
+  if (selected.source.kind === 'backup' && source.kind === 'backup') return selected.source.id === source.id
+  if (selected.source.kind === 'folder' && source.kind === 'folder') return normalSavePath(selected.source.dataDir) === normalSavePath(source.dataDir)
+  return true
+}
+
+function isSelectedSlot(dataDir: string, source: SlotSource, slot: string): boolean {
+  return isSelectedSet(dataDir, source) && selectedSlotRecord()?.slot === slot
 }
 
 function redrawSaves(): void {
@@ -73,6 +118,16 @@ async function refreshSaveSources(): Promise<void> {
       currentSaves(dataDir).then(value => { overview.current = value }, error => { overview.currentError = String(error) }),
       listSaveBackups(dataDir).then(value => { overview.backups = value }, error => { overview.backupsError = String(error) }),
     )
+    const selected = selectedSlotRecord()
+    if (selected?.source.kind === 'backup' && normalSavePath(selected.dataDir) === normalSavePath(dataDir)) {
+      const key = slotSetKey(dataDir, selected.source)
+      openSlotSets.add(key)
+      slotSets.set(key, { loading: true })
+      reads.push(listSaveSlots(dataDir, selected.source).then(
+        slots => { if (active()) slotSets.set(key, { slots }) },
+        error => { if (active()) slotSets.set(key, { error: String(error) }) },
+      ))
+    }
     for (const read of reads) void read.then(() => { if (active()) redrawSaves() })
   }
   state.saveSources = null
@@ -129,12 +184,15 @@ function saveReason(reason: string): string {
   return version ? t('Before update to {0}', version[1]) : reason
 }
 
-function backupRow(backup: SaveBackup, destination: string, disabled: string): string {
+function backupRow(backup: SaveBackup, destination: string, disabled: string, selected = false): string {
   const date = saveDate(backup.created)
   const attrs = `data-backup="${esc(backup.id)}" data-destination="${esc(destination)}"`
-  return `<article class="runtime-row" data-backup-row="${esc(backup.id)}">
+  return `<article class="runtime-row${selected ? ' save-set-selected' : ''}" data-backup-row="${esc(backup.id)}" data-selected="${selected}">
     <div class="runtime-info">
-      <h3 class="runtime-title">${esc(saveReason(backup.reason))}</h3>
+      <div class="runtime-title-line">
+        <h3 class="runtime-title">${esc(saveReason(backup.reason))}</h3>
+        ${selected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
+      </div>
       <p class="runtime-detail">${esc([date, slotCount(backup.slots)].join(listSeparator()))}</p>
     </div>
     <div class="runtime-actions" role="group" aria-label="${esc(date)}">
@@ -172,10 +230,10 @@ function expandedSlots(dataDir: string, source: SlotSource, disabled: string): s
 
 function slotCards(slots: SaveSlotDetails[], dataDir: string, source: SlotSource, disabled: string): string {
   const attrs = slotLaunchAttrs(dataDir, source, disabled)
-  return `<div class="save-set-slots"><div class="save-slot-list">${slots.map(slot => saveSlotRow(slot, attrs)).join('')}</div></div>`
+  return `<div class="save-set-slots"><div class="save-slot-list">${slots.map(slot => saveSlotRow(slot, attrs, isSelectedSlot(dataDir, source, slot.slot))).join('')}</div></div>`
 }
 
-function saveSlotRow(slot: SaveSlotDetails, launch = ''): string {
+function saveSlotRow(slot: SaveSlotDetails, launch = '', selected = false): string {
   const view = saveSlotView(slot)
   const kind = view.autosave ? tx('Autosave') : tx('Manual save')
   const date = saveDate(view.savedAt)
@@ -185,7 +243,7 @@ function saveSlotRow(slot: SaveSlotDetails, launch = ''): string {
   const primary = hasProgress
     ? `${view.primaryProgress}<span class="save-slot-unit">%</span>`
     : '<span class="save-slot-unknown">—</span>'
-  return `<article class="save-slot${view.autosave ? ' save-slot-autosave' : ''}" data-slot="${esc(view.slot)}" data-story-progress="${slot.storyProgress ?? ''}" data-overall-progress="${slot.overallProgress ?? ''}">
+  return `<article class="save-slot${view.autosave ? ' save-slot-autosave' : ''}${selected ? ' save-slot-selected' : ''}" data-slot="${esc(view.slot)}" data-selected="${selected}" data-story-progress="${slot.storyProgress ?? ''}" data-overall-progress="${slot.overallProgress ?? ''}">
     <div class="save-slot-meter">
       <div class="save-slot-percent">${primary}</div>
       <div class="save-slot-meter-label">${esc(primaryLabel)}</div>
@@ -194,6 +252,7 @@ function saveSlotRow(slot: SaveSlotDetails, launch = ''): string {
       <div class="save-slot-title-line">
         <h3 class="save-slot-name"><bdi>${esc(view.title)}</bdi></h3>
         <span class="save-slot-kind">${esc(kind)}</span>
+        ${selected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
       </div>
       <p class="save-slot-meta"><bdi dir="ltr">${esc(view.slot)}</bdi><span aria-hidden="true">·</span><time>${esc(date)}</time></p>
       ${hasProgress ? `<div class="save-slot-track" role="progressbar" aria-label="${esc(primaryLabel)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${view.primaryProgress}"><span style="width:${view.primaryProgress}%"></span></div>` : ''}
@@ -223,15 +282,19 @@ function renderSaves(): string {
   const inlineSourceCards = sources.some(src => src.slotDetails?.length)
   const lost = current && !current.slots ? backups?.find(b => b.readable) : undefined
   const currentLaunch = slotLaunchAttrs(dataDir, { kind: 'current' }, disabled)
-  const slotRows = (current?.slotDetails ?? []).map(slot => saveSlotRow(slot, currentLaunch)).join('')
+  const currentSource: SlotSource = { kind: 'current' }
+  const currentSelected = isSelectedSet(dataDir, currentSource)
+  const slotRows = (current?.slotDetails ?? []).map(slot => saveSlotRow(slot, currentLaunch, isSelectedSlot(dataDir, currentSource, slot.slot))).join('')
   const rows = sources.map((src, index) => {
     const older = !!(current?.newest && src.newest && src.newest < current.newest)
     const result = state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
     const attrs = `data-source="${esc(src.dataDir)}" ${destination}${disabled}`
-    return `<article class="runtime-row save-source">
+    const selected = isSelectedSet(dataDir, { kind: 'folder', dataDir: src.dataDir })
+    return `<article class="runtime-row save-source${selected ? ' save-set-selected' : ''}" data-selected="${selected}">
       <div class="runtime-info">
         <div class="runtime-title-line">
           <h3 class="runtime-title">${tx(src.label)}</h3>
+          ${selected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
         </div>
         <p class="runtime-detail">${src.slots ? esc(slotCount(src.slots)) : src.checked ? tx('No story saves yet.') : tx('Not checked: this folder is on a network or removable drive.')}</p>
         <bdi dir="ltr" class="runtime-detail save-path">${esc(src.dataDir)}</bdi>
@@ -258,11 +321,14 @@ function renderSaves(): string {
     : state.setupBusy === 'saves-restore' ? tx('Restoring saves…')
     : state.setupBusy === 'saves-launch' ? tx('Preparing the selected save slot…') : ''
   return `
-    <section class="save-current" aria-labelledby="saves-heading">
+    <section class="save-current${currentSelected ? ' save-set-selected' : ''}" data-selected="${currentSelected}" aria-labelledby="saves-heading">
       <div class="page-head">
         <div>
-          <h1 id="saves-heading" tabindex="-1">${overview?.currentError ? tx('Current saves') : !current ? tx('Loading saves…')
-            : !current.slots ? tx('No story saves yet.') : current.slots === 1 ? tx('1 save slot') : tx('{0} save slots', current.slots)}</h1>
+          <div class="save-title-line">
+            <h1 id="saves-heading" tabindex="-1">${overview?.currentError ? tx('Current saves') : !current ? tx('Loading saves…')
+              : !current.slots ? tx('No story saves yet.') : current.slots === 1 ? tx('1 save slot') : tx('{0} save slots', current.slots)}</h1>
+            ${currentSelected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
+          </div>
           ${overview?.currentError ? saveError(overview.currentError)
             : current?.slots ? `<p>${tx('Newest save {0}', saveDate(current.newest))}${current.label ? ` · <bdi>${esc(current.label)}</bdi>` : ''}</p>` : ''}
           <p class="runtime-detail" id="total-playtime" hidden></p>
@@ -287,7 +353,7 @@ function renderSaves(): string {
     <div class="page-cols${inlineSourceCards ? ' save-source-cards' : ''}">
     <section class="page-main" aria-labelledby="save-backups-heading">
       <div class="card-head"><h2 class="card-title" id="save-backups-heading">${tx('Backups')}</h2></div>
-      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')
+      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled, isSelectedSet(dataDir, { kind: 'backup', id: b.id })) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')
         : overview?.backupsError ? saveError(overview.backupsError)
         : `<p class="save-empty">${backups ? tx('No backups yet.') : tx('Loading backups…')}</p>`}
     </section>
@@ -475,6 +541,7 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
       await changeSaves(name, async () => {
         const result = await activateSaveSlot(dataDir, selectedSource, slot)
         if (dataDir !== state.config.paths.dataDir) return
+        rememberSelectedSlot(dataDir, selectedSource, slot)
         rememberBackup(dataDir, result.backupId)
         setNotice(t('Launching the selected save slot.'))
         activated = true
@@ -496,6 +563,7 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
       await changeSaves(name, async () => {
         const undo = await restoreSaves(dataDir, entry.id)
         if (dataDir !== state.config.paths.dataDir) return
+        clearSelectedSlot()
         for (const src of state.saveSources ?? []) delete state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
         setNotice(t('Saves restored.'))
         rememberBackup(dataDir, undo)

@@ -2460,4 +2460,5 @@ export default {
   "Launch with this slot?": "Uruchomić z tym slotem?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Gra zobaczy tylko ten slot fabularny. Wszystkie pozostałe są zachowane w automatycznej kopii zapasowej i można będzie wybrać je ponownie później.",
   "Progress made after launch stays in the active saves.": "Postępy uzyskane po uruchomieniu pozostają w aktywnych zapisach.",
+  "Selected": "Wybrano",
 } satisfies Record<string, string>

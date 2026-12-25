@@ -2460,4 +2460,5 @@ export default {
   "Launch with this slot?": "Iniciar com este slot?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "O jogo verá apenas este slot da história. Todos os outros ficam mantidos no backup automático e podem ser escolhidos novamente depois.",
   "Progress made after launch stays in the active saves.": "O progresso feito após o início permanece nos saves ativos.",
+  "Selected": "Selecionado",
 } satisfies Record<string, string>

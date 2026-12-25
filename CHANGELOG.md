@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Launcher / Saves: **highlight the selected slot and its save archive**.
+  After a slot starts successfully, its progress card gets an accent outline,
+  tinted background and “Selected” badge; the current-save header, the
+  matching backup row, or the matching other-save-folder row gets the same
+  accent marker. The choice is stored by the launcher across restarts and
+  matched by archive plus slot, so the same SARC number in another archive is
+  not highlighted. A selected backup is reopened automatically to keep its
+  slot card visible; restoring a whole backup clears the old slot marker.
 - Launcher / Saves: **show the individual slots of every legacy save folder**.
   Windows discovery now checks each folder directly under Local AppData for
   the game's `data\7952987A\saves` tree, instead of recognising only a short

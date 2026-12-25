@@ -2623,4 +2623,5 @@ export default {
   "Launch with this slot?": "このスロットで起動しますか？",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "ゲームからはこのストーリースロットだけが見えるようになります。ほかのスロットはすべて自動バックアップに残り、後から選び直せます。",
   "Progress made after launch stays in the active saves.": "起動後に進めた内容は現在のセーブデータに保存されます。",
+  "Selected": "選択中",
 } satisfies Record<string, string>

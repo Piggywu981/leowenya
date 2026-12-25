@@ -2460,4 +2460,5 @@ export default {
   "Launch with this slot?": "هل تريد البدء بهذه الفتحة؟",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "ستُظهر اللعبة فتحة القصة هذه فقط. تُحفظ جميع الفتحات الأخرى في النسخة الاحتياطية التلقائية ويمكن اختيارها مجددًا لاحقًا.",
   "Progress made after launch stays in the active saves.": "يبقى التقدم الذي تحرزه بعد التشغيل في ملفات الحفظ النشطة.",
+  "Selected": "محدد",
 } satisfies Record<string, string>

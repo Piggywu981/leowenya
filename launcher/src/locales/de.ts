@@ -2460,4 +2460,5 @@ export default {
   "Launch with this slot?": "Mit diesem Spielstand starten?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Das Spiel sieht nur diesen Story-Spielstand. Alle anderen Spielstände bleiben im automatischen Backup und können später wieder gewählt werden.",
   "Progress made after launch stays in the active saves.": "Nach dem Start erzielter Fortschritt bleibt in den aktiven Spielständen.",
+  "Selected": "Ausgewählt",
 } satisfies Record<string, string>

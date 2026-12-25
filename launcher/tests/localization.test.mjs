@@ -1157,8 +1157,8 @@ test('GPU removal preserves the verified reason and reserves memory advice for V
 
 test('save import results and option changes render localized, escaped labels', async () => {
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) &&
-    ['renderSaves', 'otherProfiles', 'saveSlotRow', 'saveDate', 'slotCount', 'isBusyProcess', 'saveChangesBlocked', 'setLaunchOptionValue', 'launchChoiceLabel', 'slotSetKey', 'slotLaunchAttrs', 'slotCards', 'expandedSlots'].includes(node.name?.text))
-  const source = 'const slotSets = new Map(), openSlotSets = new Set()\n' + functions.map(node => node.getText().replace(/^export /, '')).join('\n') + '\n;({ renderSaves, setLaunchOptionValue })'
+    ['renderSaves', 'otherProfiles', 'saveSlotRow', 'saveDate', 'slotCount', 'isBusyProcess', 'saveChangesBlocked', 'setLaunchOptionValue', 'launchChoiceLabel', 'slotSetKey', 'slotLaunchAttrs', 'slotCards', 'expandedSlots', 'normalSavePath', 'selectedSlotRecord', 'isSelectedSet', 'isSelectedSlot'].includes(node.name?.text))
+  const source = 'const SELECTED_SLOT_KEY = "leowenya-selected-save-slot"\nconst slotSets = new Map(), openSlotSets = new Set()\n' + functions.map(node => node.getText().replace(/^export /, '')).join('\n') + '\n;({ renderSaves, setLaunchOptionValue })'
   const path = 'F:/Old & new'
   const setupResults = {}
   const config = { paths: { dataDir: 'F:/Current' }, launch: {} }

@@ -2672,4 +2672,5 @@ export default {
   "Launch with this slot?": "이 슬롯으로 시작할까요?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "게임에는 이 스토리 슬롯 하나만 표시됩니다. 다른 모든 슬롯은 자동 백업에 보관되며 나중에 다시 선택할 수 있습니다.",
   "Progress made after launch stays in the active saves.": "실행 후 진행한 내용은 현재 세이브에 저장됩니다.",
+  "Selected": "선택됨",
 } satisfies Record<string, string>

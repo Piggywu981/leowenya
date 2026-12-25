@@ -3,6 +3,42 @@
   background: var(--raise);
   border-radius: var(--radius-md);
 }
+.save-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.save-selected-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-fg, #111);
+  font: 700 10.5px/1.45 var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.saves-page .save-current.save-set-selected {
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raise));
+  box-shadow: inset 3px 0 0 var(--accent), 0 8px 24px -18px var(--accent);
+}
+.saves-page .runtime-row.save-set-selected {
+  padding-inline: 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.save-slot.save-slot-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--raise));
+  box-shadow: 0 0 0 1px var(--accent), 0 10px 26px -18px var(--accent);
+}
+.save-slot.save-slot-selected .save-slot-meter {
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+}
+.save-slot.save-slot-selected .save-slot-track > span {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 68%, white));
+}
 .saves-page #saves-heading.save-current { padding-block: 16px; }
 .saves-page .runtime-row { padding-block: 13px; }
 .saves-page .page-cols.save-source-cards { grid-template-columns: minmax(0, 1fr); gap: 16px; }

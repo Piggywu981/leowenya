@@ -2671,4 +2671,5 @@ export default {
   "Launch with this slot?": "用这个存档槽启动？",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "游戏将只能看到这一个剧情存档槽。其他所有存档槽都保存在自动备份中，之后仍可重新选择。",
   "Progress made after launch stays in the active saves.": "启动后产生的新进度会保存在当前存档中。",
+  "Selected": "已选中",
 } satisfies Record<string, string>

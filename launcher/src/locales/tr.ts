@@ -2460,4 +2460,5 @@ export default {
   "Launch with this slot?": "Bu yuva ile başlatılsın mı?",
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Oyun yalnızca bu hikâye yuvasını görecek. Diğer tüm yuvalar otomatik yedekte tutulur ve daha sonra yeniden seçilebilir.",
   "Progress made after launch stays in the active saves.": "Başlattıktan sonra kaydedilen ilerleme etkin kayıtlarda kalır.",
+  "Selected": "Seçildi",
 } satisfies Record<string, string>
