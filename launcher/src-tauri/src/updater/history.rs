@@ -151,7 +151,7 @@ fn eligible_for(source: Source, releases: Vec<GitHubRelease>, current: &str) -> 
 fn list(source: Source) -> Result<Vec<UpdateInfo>> {
     let suffix = match source {
         Source::GitHub => "?per_page=100",
-        Source::Vodka | Source::Mirror => "?limit=100",
+    Source::Gitea | Source::Mirror => "?limit=100",
     };
     Ok(eligible(source, fetch(source, suffix)?))
 }
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn first_party_release_requires_exact_first_party_assets() {
-        let source = Source::Vodka;
+    let source = Source::Gitea;
         let tag = "v0.9.0";
         let release = info(source, fixture(source, tag), Some(tag)).unwrap();
         assert_eq!(release.source, "git.leowenya.build");
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn empty_history_falls_through_and_is_distinct_from_network_failure() {
         let entries = previous_releases_with(|source| match source {
-            Source::Vodka => Ok(Vec::new()),
+        Source::Gitea => Ok(Vec::new()),
             Source::GitHub => bail!("HTTP 451"),
             Source::Mirror => Ok(vec![info(source, fixture(source, "v0.5.0"), None)?]),
         }).unwrap();
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     #[ignore = "Live read-only request to all release hosts"]
     fn official_history_and_mirror_tags_are_usable() {
-        for source in [Source::Vodka, Source::GitHub, Source::Mirror] {
+    for source in [Source::Gitea, Source::GitHub, Source::Mirror] {
             let history = list(source).unwrap();
             let first = history.first().expect("no eligible versions");
             let tag = format!("v{}", first.latest_version);

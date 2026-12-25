@@ -42,7 +42,7 @@ pub(crate) fn installed_build_id(path: &Path) -> Option<String> {
 /// Trusted metadata sources in preference order. The CDN only serves ZIPs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    Vodka,
+    Gitea,
     GitHub,
     Mirror,
 }
@@ -50,7 +50,7 @@ pub enum Source {
 impl Source {
     fn name(self) -> &'static str {
         match self {
-            Source::Vodka => "git.leowenya.build",
+            Source::Gitea => "git.leowenya.build",
             Source::GitHub => "GitHub",
             Source::Mirror => "git.gtahub.st",
         }
@@ -58,7 +58,7 @@ impl Source {
 
     fn api(self) -> &'static str {
         match self {
-            Source::Vodka => "https://git.leowenya.build/api/v1/repos/skuza/leowenya/releases",
+            Source::Gitea => "https://git.leowenya.build/api/v1/repos/skuza/leowenya/releases",
             Source::GitHub => "https://api.github.com/repos/Piggywu981/leowenya/releases",
             Source::Mirror => "https://git.gtahub.st/api/v1/repos/Piggywu981/leowenya/releases",
         }
@@ -66,7 +66,7 @@ impl Source {
 
     fn page(self) -> String {
         match self {
-            Source::Vodka => "https://git.leowenya.build/skuza/leowenya/releases".to_owned(),
+            Source::Gitea => "https://git.leowenya.build/skuza/leowenya/releases".to_owned(),
             Source::GitHub => format!("https://github.com/{REPO}/releases"),
             Source::Mirror => "https://git.gtahub.st/Piggywu981/leowenya/releases".to_owned(),
         }
@@ -279,7 +279,7 @@ fn release_source(url: &Url) -> Option<Source> {
         | "objects.githubusercontent.com"
         | "release-assets.githubusercontent.com"
         | "uploads.github.com" => Some(Source::GitHub),
-        "git.leowenya.build" => Some(Source::Vodka),
+                    "git.leowenya.build" => Some(Source::Gitea),
         "git.gtahub.st" => Some(Source::Mirror),
         _ => None,
     }
@@ -333,7 +333,7 @@ fn allowed_redirect(previous: &[Url], next: &Url) -> bool {
         && let Some(tag) = next.path_segments().and_then(|mut parts| parts.next())
         && cdn_zip(tag).as_deref() == Some(next.as_str())
     {
-        return original.as_str() == format!("{}/download/{tag}/{ASSET_NAME}", Source::Vodka.page());
+            return original.as_str() == format!("{}/download/{tag}/{ASSET_NAME}", Source::Gitea.page());
     }
     let ([original], Some((tag, name))) = (previous, mirror_attachment(next)) else {
         return false;
@@ -490,7 +490,7 @@ fn download_verified_zip(
         .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
 
     // Both attempts must verify the complete ZIP against the same release.
-    let cdn = if info.source == Source::Vodka.name() {
+        let cdn = if info.source == Source::Gitea.name() {
         cdn_zip(&format!("v{}", info.latest_version))
     } else {
         None
@@ -929,7 +929,7 @@ fn download_with_resolver<T>(
 ) -> Result<(UpdateInfo, T)> {
     match download(&info) {
         Ok(package) => Ok((info, package)),
-        Err(primary) if info.source == Source::Vodka.name() => {
+            Err(primary) if info.source == Source::Gitea.name() => {
             let tag = format!("v{}", info.latest_version);
             let mut failures = vec![format!("{}: {primary:#}", info.source)];
             for source in [Source::GitHub, Source::Mirror] {
@@ -1048,7 +1048,7 @@ mod tests {
     #[test]
     fn cdn_is_terminal_and_bound_to_the_same_first_party_zip() {
         let tag = "v0.9.0";
-        let zip = url(&format!("{}/download/{tag}/{ASSET_NAME}", Source::Vodka.page()));
+        let zip = url(&format!("{}/download/{tag}/{ASSET_NAME}", Source::Gitea.page()));
         let target = url(&cdn_zip(tag).unwrap());
         assert!(!allowed_update_url(target.as_str()));
         assert!(allowed_redirect(std::slice::from_ref(&zip), &target));
@@ -1062,7 +1062,7 @@ mod tests {
             assert!(!allowed_redirect(std::slice::from_ref(&zip), &url(&wrong)));
         }
         assert!(cdn_zip("v0.9.0/../foo").is_none());
-        assert!(!allowed_redirect(&[url(Source::Vodka.api())], &target));
+        assert!(!allowed_redirect(&[url(Source::Gitea.api())], &target));
         assert!(!allowed_redirect(&[url(&format!("{}/download/{tag}/{ASSET_NAME}", Source::Mirror.page()))], &target));
     }
 
@@ -1090,7 +1090,7 @@ mod tests {
     fn first_party_download_uses_the_same_tag_and_retains_all_failures() {
         for fail_mirror in [false, true] {
             let mut attempts = Vec::new();
-            let first = UpdateInfo { source: Source::Vodka.name().into(), ..mirror_release() };
+        let first = UpdateInfo { source: Source::Gitea.name().into(), ..mirror_release() };
             let result = download_with_resolver(first, |info| {
                 attempts.push(info.source.clone());
                 ensure!(info.source == Source::Mirror.name(), "primary timed out");
@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn reject_noncanonical_first_party_hosts_and_zip_paths() {
-        let original = url(&format!("{}/download/v0.9.0/{ASSET_NAME}", Source::Vodka.page()));
+        let original = url(&format!("{}/download/v0.9.0/{ASSET_NAME}", Source::Gitea.page()));
         for host in ["git.leowenya.build", "download.leowenya.build"] {
             for base in [
                 format!("http://{host}"),

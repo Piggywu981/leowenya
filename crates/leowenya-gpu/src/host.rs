@@ -3838,7 +3838,7 @@ fn removal_text(mut text: String, data: &str, notes: &str, reason: &str) -> (Str
 
 /// The reason given where the device was still there and the layer removed
 /// it ([`Host::remove_device`]).
-const REMOVED_HERE: &str = "by VODKA after this wait, to read what the card was doing (0x887A0005)";
+const REMOVED_HERE: &str = "by LEOWENYA after this wait, to read what the card was doing (0x887A0005)";
 
 /// Writes the report and ends the run, on the one thread that does
 /// ([`ending::claim`]). What a stop of the driver or of the log could cost
@@ -22937,7 +22937,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | VODKA {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
+        let text = format!(" | LEOWENYA {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame");
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,
@@ -25682,7 +25682,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("VODKA"),
+        w!("LEOWENYA"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             x,
             y,

@@ -327,7 +327,7 @@ mod tests {
     // without writing anything.
     #[test]
     fn native_reads_report_absent_values_and_list_volumes() {
-        assert_eq!(read_raw(MEMORY_KEY, w!("VodkaValueThatDoesNotExist")), Ok(RawValue::Absent));
+        assert_eq!(read_raw(MEMORY_KEY, w!("LeowenyaValueThatDoesNotExist")), Ok(RawValue::Absent));
         assert_eq!(read_raw(w!(r"SOFTWARE\Leowenya\NoSuchKeyForTests"), PAGING_FILES), Ok(RawValue::Absent));
         let volumes = volumes();
         assert!(volumes.iter().all(|v| v.letter.is_ascii_uppercase()));

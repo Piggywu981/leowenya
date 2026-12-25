@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.6-beta.2 - 2026-12-25
+
+> **Beta 2 test build.** Completes the Leowenya product branding and includes
+> everything from Beta 1. The stable update channel remains on v0.2.5.
+
+- **Leowenya branding throughout the running game and overlays.** The F9
+  performance HUD header and the game window title now say `LEOWENYA`; the
+  F10 settings footer says `LEOWENYA <version>`. The input window class,
+  CLI help, ultrawide options header, shader-replacement diagnostics and
+  legacy save-folder display label no longer present the old product name.
+  Historical fork credits, upstream issue references and compatibility
+  detection paths remain intact for attribution and save discovery.
+
 ## 0.2.6-beta.1 - 2026-12-25
 
 > **Beta 1 test build.** This is the first published test build of the

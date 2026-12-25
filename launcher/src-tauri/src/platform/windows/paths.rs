@@ -112,7 +112,7 @@ fn appdata_label(name: &str) -> String {
         "leowenya" => "Leowenya",
         "larp" => "LARP",
         "victory" => "Victory",
-        "vodka" => "Vodka",
+        "vodka" => "Leowenya legacy",
         _ => name,
     };
     format!("{display} (AppData)")
@@ -226,7 +226,7 @@ mod save_candidate_tests {
             ("Victory/data".to_owned(), "Victory (AppData)"),
             ("larp/data".to_owned(), "LARP (AppData)"),
             ("CustomFork/data".to_owned(), "CustomFork (AppData)"),
-            ("Vodka/data".to_owned(), "Vodka (AppData)"),
+            ("Vodka/data".to_owned(), "Leowenya legacy (AppData)"),
         ]);
         assert_eq!(roots, expected);
         assert_eq!(found.len(), 5, "own root is not listed twice by casing");

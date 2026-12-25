@@ -3710,7 +3710,7 @@ fn create_menu_child(hwnd: HWND) -> HWND {
             cbSize: size_of::<wm::WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(menu_proc),
             hInstance: GetModuleHandleW(std::ptr::null()),
-            lpszClassName: w!("VodkaSettingsInput"),
+        lpszClassName: w!("LeowenyaSettingsInput"),
             ..Default::default()
         };
         static REGISTERED: OnceLock<bool> = OnceLock::new();
