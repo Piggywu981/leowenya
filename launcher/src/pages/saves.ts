@@ -519,7 +519,11 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
     if (saveChangesBlocked()) return
     if (name === 'saves-launch' && selectedSource && slot) {
       const key = slotSetKey(dataDir, selectedSource)
-      const details = selectedSource.kind === 'current' ? snapshot?.current?.slotDetails : slotSets.get(key)?.slots
+      const details = selectedSource.kind === 'current'
+        ? snapshot?.current?.slotDetails
+        : selectedSource.kind === 'folder'
+          ? state.saveSources?.find(src => src.dataDir === selectedSource.dataDir)?.slotDetails ?? slotSets.get(key)?.slots
+          : slotSets.get(key)?.slots
       const chosen = details?.find(item => item.slot === slot)
       if (!chosen) return false
       const origin = selectedSource.kind === 'backup' && entry

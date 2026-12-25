@@ -501,6 +501,37 @@ test('discovered AppData folders show every story slot immediately as launchable
   assert.equal(s.requests.filter(item => item.command === 'list_save_slots').length, 0)
 })
 
+test('an inline Victory slot starts without opening or switching to its folder first', async () => {
+  const s = fixture()
+  const victory = {
+    ...automatic, dataDir: 'C:\\Users\\Player\\AppData\\Local\\victory\\data', label: 'Victory (AppData)', slots: 1, newest: 95,
+    slotDetails: [{ slot: 'SARC0015', savedAt: 95, nodeName: '序幕', autosave: true, storyProgress: 2, overallProgress: 1 }],
+  }
+  s.saveSources = [victory]
+  s.renderPane()
+  const button = {
+    dataset: {
+      action: 'saves-launch', destination: 'A', slot: 'SARC0015', slotSource: 'folder', source: victory.dataDir,
+    },
+  }
+  const done = s.runAction('saves-launch', button)
+  await tick()
+  assert.equal(s.confirmedSlot?.[0]?.nodeName, '序幕', 'the inline card must be found and confirmed')
+  const activation = s.requests.at(-1)
+  assert.equal(activation.command, 'activate_save_slot', 'clicking the inline card must not be a silent no-op')
+  assert.deepEqual(JSON.parse(JSON.stringify(activation.args)), {
+    dataDir: 'A', source: { kind: 'folder', dataDir: victory.dataDir }, slot: 'SARC0015',
+  })
+  activation.resolve({ backupId: 'before-victory', slot: 'SARC0015' })
+  await tick()
+  await done
+  assert.equal(s.launched, 'play')
+  const selected = JSON.parse(s.localStorage.getItem('leowenya-selected-save-slot'))
+  assert.equal(selected.source.kind, 'folder')
+  assert.equal(selected.source.dataDir, victory.dataDir)
+  assert.equal(selected.slot, 'SARC0015')
+})
+
 test('launching a chosen slot confirms first, backs up through IPC, and only then starts the game', async () => {
   for (const reason of ['cancel', 'error']) {
     const s = fixture()

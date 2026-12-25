@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Launcher / Saves: **fix inline legacy-folder slot buttons doing nothing**.
+  After slot cards became directly visible for Victory, LARP and other
+  discovered folders, the click handler still looked them up only in the
+  separate on-demand backup/slot cache. Inline cards now resolve their slot
+  details from the discovered source itself, so clicking “Launch with this
+  slot” opens the confirmation and completes the same backup/activation/Play
+  flow without first choosing or switching to that folder.
 - Launcher / Saves: **highlight only the selected slot card**. After a slot
   is chosen successfully, that one progress card gets an accent outline,
   tinted background and “Selected” badge. Archive headers, backup rows and
