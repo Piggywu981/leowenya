@@ -2462,4 +2462,12 @@ export default {
   "Progress made after launch stays in the active saves.": "يبقى التقدم الذي تحرزه بعد التشغيل في ملفات الحفظ النشطة.",
   "Selected": "محدد",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "في هذا التشغيل ستُظهر اللعبة فتحة القصة هذه فقط. تبقى جميع الفتحات الأخرى في ملفات الحفظ النشطة ويمكن اختيارها مباشرةً، كما تُحفظ نسخة احتياطية تلقائية كاملة.",
+  "Export saves": "تصدير الحفظات",
+  "Import save bundle": "استيراد حزمة الحفظات",
+  "Exporting saves…": "جارٍ تصدير الحفظات…",
+  "Importing save bundle…": "جارٍ استيراد حزمة الحفظات…",
+  "Export saves for another device": "تصدير الحفظات إلى جهاز آخر",
+  "Leowenya save bundle": "حزمة حفظات Leowenya",
+  "Exported {0} saves to {1}.": "تم تصدير {0} حفظات إلى {1}.",
+  "Imported {0} save slots from the bundle.": "تم استيراد {0} فتحة حفظ من الحزمة.",
 } satisfies Record<string, string>

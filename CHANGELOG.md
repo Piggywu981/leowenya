@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Launcher / Saves: **one-file export and import for moving saves between
+  devices**. “Export saves” writes every file in the active save tree to one
+  `.leosave` bundle through the native Save dialog; “Import save bundle”
+  opens the native file picker on the other device, validates the bundle,
+  shows the usual comparison/confirmation, backs up the complete
+  destination tree, and merges the incoming slots. Slots only on the
+  destination are kept; matching slot ids from the bundle replace their
+  destination copy. The source device is never modified. Bundles are bounded
+  ZIP archives with a versioned manifest and SHA-256 per file plus a
+  whole-archive digest checked again at import; traversal/reserved paths,
+  undeclared files, duplicate paths, truncated data and oversized expansion
+  are rejected before any active save is touched. A destination change after
+  preview or a swapped archive requires reviewing the import again. Existing
+  manual/automatic backups remain available and the old launch-slot hint is
+  cleared after import. Available in all 14 launcher languages.
 - Runtime / Saves: **allow autosave while launching a chosen slot**. The
   first launch-slot filter refused writes to hidden sibling containers,
   including the title's fixed autosave slot, so a manual-slot launch showed

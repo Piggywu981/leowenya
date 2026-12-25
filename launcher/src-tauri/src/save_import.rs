@@ -28,6 +28,7 @@ use save_layout::linked;
 use serde::{Deserialize, Serialize};
 
 mod backup;
+mod bundle;
 pub(crate) mod commands;
 pub(crate) use backup::before_update;
 
@@ -38,6 +39,7 @@ const NOT_EMPTY: &str = "The data folder in use already has saves. Nothing was i
 enum Reason {
     Manual,
     Import(String),
+    Bundle(String),
     Restore,
     Update(String),
     Slot,
@@ -47,7 +49,7 @@ impl Reason {
     fn description(&self) -> String {
         match self {
             Self::Manual => "Manual backup".into(),
-            Self::Import(source) => format!("Before import from {source}"),
+            Self::Import(source) | Self::Bundle(source) => format!("Before import from {source}"),
             Self::Restore => "Before restore".into(),
             Self::Update(version) => format!("Before update to v{version}"),
             Self::Slot => "Before launching a save slot".into(),
@@ -56,7 +58,7 @@ impl Reason {
 
     fn collision(&self) -> &'static str {
         match self {
-            Self::Import(_) => "Backup already exists. Please retry the import.",
+            Self::Import(_) | Self::Bundle(_) => "Backup already exists. Please retry the import.",
             _ => "Backup already exists. Please retry.",
         }
     }
@@ -879,6 +881,9 @@ pub struct ImportPreview {
     replaced_slots: Vec<Slot>,
     incoming_revisions: Vec<SlotRevision>,
     current_revisions: Vec<SlotRevision>,
+    /// Set only for a portable save bundle. The import re-hashes the chosen
+    /// file so a bundle swapped after confirmation is rejected.
+    archive_sha256: Option<String>,
 }
 
 fn comparison(
@@ -902,6 +907,7 @@ fn comparison(
             .collect(),
         incoming_revisions: revisions(incoming)?,
         current_revisions: revisions(current)?,
+        archive_sha256: None,
     })
 }
 

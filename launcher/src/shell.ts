@@ -985,6 +985,8 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'saves-restore':
     case 'saves-open':
     case 'saves-browse':
+    case 'saves-export':
+    case 'saves-import-bundle':
     case 'saves-import':
     case 'saves-use':
       await runSaveAction(name, triggerBtn)

@@ -2625,4 +2625,12 @@ export default {
   "Progress made after launch stays in the active saves.": "起動後に進めた内容は現在のセーブデータに保存されます。",
   "Selected": "選択中",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "今回の起動では、ゲームにはこのストーリースロットだけが見えます。ほかのスロットはすべて現在のセーブデータに残り、直接選び直せます。完全な自動バックアップも保持されます。",
+  "Export saves": "セーブをエクスポート",
+  "Import save bundle": "セーブバンドルをインポート",
+  "Exporting saves…": "セーブをエクスポート中…",
+  "Importing save bundle…": "セーブバンドルをインポート中…",
+  "Export saves for another device": "別のデバイスへセーブをエクスポート",
+  "Leowenya save bundle": "Leowenya セーブバンドル",
+  "Exported {0} saves to {1}.": "{0} 件のセーブを {1} にエクスポートしました。",
+  "Imported {0} save slots from the bundle.": "バンドルから {0} 件のセーブスロットをインポートしました。",
 } satisfies Record<string, string>

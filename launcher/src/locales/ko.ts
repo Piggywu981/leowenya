@@ -2674,4 +2674,12 @@ export default {
   "Progress made after launch stays in the active saves.": "실행 후 진행한 내용은 현재 세이브에 저장됩니다.",
   "Selected": "선택됨",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "이번 실행에서는 게임에 이 스토리 슬롯만 표시됩니다. 다른 모든 슬롯은 현재 세이브에 그대로 남아 있어 직접 선택할 수 있으며, 전체 자동 백업도 함께 보관됩니다.",
+  "Export saves": "저장 내보내기",
+  "Import save bundle": "저장 번들 가져오기",
+  "Exporting saves…": "저장 내보내는 중…",
+  "Importing save bundle…": "저장 번들 가져오는 중…",
+  "Export saves for another device": "다른 기기로 저장 내보내기",
+  "Leowenya save bundle": "Leowenya 저장 번들",
+  "Exported {0} saves to {1}.": "{0}개의 저장을 {1}(으)로 내보냈습니다.",
+  "Imported {0} save slots from the bundle.": "번들에서 저장 슬롯 {0}개를 가져왔습니다.",
 } satisfies Record<string, string>

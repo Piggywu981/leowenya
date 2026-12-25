@@ -1,7 +1,7 @@
 import {
-  activateSaveSlot, backupSaves, checkSaveFolder, currentSaves, findSaves, importSaves, listSaveBackups,
-  listSaveSlots, openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup,
-  type SaveSlotDetails, type SlotSource,
+  activateSaveSlot, backupSaves, checkSaveFolder, currentSaves, exportSaveBundle, findSaves, importSaveBundle, importSaves,
+  listSaveBackups, listSaveSlots, openSavesFolder, previewSaveBundle, previewSaveImport, restoreSaves,
+  type ImportResult, type SaveBackup, type SaveSlotDetails, type SlotSource,
 } from '../api/saves'
 import { backendText } from '../backend-text'
 import { icons } from '../controls'
@@ -14,7 +14,7 @@ import type { SaveSource } from '../types'
 import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import { confirmSaveImport, confirmSaveRestore, confirmSaveSlotLaunch, confirmUseFolder, saveDate, slotCount } from './saves/confirm'
 import './saves.css'
 
@@ -313,6 +313,8 @@ function renderSaves(): string {
     : state.setupBusy === 'saves-import' ? tx('Importing saves…')
     : state.setupBusy === 'saves-backup' ? tx('Backing up saves…')
     : state.setupBusy === 'saves-restore' ? tx('Restoring saves…')
+    : state.setupBusy === 'saves-export' ? tx('Exporting saves…')
+    : state.setupBusy === 'saves-bundle-import' ? tx('Importing save bundle…')
     : state.setupBusy === 'saves-launch' ? tx('Preparing the selected save slot…') : ''
   return `
     <section class="save-current" aria-labelledby="saves-heading">
@@ -327,6 +329,8 @@ function renderSaves(): string {
         </div>
         <div class="runtime-actions">
           <button type="button" class="btn ghost" data-action="saves-open" ${destination} title="${esc(current?.path || dataDir)}">${icons.folder}<span>${tx('Open folder')}</span></button>
+          <button type="button" class="btn" id="saves-export" data-action="saves-export" ${destination}${current?.slots || current?.otherProfiles ? disabled : ' disabled'}>${tx('Export saves')}</button>
+          <button type="button" class="btn" id="saves-import-bundle" data-action="saves-import-bundle" ${destination}${disabled}>${tx('Import save bundle')}</button>
           <button type="button" class="btn" id="saves-backup" data-action="saves-backup" ${destination}${current?.slots || current?.otherProfiles ? disabled : ' disabled'}>${tx('Back up now')}</button>
         </div>
       </div>
@@ -395,8 +399,13 @@ const savesPage: Page = {
     for (const button of document.querySelectorAll<HTMLButtonElement>('.saves-page [data-action="saves-launch"], .saves-page [data-action="saves-slots"]')) {
       button.disabled = saveChangesBlocked()
     }
-    const backup = el<HTMLButtonElement>('saves-backup')
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.saves-page [data-action="saves-export"], .saves-page [data-action="saves-import-bundle"]')) {
+      button.disabled = saveChangesBlocked()
+    }
+    const exportButton = el<HTMLButtonElement>('saves-export')
     const current = state.saveOverview?.current
+    if (exportButton) exportButton.disabled = saveChangesBlocked() || !(current?.slots || current?.otherProfiles)
+    const backup = el<HTMLButtonElement>('saves-backup')
     if (backup) backup.disabled = saveChangesBlocked() || !(current?.slots || current?.otherProfiles)
   },
 }
@@ -546,6 +555,53 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
     if (name === 'saves-import' || name === 'saves-use') {
       const src = state.saveSources?.find(s => s.dataDir === source)
       if (src) await (name === 'saves-use' ? useSaveSource(src) : importSaveSource(src))
+    } else if (name === 'saves-export') {
+      const now = new Date()
+      const two = (value: number) => String(value).padStart(2, '0')
+      const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`
+      const path = await save({
+        title: t('Export saves for another device'),
+        defaultPath: `Leowenya-saves-${stamp}.leosave`,
+        filters: [{ name: t('Leowenya save bundle'), extensions: ['leosave'] }],
+      })
+      if (typeof path !== 'string' || saveChangesBlocked() || dataDir !== state.config.paths.dataDir) return false
+      await changeSaves(name, async () => {
+        const result = await exportSaveBundle(dataDir, path)
+        if (dataDir !== state.config.paths.dataDir) return
+        setNotice(t('Exported {0} saves to {1}.', result.slots, result.path))
+      })
+      return true
+    } else if (name === 'saves-import-bundle') {
+      const chosen = await open({
+        title: t('Import save bundle'),
+        multiple: false,
+        directory: false,
+        filters: [{ name: t('Leowenya save bundle'), extensions: ['leosave'] }],
+      })
+      if (typeof chosen !== 'string' || saveChangesBlocked() || dataDir !== state.config.paths.dataDir) return false
+      const tab = state.tab
+      const active = () => state.config.paths.dataDir === dataDir && state.tab === tab
+      try {
+        await changeSaves('saves-bundle-preview', async () => {
+          const preview = await previewSaveBundle(dataDir, chosen)
+          if (!active() || !await confirmSaveImport(preview)) return
+          if (!active() || isBusyProcess() || state.updateInstalling || state.runtimeBusy) return
+          state.setupBusy = 'saves-bundle-import'
+          redrawSaves()
+          const result = await importSaveBundle(preview)
+          if (dataDir !== state.config.paths.dataDir) return
+          clearSelectedSlot()
+          setNotice(t('Imported {0} save slots from the bundle.', result.slots))
+          rememberBackup(dataDir, result.backupId)
+        })
+        return true
+      } catch (error) {
+        if (dataDir === state.config.paths.dataDir) {
+          setNotice(error, true)
+          redrawSaves()
+        }
+        return false
+      }
     } else if (name === 'saves-backup') {
       await changeSaves(name, async () => {
         await backupSaves(dataDir)

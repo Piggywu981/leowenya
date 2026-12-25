@@ -2462,4 +2462,12 @@ export default {
   "Progress made after launch stays in the active saves.": "Başlattıktan sonra kaydedilen ilerleme etkin kayıtlarda kalır.",
   "Selected": "Seçildi",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "Bu başlatmada oyun yalnızca bu hikâye yuvasını görür. Diğer tüm yuvalar etkin kayıtlarda kalır ve doğrudan seçilebilir; ayrıca eksiksiz bir otomatik yedek tutulur.",
+  "Export saves": "Kayıtları dışa aktar",
+  "Import save bundle": "Kayıt paketini içe aktar",
+  "Exporting saves…": "Kayıtlar dışa aktarılıyor…",
+  "Importing save bundle…": "Kayıt paketi içe aktarılıyor…",
+  "Export saves for another device": "Kayıtları başka bir cihaza dışa aktar",
+  "Leowenya save bundle": "Leowenya kayıt paketi",
+  "Exported {0} saves to {1}.": "{0} kayıt şuraya dışa aktarıldı: {1}.",
+  "Imported {0} save slots from the bundle.": "Paketten {0} kayıt yuvası içe aktarıldı.",
 } satisfies Record<string, string>

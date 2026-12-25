@@ -2529,4 +2529,12 @@ export default {
   "Progress made after launch stays in the active saves.": "Tiến độ sau khi khởi chạy được lưu trong các tệp lưu hiện hành.",
   "Selected": "Đã chọn",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "Trong lần khởi chạy này, trò chơi chỉ thấy ô lưu cốt truyện này. Mọi ô lưu khác vẫn ở trong tệp lưu hiện hành và có thể được chọn trực tiếp; đồng thời vẫn giữ một bản sao lưu tự động đầy đủ.",
+  "Export saves": "Xuất bản lưu",
+  "Import save bundle": "Nhập gói bản lưu",
+  "Exporting saves…": "Đang xuất bản lưu…",
+  "Importing save bundle…": "Đang nhập gói bản lưu…",
+  "Export saves for another device": "Xuất bản lưu sang thiết bị khác",
+  "Leowenya save bundle": "Gói bản lưu Leowenya",
+  "Exported {0} saves to {1}.": "Đã xuất {0} bản lưu đến {1}.",
+  "Imported {0} save slots from the bundle.": "Đã nhập {0} ô lưu từ gói.",
 } satisfies Record<string, string>

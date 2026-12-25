@@ -73,6 +73,14 @@ export interface ImportResult {
   message: string
 }
 
+export interface ExportedSaveBundle {
+  path: string
+  bytes: number
+  files: number
+  slots: number
+  createdAt: number
+}
+
 export const currentSaves = (dataDir: string) =>
   invoke<CurrentSaves>('current_saves', { dataDir })
 
@@ -101,6 +109,18 @@ export const previewSaveImport = (dataDir: string, source: string) =>
 /** Pass the confirmed preview unchanged. A changed comparison requires another review. */
 export const importSaves = (preview: ImportPreview, label: string | null = null) =>
   invoke<ImportResult>('import_save_slots', { preview, label })
+
+/** One portable, checksummed file containing every active save-tree file. */
+export const exportSaveBundle = (dataDir: string, path: string) =>
+  invoke<ExportedSaveBundle>('export_save_bundle', { dataDir, path })
+
+/** Read-only validation of a chosen .leosave file, with the normal import comparison. */
+export const previewSaveBundle = (dataDir: string, path: string) =>
+  invoke<ImportPreview>('preview_save_bundle', { dataDir, path })
+
+/** Import a confirmed bundle, backing up the destination and retaining unrelated slots. */
+export const importSaveBundle = (preview: ImportPreview) =>
+  invoke<ImportResult>('import_save_bundle', { preview })
 
 export const backupSaves = (dataDir: string) =>
   invoke<SaveBackup>('backup_saves', { dataDir })

@@ -2712,4 +2712,12 @@ export default {
   "Progress made after launch stays in the active saves.": "啟動後產生的新進度會保存在目前存檔中。",
   "Selected": "已選取",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "本次啟動時，遊戲只會看到這一個劇情存檔槽。其他所有存檔槽仍保留在目前存檔中，可以直接選擇；同時也會保留一份完整的自動備份。",
+  "Export saves": "匯出存檔",
+  "Import save bundle": "匯入存檔包",
+  "Exporting saves…": "正在匯出存檔…",
+  "Importing save bundle…": "正在匯入存檔包…",
+  "Export saves for another device": "將存檔匯出到另一台裝置",
+  "Leowenya save bundle": "Leowenya 存檔包",
+  "Exported {0} saves to {1}.": "已將 {0} 個存檔匯出至 {1}。",
+  "Imported {0} save slots from the bundle.": "已從存檔包匯入 {0} 個存檔槽。",
 } satisfies Record<string, string>

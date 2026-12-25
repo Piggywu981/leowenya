@@ -2462,4 +2462,12 @@ export default {
   "Progress made after launch stays in the active saves.": "I progressi fatti dopo l’avvio restano nei salvataggi attivi.",
   "Selected": "Selezionato",
   "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "In questa partita il gioco vedrà solo questo slot della storia. Tutti gli altri restano nei salvataggi attivi e possono essere scelti direttamente; viene inoltre conservato un backup automatico completo.",
+  "Export saves": "Esporta salvataggi",
+  "Import save bundle": "Importa pacchetto di salvataggi",
+  "Exporting saves…": "Esportazione dei salvataggi…",
+  "Importing save bundle…": "Importazione del pacchetto di salvataggi…",
+  "Export saves for another device": "Esporta i salvataggi su un altro dispositivo",
+  "Leowenya save bundle": "Pacchetto di salvataggi Leowenya",
+  "Exported {0} saves to {1}.": "Esportati {0} salvataggi in {1}.",
+  "Imported {0} save slots from the bundle.": "Importati {0} slot di salvataggio dal pacchetto.",
 } satisfies Record<string, string>

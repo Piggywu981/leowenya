@@ -21,7 +21,7 @@ function fixture() {
   const requests = []
   const kept = {}
   const state = {
-    kept, localStorage: { getItem: key => kept[key] ?? null, setItem: (key, value) => { kept[key] = value } },
+    kept, localStorage: { getItem: key => kept[key] ?? null, setItem: (key, value) => { kept[key] = value }, removeItem: key => { delete kept[key] } },
     config: { paths: { dataDir: 'A' }, launch: {} }, tab: 'Saves', requests,
     setupLoading: false, setupBusy: null, setupResults: {}, saveSources: [automatic],
     savesExtra: null, saveSourcesRequest: 0, saveSourcesNotice: undefined, notice: undefined,
@@ -36,6 +36,7 @@ function fixture() {
     refreshSettings() {}, refreshDisplays() {}, refreshReady() {}, updateChrome() { state.refreshedChrome = true }, renderPane() { state.html = state.renderSaves() },
     refreshBindings() { state.bindingsReloads++ },
     open: async () => state.pick,
+    save: async () => state.savePath,
     currentSaves: async dataDir => ({ path: dataDir, slots: 2, newest: null }),
     listSaveBackups: async () => state.backups ?? [],
     findSaves: (dataDir, extra, previous) => state.invoke('find_saves', { dataDir, extra, previous }),
@@ -44,6 +45,9 @@ function fixture() {
     previewSaveImport: (dataDir, source) => state.invoke('preview_save_import', { dataDir, source }),
     confirmSaveImport: async preview => { state.confirmed = preview; return true },
     importSaves: (preview, label) => state.invoke('import_save_slots', { preview, label }),
+    exportSaveBundle: (dataDir, path) => state.invoke('export_save_bundle', { dataDir, path }),
+    previewSaveBundle: (dataDir, path) => state.invoke('preview_save_bundle', { dataDir, path }),
+    importSaveBundle: preview => state.invoke('import_save_bundle', { preview }),
     confirmSaveRestore: async () => true,
     confirmSaveSlotLaunch: async (...args) => { state.confirmedSlot = args; return state.confirmSlot !== false },
     listSaveSlots: (dataDir, source) => state.invoke('list_save_slots', { dataDir, source }),
@@ -671,4 +675,74 @@ test('inline discovery failure replaces only the startup save notice and offers 
     s.config.paths.dataDir = ''
     assert.match(s.renderSaves(), repair)
   }
+})
+
+test('Export saves writes one portable bundle to the chosen file and reports completion', async () => {
+  const s = fixture()
+  s.savePath = 'D:\\Sync\\My progress.leosave'
+  const done = s.runAction('saves-export', { dataset: { destination: 'A' } })
+  await tick()
+  const request = s.requests.at(-1)
+  assert.equal(request.command, 'export_save_bundle')
+  assert.deepEqual(JSON.parse(JSON.stringify(request.args)), { dataDir: 'A', path: s.savePath })
+  assert.equal(s.setupBusy, 'saves-export')
+  assert.match(s.html, /Exporting saves…/)
+  request.resolve({ path: s.savePath, bytes: 123456, files: 57, slots: 13, createdAt: 1700000000 })
+  await done
+  assert.equal(s.setupBusy, null)
+  assert.equal(s.notice.text, 'translated Exported {0} saves to {1}.')
+  assert.equal(s.requests.filter(item => item.command === 'export_save_bundle').length, 1)
+})
+
+test('cancelling the export destination leaves saves and notices untouched', async () => {
+  const s = fixture()
+  s.savePath = null
+  s.setNotice('existing')
+  await s.runAction('saves-export', { dataset: { destination: 'A' } })
+  assert.equal(s.requests.some(item => item.command === 'export_save_bundle'), false)
+  assert.equal(s.notice.text, 'existing')
+  assert.equal(s.setupBusy, null)
+})
+
+test('Import save bundle previews first, backs up the destination, then imports and clears the old marker', async () => {
+  const s = fixture()
+  s.localStorage.setItem('leowenya-selected-save-slot', JSON.stringify({ dataDir: 'A', source: { kind: 'current' }, slot: 'SARC0001' }))
+  s.pick = 'D:\\Sync\\My progress.leosave'
+  const preview = {
+    source: s.pick, dataDir: 'A', slots: 2, newest: 200, currentNewest: 100, older: false,
+    replacedSlots: [{ profile: 'p', title: 't', name: 'SARC0001' }], archiveSha256: 'a'.repeat(64),
+  }
+  const done = s.runAction('saves-import-bundle', { dataset: { destination: 'A' } })
+  await tick()
+  const inspect = s.requests.at(-1)
+  assert.equal(inspect.command, 'preview_save_bundle')
+  assert.deepEqual(JSON.parse(JSON.stringify(inspect.args)), { dataDir: 'A', path: s.pick })
+  inspect.resolve(preview)
+  await tick()
+  assert.equal(s.confirmed, preview, 'the normal import confirmation describes slots that will be replaced')
+  const commit = s.requests.at(-1)
+  assert.equal(commit.command, 'import_save_bundle')
+  assert.deepEqual(JSON.parse(JSON.stringify(commit.args)), { preview })
+  assert.equal(s.setupBusy, 'saves-bundle-import')
+  assert.match(s.html, /Importing save bundle…/)
+  commit.resolve({ slots: 2, files: 7, backupId: 'backup-before-bundle', message: 'Imported 7 save files' })
+  await done
+  await tick()
+  assert.equal(s.setupBusy, null)
+  assert.equal(s.notice.text, 'translated Imported {0} save slots from the bundle.')
+  assert.equal(s.localStorage.getItem('leowenya-selected-save-slot'), null)
+  assert.equal(s.saveUndo.backupId, 'backup-before-bundle')
+})
+
+test('a damaged or foreign bundle reports its error before any import or backup occurs', async () => {
+  const s = fixture()
+  s.pick = 'D:\\Sync\\broken.leosave'
+  const done = s.runAction('saves-import-bundle', { dataset: { destination: 'A' } })
+  await tick()
+  s.requests.at(-1).reject('This is not a valid Leowenya save bundle.')
+  await done
+  assert.equal(s.notice.text, 'This is not a valid Leowenya save bundle.')
+  assert.equal(s.notice.error, true)
+  assert.equal(s.requests.some(item => item.command === 'import_save_bundle'), false)
+  assert.equal(s.setupBusy, null)
 })

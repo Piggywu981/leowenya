@@ -1346,6 +1346,9 @@ fn main() {
             save_import::commands::preview_save_import,
             save_import::commands::check_save_folder,
             save_import::commands::import_save_slots,
+            save_import::commands::export_save_bundle,
+            save_import::commands::preview_save_bundle,
+            save_import::commands::import_save_bundle,
             save_import::commands::open_saves_folder,
         ])
         .run(tauri::generate_context!())

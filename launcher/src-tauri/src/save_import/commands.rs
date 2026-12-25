@@ -123,6 +123,36 @@ pub(crate) async fn import_save_slots(
     .await
 }
 
+/// Export the complete active save tree to one portable, integrity-checked
+/// bundle. Blocked while Play/update operations are active for a consistent
+/// snapshot; the source saves are never modified.
+#[tauri::command]
+pub(crate) async fn export_save_bundle(
+    state: State<'_, Launcher>,
+    data_dir: PathBuf,
+    path: PathBuf,
+) -> Reply<bundle::ExportedBundle> {
+    change(state, SAVE_BUSY, move || bundle::export_bundle(&data_dir, &path)).await
+}
+
+/// Read-only validation/extraction for the bundle confirmation dialog.
+#[tauri::command]
+pub(crate) async fn preview_save_bundle(
+    data_dir: PathBuf,
+    path: PathBuf,
+) -> Reply<ImportPreview> {
+    read(move || bundle::preview_bundle(&data_dir, &path)).await
+}
+
+/// Merge a previously previewed bundle after an automatic full backup.
+#[tauri::command]
+pub(crate) async fn import_save_bundle(
+    state: State<'_, Launcher>,
+    preview: ImportPreview,
+) -> Reply<Imported> {
+    change(state, IMPORT_BUSY, move || bundle::import_bundle(&preview)).await
+}
+
 // Keep the string reply for the pre-redesign picker.
 #[tauri::command]
 pub(crate) async fn import_saves(
