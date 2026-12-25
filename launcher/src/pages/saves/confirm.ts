@@ -59,7 +59,7 @@ export function confirmSaveSlotLaunch(slot: SaveSlotDetails, sourceLabel: string
     <p><strong><bdi>${esc(node)}</bdi></strong>${esc(progress)}</p>
     <p><bdi dir="ltr">${esc(slot.slot)}</bdi> · ${esc(date)}</p>
     <p>${esc(sourceLabel)}</p>
-    <p>${tx('Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.')}</p>
+    <p>${tx('For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.')}</p>
     <p>${tx('Your current saves are backed up first.')}</p>
     <p>${tx('Progress made after launch stays in the active saves.')}</p>`, t('Launch with this slot'))
 }

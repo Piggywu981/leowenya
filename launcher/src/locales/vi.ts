@@ -2528,4 +2528,5 @@ export default {
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Trò chơi sẽ chỉ thấy ô lưu cốt truyện này. Mọi ô lưu khác được giữ trong bản sao lưu tự động và có thể được chọn lại sau.",
   "Progress made after launch stays in the active saves.": "Tiến độ sau khi khởi chạy được lưu trong các tệp lưu hiện hành.",
   "Selected": "Đã chọn",
+  "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "Trong lần khởi chạy này, trò chơi chỉ thấy ô lưu cốt truyện này. Mọi ô lưu khác vẫn ở trong tệp lưu hiện hành và có thể được chọn trực tiếp; đồng thời vẫn giữ một bản sao lưu tự động đầy đủ.",
 } satisfies Record<string, string>

@@ -8,7 +8,9 @@
   separate on-demand backup/slot cache. Inline cards now resolve their slot
   details from the discovered source itself, so clicking “Launch with this
   slot” opens the confirmation and completes the same backup/activation/Play
-  flow without first choosing or switching to that folder.
+  flow without first choosing or switching to that folder. The confirmation
+  now also states that other slots stay directly selectable in the current
+  saves, rather than implying they exist only in the backup.
 - Launcher / Saves: **highlight only the selected slot card**. After a slot
   is chosen successfully, that one progress card gets an accent outline,
   tinted background and “Selected” badge. Archive headers, backup rows and

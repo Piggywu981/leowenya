@@ -2624,4 +2624,5 @@ export default {
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "ゲームからはこのストーリースロットだけが見えるようになります。ほかのスロットはすべて自動バックアップに残り、後から選び直せます。",
   "Progress made after launch stays in the active saves.": "起動後に進めた内容は現在のセーブデータに保存されます。",
   "Selected": "選択中",
+  "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "今回の起動では、ゲームにはこのストーリースロットだけが見えます。ほかのスロットはすべて現在のセーブデータに残り、直接選び直せます。完全な自動バックアップも保持されます。",
 } satisfies Record<string, string>

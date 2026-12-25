@@ -2700,4 +2700,5 @@ export default {
   "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Seul cet emplacement d’histoire sera visible par le jeu. Tous les autres emplacements restent dans la sauvegarde automatique et pourront être resélectionnés plus tard.",
   "Progress made after launch stays in the active saves.": "La progression réalisée après le lancement reste dans les sauvegardes actives.",
   "Selected": "Sélectionné",
+  "For this launch, only this story slot is visible to the game. Every other slot stays in your current saves and can still be selected directly; a complete automatic backup is kept as well.": "Pour ce lancement, seul cet emplacement d’histoire est visible par le jeu. Tous les autres emplacements restent dans vos sauvegardes actives et peuvent toujours être choisis directement ; une copie de sauvegarde automatique complète est également conservée.",
 } satisfies Record<string, string>
