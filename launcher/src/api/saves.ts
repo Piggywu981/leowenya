@@ -14,6 +14,18 @@ export interface SaveSlotDetails {
   overallProgress: number | null
 }
 
+/** A save set to browse. Only validated, discovered locations are accepted. */
+export type SlotSource =
+  | { kind: 'current' }
+  | { kind: 'backup'; id: string }
+  | { kind: 'folder'; dataDir: string }
+
+export interface ActivatedSlot {
+  /** Automatic backup of the complete previous save tree, or null if none existed. */
+  backupId: string | null
+  slot: string
+}
+
 // All dates are Unix seconds. Labels come from the save itself and may be absent.
 export interface CurrentSaves {
   dataDir: string
@@ -63,6 +75,17 @@ export interface ImportResult {
 
 export const currentSaves = (dataDir: string) =>
   invoke<CurrentSaves>('current_saves', { dataDir })
+
+/** Readable story slots in the active saves, a backup, or another save folder. */
+export const listSaveSlots = (dataDir: string, source: SlotSource) =>
+  invoke<SaveSlotDetails[]>('list_save_slots', { dataDir, source })
+
+/**
+ * Back up the complete active tree, then make only `slot` from `source`
+ * visible to the game. The caller refreshes inventory and starts the game.
+ */
+export const activateSaveSlot = (dataDir: string, source: SlotSource, slot: string) =>
+  invoke<ActivatedSlot>('activate_save_slot', { dataDir, source, slot })
 
 /** Without `previous` only `extra`, the picked folder, is looked at. */
 export const findSaves = (dataDir: string, extra: string | null, previous: string[] | null) =>

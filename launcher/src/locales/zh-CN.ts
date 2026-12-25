@@ -2663,4 +2663,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "无法读取手柄。请在游戏菜单中更改按键。",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "肩键控制飞行器偏航（操作设置）会把偏航放在 L1/R1，开火放在 × 键，武器轮盘放在 □ 键。",
   "Controller's own": "手柄自身颜色",
+  "Before launching a save slot": "启动存档槽前",
+  "Choose a slot": "选择存档槽",
+  "Launch with this slot": "用此存档槽启动",
+  "Preparing the selected save slot…": "正在准备选中的存档槽…",
+  "Launching the selected save slot.": "正在用选中的存档槽启动。",
+  "Launch with this slot?": "用这个存档槽启动？",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "游戏将只能看到这一个剧情存档槽。其他所有存档槽都保存在自动备份中，之后仍可重新选择。",
+  "Progress made after launch stays in the active saves.": "启动后产生的新进度会保存在当前存档中。",
 } satisfies Record<string, string>

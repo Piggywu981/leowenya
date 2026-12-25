@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Launcher / Saves: **choose a specific story slot to launch**, not only a
+  whole save folder. Every readable slot in the current saves, each automatic
+  or manual backup, and each discovered other save folder can be expanded and
+  launched directly. After confirmation the launcher backs up the complete
+  active save tree, keeps its non-story configuration, and exposes only the
+  chosen story slot to the game so the usual “newest slot” start rule cannot
+  pick a different progress. Other slots remain in the named automatic
+  backup and can be selected or restored later. New progress is written to
+  the active saves; backup and other-folder sources are read without changing
+  them. Available in all 14 launcher languages.
 - **Experimental upstream sync — Vodka v0.9.2 (`330ec304`).** Ported the
   final public upstream tree over v0.9.1: the two-stage frame pacer and frame
   generation hitch diagnostics; native USB/Bluetooth DualSense inputs,

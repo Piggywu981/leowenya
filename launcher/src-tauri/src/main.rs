@@ -1338,6 +1338,8 @@ fn main() {
             find_saves,
             save_import::commands::import_saves,
             save_import::commands::current_saves,
+            save_import::commands::list_save_slots,
+            save_import::commands::activate_save_slot,
             save_import::commands::list_save_backups,
             save_import::commands::backup_saves,
             save_import::commands::restore_saves,

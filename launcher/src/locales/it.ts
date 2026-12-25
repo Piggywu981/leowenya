@@ -2452,4 +2452,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "Impossibile leggere il controller. Cambia i pulsanti nel menu del gioco.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Imbardata con i dorsali (Comandi) mette l’imbardata su L1/R1, il fuoco su Croce e la ruota delle armi su Quadrato.",
   "Controller's own": "Colore del controller",
+  "Before launching a save slot": "Prima di avviare uno slot di salvataggio",
+  "Choose a slot": "Scegli uno slot",
+  "Launch with this slot": "Avvia con questo slot",
+  "Preparing the selected save slot…": "Preparazione dello slot di salvataggio selezionato…",
+  "Launching the selected save slot.": "Avvio con lo slot di salvataggio selezionato.",
+  "Launch with this slot?": "Avviare con questo slot?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Il gioco vedrà solo questo slot della storia. Tutti gli altri restano nel backup automatico e potranno essere scelti di nuovo in seguito.",
+  "Progress made after launch stays in the active saves.": "I progressi fatti dopo l’avvio restano nei salvataggi attivi.",
 } satisfies Record<string, string>

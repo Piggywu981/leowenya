@@ -2452,4 +2452,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "Não foi possível ler o controle. Mude os botões no menu do jogo.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Guinada com os botões superiores (Controles) põe a guinada em L1/R1, o tiro em Xis e a roda de armas em Quadrado.",
   "Controller's own": "Cor do controle",
+  "Before launching a save slot": "Antes de iniciar um slot de save",
+  "Choose a slot": "Escolher um slot",
+  "Launch with this slot": "Iniciar com este slot",
+  "Preparing the selected save slot…": "Preparando o slot de save selecionado…",
+  "Launching the selected save slot.": "Iniciando com o slot de save selecionado.",
+  "Launch with this slot?": "Iniciar com este slot?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "O jogo verá apenas este slot da história. Todos os outros ficam mantidos no backup automático e podem ser escolhidos novamente depois.",
+  "Progress made after launch stays in the active saves.": "O progresso feito após o início permanece nos saves ativos.",
 } satisfies Record<string, string>

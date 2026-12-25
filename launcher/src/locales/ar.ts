@@ -2452,4 +2452,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "تعذرت قراءة وحدة التحكم. غيّر الأزرار من قائمة اللعبة بدلًا من ذلك.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "انعراج الطائرة بأزرار الكتف (عناصر التحكم) يضع الانعراج على L1/R1 وإطلاق النار على Cross وعجلة الأسلحة على Square.",
   "Controller's own": "لون وحدة التحكم",
+  "Before launching a save slot": "قبل تشغيل فتحة حفظ",
+  "Choose a slot": "اختر فتحة",
+  "Launch with this slot": "ابدأ بهذه الفتحة",
+  "Preparing the selected save slot…": "يُجارٍ تجهيز فتحة الحفظ المحددة…",
+  "Launching the selected save slot.": "يُجارٍ البدء بفتحة الحفظ المحددة.",
+  "Launch with this slot?": "هل تريد البدء بهذه الفتحة؟",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "ستُظهر اللعبة فتحة القصة هذه فقط. تُحفظ جميع الفتحات الأخرى في النسخة الاحتياطية التلقائية ويمكن اختيارها مجددًا لاحقًا.",
+  "Progress made after launch stays in the active saves.": "يبقى التقدم الذي تحرزه بعد التشغيل في ملفات الحفظ النشطة.",
 } satisfies Record<string, string>

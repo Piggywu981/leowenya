@@ -2691,4 +2691,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "La manette n’a pas pu être lue. Changez les boutons dans le menu du jeu.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Lacet avec les gâchettes supérieures (Commandes) met le lacet sur L1/R1, le tir sur Croix et la roue d’armes sur Carré.",
   "Controller's own": "Couleur de la manette",
+  "Before launching a save slot": "Avant de lancer un emplacement de sauvegarde",
+  "Choose a slot": "Choisir un emplacement",
+  "Launch with this slot": "Lancer avec cet emplacement",
+  "Preparing the selected save slot…": "Préparation de l’emplacement de sauvegarde sélectionné…",
+  "Launching the selected save slot.": "Lancement avec l’emplacement de sauvegarde sélectionné.",
+  "Launch with this slot?": "Lancer avec cet emplacement ?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Seul cet emplacement d’histoire sera visible par le jeu. Tous les autres emplacements restent dans la sauvegarde automatique et pourront être resélectionnés plus tard.",
+  "Progress made after launch stays in the active saves.": "La progression réalisée après le lancement reste dans les sauvegardes actives.",
 } satisfies Record<string, string>

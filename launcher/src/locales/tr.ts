@@ -2452,4 +2452,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "Kontrolcü okunamadı. Düğmeleri oyun menüsünden değiştirin.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Omuz düğmeleriyle sapma (Kontroller) sapmayı L1/R1'e, ateşi Çarpı'ya ve silah çarkını Kare'ye koyar.",
   "Controller's own": "Kontrolcünün kendi rengi",
+  "Before launching a save slot": "Bir kayıt yuvasını başlatmadan önce",
+  "Choose a slot": "Bir yuva seç",
+  "Launch with this slot": "Bu yuva ile başlat",
+  "Preparing the selected save slot…": "Seçilen kayıt yuvası hazırlanıyor…",
+  "Launching the selected save slot.": "Seçilen kayıt yuvasıyla başlatılıyor.",
+  "Launch with this slot?": "Bu yuva ile başlatılsın mı?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Oyun yalnızca bu hikâye yuvasını görecek. Diğer tüm yuvalar otomatik yedekte tutulur ve daha sonra yeniden seçilebilir.",
+  "Progress made after launch stays in the active saves.": "Başlattıktan sonra kaydedilen ilerleme etkin kayıtlarda kalır.",
 } satisfies Record<string, string>

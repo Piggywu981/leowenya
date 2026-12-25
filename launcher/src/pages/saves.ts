@@ -1,6 +1,7 @@
 import {
-  backupSaves, checkSaveFolder, currentSaves, findSaves, importSaves, listSaveBackups,
-  openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup, type SaveSlotDetails,
+  activateSaveSlot, backupSaves, checkSaveFolder, currentSaves, findSaves, importSaves, listSaveBackups,
+  listSaveSlots, openSavesFolder, previewSaveImport, restoreSaves, type ImportResult, type SaveBackup,
+  type SaveSlotDetails, type SlotSource,
 } from '../api/saves'
 import { backendText } from '../backend-text'
 import { icons } from '../controls'
@@ -14,13 +15,23 @@ import { esc } from '../ui'
 import { type Page, views } from '../views'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { confirmSaveImport, confirmSaveRestore, confirmUseFolder, saveDate, slotCount } from './saves/confirm'
+import { confirmSaveImport, confirmSaveRestore, confirmSaveSlotLaunch, confirmUseFolder, saveDate, slotCount } from './saves/confirm'
 import './saves.css'
 
 export { confirmSaveImport } from './saves/confirm'
 
 // The data folders this launcher used before, newest first.
 const FOLDERS_KEY = 'leowenya-data-folders'
+
+type SlotSetState = { loading?: boolean; slots?: SaveSlotDetails[]; error?: string }
+const slotSets = new Map<string, SlotSetState>()
+const openSlotSets = new Set<string>()
+
+function slotSetKey(dataDir: string, source: SlotSource): string {
+  if (source.kind === 'backup') return JSON.stringify([dataDir, 'backup', source.id])
+  if (source.kind === 'folder') return JSON.stringify([dataDir, 'folder', source.dataDir])
+  return JSON.stringify([dataDir, 'current'])
+}
 
 function formerFolders(): string[] {
   try {
@@ -50,6 +61,8 @@ async function refreshSaveSources(): Promise<void> {
   const request = ++state.saveSourcesRequest
   const dataDir = state.config.paths.dataDir
   if (!dataDir) return
+  slotSets.clear()
+  openSlotSets.clear()
   const active = () => request === state.saveSourcesRequest && dataDir === state.config.paths.dataDir
   const extra = state.savesExtra
   const overview: NonNullable<typeof state.saveOverview> = { dataDir }
@@ -109,6 +122,7 @@ function saveReason(reason: string): string {
   if (reason === 'Manual backup') return t('Manual backup')
   if (reason === 'Before restore') return t('Before restore')
   if (reason === 'Before import') return t('Before import')
+  if (reason === 'Before launching a save slot') return t('Before launching a save slot')
   const from = /^Before import from (.+)$/.exec(reason)
   if (from) return t('Before import from {0}', from[1])
   const version = /^Before update to (.+)$/.exec(reason)
@@ -124,6 +138,7 @@ function backupRow(backup: SaveBackup, destination: string, disabled: string): s
       <p class="runtime-detail">${esc([date, slotCount(backup.slots)].join(listSeparator()))}</p>
     </div>
     <div class="runtime-actions" role="group" aria-label="${esc(date)}">
+      ${backup.readable ? `<button type="button" class="btn ghost" data-action="saves-slots" data-slot-source="backup" data-backup="${esc(backup.id)}" ${destination}${disabled}>${tx('Choose a slot')}</button>` : ''}
       <button type="button" class="btn ghost" data-action="saves-restore" ${attrs}${disabled}>${tx('Restore backup')}</button>
       <button type="button" class="btn icon-only ghost" data-action="saves-open" ${attrs} title="${tx('Open folder')}" aria-label="${tx('Open folder')}">${icons.folder}</button>
     </div>
@@ -138,7 +153,25 @@ function otherProfiles(slots: number): string {
   return slots ? `<p class="runtime-detail save-warning">${tx('{0} belong to another player profile. The game does not show them.', slotCount(slots))}</p>` : ''
 }
 
-function saveSlotRow(slot: SaveSlotDetails): string {
+function slotLaunchAttrs(dataDir: string, source: SlotSource, disabled: string): string {
+  const origin = source.kind === 'backup'
+    ? `data-backup="${esc(source.id)}"`
+    : source.kind === 'folder' ? `data-source="${esc(source.dataDir)}"` : ''
+  return `data-action="saves-launch" data-slot-source="${source.kind}" data-destination="${esc(dataDir)}" ${origin}${disabled}`
+}
+
+function expandedSlots(dataDir: string, source: SlotSource, disabled: string): string {
+  const key = slotSetKey(dataDir, source)
+  if (!openSlotSets.has(key)) return ''
+  const loaded = slotSets.get(key)
+  if (!loaded || loaded.loading) return `<div class="save-set-slots" role="status"><p class="runtime-detail">${tx('Checking…')}</p></div>`
+  if (loaded.error) return `<div class="save-set-slots">${saveError(loaded.error)}</div>`
+  if (!loaded.slots?.length) return `<div class="save-set-slots"><p class="save-empty">${tx('No story saves yet.')}</p></div>`
+  const attrs = slotLaunchAttrs(dataDir, source, disabled)
+  return `<div class="save-set-slots"><div class="save-slot-list">${loaded.slots.map(slot => saveSlotRow(slot, attrs)).join('')}</div></div>`
+}
+
+function saveSlotRow(slot: SaveSlotDetails, launch = ''): string {
   const view = saveSlotView(slot)
   const kind = view.autosave ? tx('Autosave') : tx('Manual save')
   const date = saveDate(view.savedAt)
@@ -161,6 +194,7 @@ function saveSlotRow(slot: SaveSlotDetails): string {
       <p class="save-slot-meta"><bdi dir="ltr">${esc(view.slot)}</bdi><span aria-hidden="true">·</span><time>${esc(date)}</time></p>
       ${hasProgress ? `<div class="save-slot-track" role="progressbar" aria-label="${esc(primaryLabel)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${view.primaryProgress}"><span style="width:${view.primaryProgress}%"></span></div>` : ''}
       ${view.secondaryProgress != null ? `<p class="save-slot-secondary">${esc(tx('Overall progress'))} <strong>${view.secondaryProgress}%</strong></p>` : ''}
+      ${launch ? `<button type="button" class="btn sm save-slot-launch" data-slot="${esc(view.slot)}" ${launch}>${tx('Launch with this slot')}</button>` : ''}
     </div>
   </article>`
 }
@@ -183,7 +217,8 @@ function renderSaves(): string {
   const destination = `data-destination="${esc(dataDir)}"`
   const sources = (state.saveSources ?? []).filter(src => src.dataDir !== dataDir)
   const lost = current && !current.slots ? backups?.find(b => b.readable) : undefined
-  const slotRows = (current?.slotDetails ?? []).map(saveSlotRow).join('')
+  const currentLaunch = slotLaunchAttrs(dataDir, { kind: 'current' }, disabled)
+  const slotRows = (current?.slotDetails ?? []).map(slot => saveSlotRow(slot, currentLaunch)).join('')
   const rows = sources.map((src, index) => {
     const older = !!(current?.newest && src.newest && src.newest < current.newest)
     const result = state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
@@ -201,18 +236,20 @@ function renderSaves(): string {
         ${result ? `<p class="runtime-files-note">${esc(backendText(result))}</p>` : ''}
       </div>
       <div class="runtime-actions" role="group" aria-label="${esc(src.dataDir)}">
+        ${src.slots ? `<button type="button" class="btn sm" data-action="saves-slots" data-slot-source="folder" ${attrs}>${tx('Choose a slot')}</button>` : ''}
         ${src.importable ? `<button type="button" class="btn sm primary" id="save-source-${index}" data-action="saves-import" ${attrs}>
           ${icons.download}<span>${tx('Import…')}</span>
         </button>` : ''}
         ${src.slots ? `<button type="button" class="btn sm${src.importable ? '' : ' primary'}" id="save-use-${index}" data-action="saves-use" ${attrs}>${tx('Use this folder')}</button>`
           : `<button type="button" class="btn sm" data-jump-settings="launcher" data-focus-path="dataDir">${tx('Choose data folder')}</button>`}
       </div>
-    </article>`
+    </article>${expandedSlots(dataDir, { kind: 'folder', dataDir: src.dataDir }, disabled)}`
   }).join('')
   const busy = state.setupBusy === 'saves-preview' ? tx('Checking…')
     : state.setupBusy === 'saves-import' ? tx('Importing saves…')
     : state.setupBusy === 'saves-backup' ? tx('Backing up saves…')
-    : state.setupBusy === 'saves-restore' ? tx('Restoring saves…') : ''
+    : state.setupBusy === 'saves-restore' ? tx('Restoring saves…')
+    : state.setupBusy === 'saves-launch' ? tx('Preparing the selected save slot…') : ''
   return `
     <section class="save-current" aria-labelledby="saves-heading">
       <div class="page-head">
@@ -243,7 +280,7 @@ function renderSaves(): string {
     <div class="page-cols">
     <section class="page-main" aria-labelledby="save-backups-heading">
       <div class="card-head"><h2 class="card-title" id="save-backups-heading">${tx('Backups')}</h2></div>
-      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled)).join('')
+      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')
         : overview?.backupsError ? saveError(overview.backupsError)
         : `<p class="save-empty">${backups ? tx('No backups yet.') : tx('Loading backups…')}</p>`}
     </section>
@@ -289,6 +326,9 @@ const savesPage: Page = {
   },
   update() {
     for (const button of document.querySelectorAll<HTMLButtonElement>('.saves-page .save-source [data-action], .saves-page [data-action="saves-restore"]')) {
+      button.disabled = saveChangesBlocked()
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>('.saves-page [data-action="saves-launch"], .saves-page [data-action="saves-slots"]')) {
       button.disabled = saveChangesBlocked()
     }
     const backup = el<HTMLButtonElement>('saves-backup')
@@ -369,10 +409,10 @@ async function useSaveSource(src: SaveSource): Promise<boolean> {
   return state.config.paths.dataDir === src.dataDir
 }
 
-async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
+async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Promise<boolean | void> {
   const dataDir = state.config.paths.dataDir
   if (!dataDir || state.updateInstalling) return
-  const { destination, source, backup } = triggerBtn?.dataset ?? {}
+  const { destination, source, backup, slot, slotSource } = triggerBtn?.dataset ?? {}
   if (state.setupBusy && name !== 'saves-open') return
   try {
     if (name === 'saves-refresh') return await refreshSaveSources()
@@ -389,7 +429,51 @@ async function runSaveAction(name: string, triggerBtn?: HTMLButtonElement): Prom
     const entry = snapshot?.dataDir === dataDir ? snapshot.backups?.find(b => b.id === backup) : undefined
     if (backup && !entry) return
     if (name === 'saves-open') return await openSavesFolder(dataDir, backup ?? null)
+    const selectedSource: SlotSource | undefined = slotSource === 'current' ? { kind: 'current' }
+      : slotSource === 'backup' && backup && entry ? { kind: 'backup', id: backup }
+      : slotSource === 'folder' && source && state.saveSources?.some(src => src.dataDir === source) ? { kind: 'folder', dataDir: source }
+      : undefined
+    if (name === 'saves-slots' && selectedSource) {
+      if (saveChangesBlocked()) return false
+      const key = slotSetKey(dataDir, selectedSource)
+      if (openSlotSets.delete(key)) {
+        redrawSaves()
+        return false
+      }
+      openSlotSets.add(key)
+      slotSets.set(key, { loading: true })
+      redrawSaves()
+      try {
+        const slots = await listSaveSlots(dataDir, selectedSource)
+        if (state.config.paths.dataDir === dataDir) slotSets.set(key, { slots })
+      } catch (error) {
+        if (state.config.paths.dataDir === dataDir) slotSets.set(key, { error: String(error) })
+      }
+      if (dataDir === state.config.paths.dataDir && openSlotSets.has(key)) redrawSaves()
+      return false
+    }
     if (saveChangesBlocked()) return
+    if (name === 'saves-launch' && selectedSource && slot) {
+      const key = slotSetKey(dataDir, selectedSource)
+      const details = selectedSource.kind === 'current' ? snapshot?.current?.slotDetails : slotSets.get(key)?.slots
+      const chosen = details?.find(item => item.slot === slot)
+      if (!chosen) return false
+      const origin = selectedSource.kind === 'backup' && entry
+        ? `${t('Backups')} · ${saveDate(entry.created)}`
+        : selectedSource.kind === 'folder'
+          ? `${t('Other save folders')} · ${t(state.saveSources?.find(src => src.dataDir === source)?.label ?? '')}`
+          : t('Current saves')
+      if (!await confirmSaveSlotLaunch(chosen, origin) || saveChangesBlocked() || dataDir !== state.config.paths.dataDir) return false
+      let activated = false
+      await changeSaves(name, async () => {
+        const result = await activateSaveSlot(dataDir, selectedSource, slot)
+        if (dataDir !== state.config.paths.dataDir) return
+        rememberBackup(dataDir, result.backupId)
+        setNotice(t('Launching the selected save slot.'))
+        activated = true
+      })
+      return activated
+    }
     if (name === 'saves-import' || name === 'saves-use') {
       const src = state.saveSources?.find(s => s.dataDir === source)
       if (src) await (name === 'saves-use' ? useSaveSource(src) : importSaveSource(src))

@@ -2452,4 +2452,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "No se pudo leer el mando. Cambia los botones en el menú del juego.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Guiñada con botones superiores (Controles) pone la guiñada en L1/R1, el disparo en Cruz y la rueda de armas en Cuadrado.",
   "Controller's own": "Color del mando",
+  "Before launching a save slot": "Antes de iniciar una ranura de guardado",
+  "Choose a slot": "Elegir una ranura",
+  "Launch with this slot": "Iniciar con esta ranura",
+  "Preparing the selected save slot…": "Preparando la ranura de guardado seleccionada…",
+  "Launching the selected save slot.": "Iniciando con la ranura de guardado seleccionada.",
+  "Launch with this slot?": "¿Iniciar con esta ranura?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "El juego solo verá esta ranura de la historia. Todas las demás se conservan en la copia de seguridad automática y podrán volver a elegirse más adelante.",
+  "Progress made after launch stays in the active saves.": "El progreso posterior al inicio permanece en las partidas guardadas activas.",
 } satisfies Record<string, string>

@@ -97,6 +97,15 @@
   flex-direction: column;
   gap: 5px;
 }
+.save-slot-launch { align-self: flex-start; margin-top: 5px; }
+.save-set-slots {
+  margin: 0 0 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+}
+.save-set-slots .save-empty, .save-set-slots .save-error { margin: 0; padding: 4px 2px; }
 .save-slot-title-line {
   display: flex;
   align-items: center;

@@ -38,6 +38,27 @@ pub(crate) async fn current_saves(data_dir: PathBuf) -> Reply<CurrentSaves> {
 }
 
 #[tauri::command]
+pub(crate) async fn list_save_slots(
+    data_dir: PathBuf,
+    source: SlotSource,
+) -> Reply<Vec<SaveSlotDetails>> {
+    read(move || super::source_slot_details(&data_dir, &source)).await
+}
+
+#[tauri::command]
+pub(crate) async fn activate_save_slot(
+    state: State<'_, Launcher>,
+    data_dir: PathBuf,
+    source: SlotSource,
+    slot: String,
+) -> Reply<ActivatedSlot> {
+    change(state, SAVE_BUSY, move || {
+        super::activate_slot(&data_dir, &source, &slot)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn list_save_backups(data_dir: PathBuf) -> Reply<Vec<backup::Backup>> {
     read(move || backup::list(&title(&data_dir)?)).await
 }

@@ -1,5 +1,5 @@
 import { confirmAction } from '../../confirm'
-import type { CurrentSaves, ImportPreview, SaveBackup } from '../../api/saves'
+import type { CurrentSaves, ImportPreview, SaveBackup, SaveSlotDetails } from '../../api/saves'
 import { getLanguage, t } from '../../i18n'
 import { tx } from '../../render'
 import type { SaveSource } from '../../types'
@@ -49,4 +49,17 @@ export function confirmSaveRestore(backup: SaveBackup): Promise<boolean> {
     <p>${esc(saveDate(backup.created))} · ${esc(slotCount(backup.slots))}</p>
     <p class="save-path"><bdi dir="ltr">${esc(backup.id)}</bdi></p>
     <p>${tx('This replaces all current saves with the contents of this backup.')}</p>`, t('Restore backup'))
+}
+
+export function confirmSaveSlotLaunch(slot: SaveSlotDetails, sourceLabel: string): Promise<boolean> {
+  const node = slot.nodeName?.trim() || slot.slot
+  const progress = slot.storyProgress != null ? ` · ${t('Story progress')} ${slot.storyProgress}%` : ''
+  const date = saveDate(slot.savedAt)
+  return confirmAction(t('Launch with this slot?'), `
+    <p><strong><bdi>${esc(node)}</bdi></strong>${esc(progress)}</p>
+    <p><bdi dir="ltr">${esc(slot.slot)}</bdi> · ${esc(date)}</p>
+    <p>${esc(sourceLabel)}</p>
+    <p>${tx('Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.')}</p>
+    <p>${tx('Your current saves are backed up first.')}</p>
+    <p>${tx('Progress made after launch stays in the active saves.')}</p>`, t('Launch with this slot'))
 }

@@ -2706,4 +2706,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "Не удалось прочитать геймпад. Измените кнопки в меню игры.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "Рыскание бамперами (Управление): рыскание на L1/R1, огонь на кресте, колесо оружия на квадрате.",
   "Controller's own": "Цвет геймпада",
+  "Before launching a save slot": "Перед запуском слота сохранения",
+  "Choose a slot": "Выбрать слот",
+  "Launch with this slot": "Запустить с этим слотом",
+  "Preparing the selected save slot…": "Подготовка выбранного слота сохранения…",
+  "Launching the selected save slot.": "Запуск с выбранным слотом сохранения.",
+  "Launch with this slot?": "Запустить с этим слотом?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Игра увидит только этот слот сюжета. Все остальные слоты остаются в автоматической резервной копии, и их можно будет выбрать позже.",
+  "Progress made after launch stays in the active saves.": "Новый прогресс после запуска сохраняется в активных сохранениях.",
 } satisfies Record<string, string>

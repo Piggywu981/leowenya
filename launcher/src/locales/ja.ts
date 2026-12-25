@@ -2615,4 +2615,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "コントローラーを読み取れませんでした。ゲーム内メニューでボタンを変更してください。",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "「航空機のバンパーヨー操作」(操作)では、ヨーが L1/R1、射撃が × ボタン、武器ホイールが □ ボタンになります。",
   "Controller's own": "コントローラー本来の色",
+  "Before launching a save slot": "セーブスロットを起動する前",
+  "Choose a slot": "スロットを選ぶ",
+  "Launch with this slot": "このスロットで起動",
+  "Preparing the selected save slot…": "選んだセーブスロットを準備しています…",
+  "Launching the selected save slot.": "選んだセーブスロットで起動しています。",
+  "Launch with this slot?": "このスロットで起動しますか？",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "ゲームからはこのストーリースロットだけが見えるようになります。ほかのスロットはすべて自動バックアップに残り、後から選び直せます。",
+  "Progress made after launch stays in the active saves.": "起動後に進めた内容は現在のセーブデータに保存されます。",
 } satisfies Record<string, string>

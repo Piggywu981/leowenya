@@ -2664,4 +2664,12 @@ export default {
   "The controller could not be read. Change buttons in the game menu instead.": "컨트롤러를 읽을 수 없습니다. 게임 메뉴에서 버튼을 변경하세요.",
   "Aircraft bumper yaw (Controls) puts yaw on L1/R1, fire on Cross and the weapon wheel on Square.": "항공기 범퍼 요 조작(조작)을 켜면 요는 L1/R1, 발사는 X 버튼, 무기 휠은 □ 버튼이 됩니다.",
   "Controller's own": "컨트롤러 기본 색",
+  "Before launching a save slot": "세이브 슬롯을 실행하기 전",
+  "Choose a slot": "슬롯 선택",
+  "Launch with this slot": "이 슬롯으로 시작",
+  "Preparing the selected save slot…": "선택한 세이브 슬롯을 준비하는 중…",
+  "Launching the selected save slot.": "선택한 세이브 슬롯으로 실행하는 중.",
+  "Launch with this slot?": "이 슬롯으로 시작할까요?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "게임에는 이 스토리 슬롯 하나만 표시됩니다. 다른 모든 슬롯은 자동 백업에 보관되며 나중에 다시 선택할 수 있습니다.",
+  "Progress made after launch stays in the active saves.": "실행 후 진행한 내용은 현재 세이브에 저장됩니다.",
 } satisfies Record<string, string>

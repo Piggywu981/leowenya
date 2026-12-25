@@ -989,6 +989,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'saves-use':
       await runSaveAction(name, triggerBtn)
       break
+    case 'saves-slots':
+      await runSaveAction(name, triggerBtn)
+      break
+    case 'saves-launch':
+      if (await runSaveAction(name, triggerBtn) === true) await launchProcess('play')
+      break
     case 'previous-versions':
       await showPreviousVersions()
       break

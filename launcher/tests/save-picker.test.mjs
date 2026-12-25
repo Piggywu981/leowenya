@@ -8,10 +8,11 @@ import { saveSlotView } from '../src/saveSlots.ts'
 
 // Exercise the launcher handlers with deferred IPC and no native dialogs or file access.
 const names = ['formerFolders', 'rememberFolder', 'useSaveSource', 'clearSaveSourcesNotice', 'redrawSaves', 'saveError', 'otherProfiles', 'saveSlotRow', 'saveReason', 'backupRow', 'saveDate', 'slotCount', 'saveChangesBlocked', 'changeSaves',
-  'rememberBackup', 'importSaveSource', 'isBusyProcess', 'refreshSetup', 'shaderFolderIssue', 'refreshPcChecks', 'refreshSaveSources', 'renderSaves', 'setNotice', 'runAction', 'runSaveAction', 'changePath', 'savePath']
+  'rememberBackup', 'importSaveSource', 'isBusyProcess', 'refreshSetup', 'shaderFolderIssue', 'refreshPcChecks', 'refreshSaveSources', 'renderSaves', 'setNotice', 'runAction', 'runSaveAction', 'changePath', 'savePath',
+  'slotSetKey', 'slotLaunchAttrs', 'expandedSlots']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
-const script = new Script(launcherScript(`const FOLDERS_KEY = 'leowenya-data-folders'\n` + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:save-picker' })
+const script = new Script(launcherScript(`const FOLDERS_KEY = 'leowenya-data-folders'\nconst slotSets = new Map(), openSlotSets = new Set()\n` + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:save-picker' })
 
 const automatic = { dataDir: 'source', label: 'Automatic', slots: 1, otherProfiles: 0, chosen: false, importable: true, checked: true }
 const chosen = { ...automatic, label: 'Chosen folder', chosen: true }
@@ -44,6 +45,10 @@ function fixture() {
     confirmSaveImport: async preview => { state.confirmed = preview; return true },
     importSaves: (preview, label) => state.invoke('import_save_slots', { preview, label }),
     confirmSaveRestore: async () => true,
+    confirmSaveSlotLaunch: async (...args) => { state.confirmedSlot = args; return state.confirmSlot !== false },
+    listSaveSlots: (dataDir, source) => state.invoke('list_save_slots', { dataDir, source }),
+    activateSaveSlot: (dataDir, source, slot) => state.invoke('activate_save_slot', { dataDir, source, slot }),
+    launchProcess: async kind => { state.launched = kind },
     restoreSaves: (dataDir, backupId) => state.invoke('restore_saves', { dataDir, backupId }),
     backupSaves: dataDir => state.invoke('backup_saves', { dataDir }),
     openSavesFolder: (dataDir, backupId) => state.invoke('open_saves_folder', { dataDir, backupId }),
@@ -428,6 +433,113 @@ test('backup, folder and restore actions use the current inventory and the retur
   assert.equal(s.saveUndo.backupId, 'b2')
   assert.match(s.html, /class="runtime-actions save-undo"[\s\S]*?data-backup="b2"/)
   assert.equal(s.setupBusy, null)
+})
+
+test('slot browser reads readable slots from a backup and another save folder without switching saves', async () => {
+  const s = fixture()
+  s.backups = [{ id: 'b1', slots: 3, readable: 3, created: 100, reason: 'Manual backup' }]
+  const slots = [
+    { slot: 'SARC0001', savedAt: 90, nodeName: 'Checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 },
+    { slot: 'SARC0002', savedAt: 95, nodeName: 'Autosave', autosave: true, storyProgress: 48, overallProgress: 40 },
+  ]
+  s.saveOverview = {
+    dataDir: 'A',
+    current: { dataDir: 'A', path: 'A/saves', slots: 2, otherProfiles: 0, newest: 95, label: 'Autosave', slotDetails: slots },
+    backups: s.backups,
+  }
+  s.saveSources = [automatic, chosen]
+  s.renderPane()
+  assert.match(s.html, /data-action="saves-slots" data-slot-source="backup" data-backup="b1"/)
+  assert.match(s.html, /class="btn sm save-slot-launch" data-slot="SARC0002" data-action="saves-launch" data-slot-source="current"/)
+  assert.match(s.html, /Launch with this slot/)
+
+  const backup = { dataset: { action: 'saves-slots', destination: 'A', backup: 'b1', slotSource: 'backup' } }
+  const show = s.runAction('saves-slots', backup)
+  assert.equal(s.setupBusy, null, 'reading slot metadata is not a save mutation')
+  let request = s.requests.at(-1)
+  assert.equal(request.command, 'list_save_slots')
+  assert.deepEqual(JSON.parse(JSON.stringify(request.args)), { dataDir: 'A', source: { kind: 'backup', id: 'b1' } })
+  request.resolve(slots)
+  await show
+  assert.match(s.html, /Launch with this slot/)
+  assert.match(s.html, /class="btn sm save-slot-launch" data-slot="SARC0001" data-action="saves-launch" data-slot-source="backup" data-destination="A" data-backup="b1"/)
+  assert.equal(s.requests.filter(item => item.command === 'activate_save_slot').length, 0)
+  await s.runAction('saves-slots', backup)
+  assert.match(s.html, /data-action="saves-slots"[\s\S]*?>Choose a slot</)
+  assert.doesNotMatch(s.html, /data-action="saves-launch"[^>]*data-backup="b1"/)
+
+  const folder = { dataset: { action: 'saves-slots', destination: 'A', source: 'source', slotSource: 'folder' } }
+  const showFolder = s.runAction('saves-slots', folder)
+  request = s.requests.at(-1)
+  assert.equal(request.command, 'list_save_slots')
+  assert.deepEqual(JSON.parse(JSON.stringify(request.args)), { dataDir: 'A', source: { kind: 'folder', dataDir: 'source' } })
+  request.resolve([slots[0]])
+  await showFolder
+  assert.match(s.html, /class="btn sm save-slot-launch" data-slot="SARC0001" data-action="saves-launch" data-slot-source="folder" data-destination="A" data-source="source"/)
+})
+
+test('launching a chosen slot confirms first, backs up through IPC, and only then starts the game', async () => {
+  for (const reason of ['cancel', 'error']) {
+    const s = fixture()
+    s.backups = [{ id: 'b1', slots: 3, readable: 3, created: 100, reason: 'Manual backup' }]
+    s.saveOverview = {
+      dataDir: 'A', current: { dataDir: 'A', path: 'A/saves', slots: 1, otherProfiles: 0, newest: 90, label: 'Checkpoint', slotDetails: [] }, backups: s.backups,
+    }
+    const back = { dataset: { action: 'saves-slots', destination: 'A', backup: 'b1', slotSource: 'backup' } }
+    const opening = s.runAction('saves-slots', back)
+    s.requests.at(-1).resolve([{ slot: 'SARC0001', savedAt: 90, nodeName: 'Checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 }])
+    await opening
+    const button = { dataset: { action: 'saves-launch', destination: 'A', backup: 'b1', slotSource: 'backup', slot: 'SARC0001' } }
+    if (reason === 'cancel') {
+      s.confirmSlot = false
+      await s.runAction('saves-launch', button)
+      assert.equal(s.confirmedSlot.length, 2)
+      assert.equal(s.requests.at(-1).command, 'list_save_slots')
+      assert.equal(s.launched, undefined)
+      continue
+    }
+    const before = s.requests.length
+    const done = s.runAction('saves-launch', button)
+    await tick()
+    assert.equal(s.confirmedSlot[0].slot, 'SARC0001')
+    const activation = s.requests.at(-1)
+    assert.equal(s.requests.length, before + 1, 'no launch before the save transaction finishes')
+    assert.equal(activation.command, 'activate_save_slot')
+    assert.deepEqual(JSON.parse(JSON.stringify(activation.args)), { dataDir: 'A', source: { kind: 'backup', id: 'b1' }, slot: 'SARC0001' })
+    assert.equal(s.launched, undefined)
+    if (reason === 'error') {
+      activation.reject('disk full')
+      await done
+      assert.equal(s.launched, undefined)
+      assert.match(String(s.notice?.text), /disk full/)
+      assert.equal(s.saveUndo?.backupId, undefined)
+      continue
+    }
+  }
+
+  const s = fixture()
+  s.backups = [{ id: 'b1', slots: 3, readable: 3, created: 100, reason: 'Manual backup' }]
+  s.saveOverview = {
+    dataDir: 'A', current: { dataDir: 'A', path: 'A/saves', slots: 1, otherProfiles: 0, newest: 90, label: 'Checkpoint', slotDetails: [] }, backups: s.backups,
+  }
+  const opening = s.runAction('saves-slots', { dataset: { destination: 'A', backup: 'b1', slotSource: 'backup' } })
+  s.requests.at(-1).resolve([{ slot: 'SARC0001', savedAt: 90, nodeName: 'Checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 }])
+  await opening
+  const button = { dataset: { destination: 'A', backup: 'b1', slotSource: 'backup', slot: 'SARC0001' } }
+  const done = s.runAction('saves-launch', button)
+  await tick()
+  const activation = s.requests.at(-1)
+  const afterConfirm = s.requests.length
+  s.backups.unshift({ id: 'b2', slots: 1, readable: 1, created: 110, reason: 'Before launching a save slot' })
+  activation.resolve({ backupId: 'b2', slot: 'SARC0001' })
+  await tick()
+  assert.equal(s.saveUndo.backupId, 'b2')
+  assert.equal(s.notice.text, 'translated Launching the selected save slot.')
+  await done
+  assert.equal(s.launched, 'play')
+  // The activation is ahead of any inventory refresh it triggers.
+  assert.equal(s.requests[afterConfirm - 1].command, 'activate_save_slot')
+  assert.ok(s.requests.slice(afterConfirm).some(item => item.command === 'find_saves'))
 })
 
 test('inline discovery failure replaces only the startup save notice and offers data folder repair', async () => {

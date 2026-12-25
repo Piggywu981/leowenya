@@ -2519,4 +2519,12 @@ export default {
   "Trainer settings saved.": "Đã lưu cài đặt Trainer.",
   "Kerosene trainer (F4 in game).": "Trainer Kerosene (F4 trong trò chơi).",
   "Veyra subtitles: live translated captions in game.": "Phụ đề Veyra: phụ đề dịch trực tiếp trong trò chơi.",
+  "Before launching a save slot": "Trước khi khởi chạy một ô lưu",
+  "Choose a slot": "Chọn ô lưu",
+  "Launch with this slot": "Khởi chạy với ô lưu này",
+  "Preparing the selected save slot…": "Đang chuẩn bị ô lưu đã chọn…",
+  "Launching the selected save slot.": "Đang khởi chạy với ô lưu đã chọn.",
+  "Launch with this slot?": "Khởi chạy với ô lưu này?",
+  "Only this story slot will be available to the game. Every other slot is kept in the automatic backup and can be selected again later.": "Trò chơi sẽ chỉ thấy ô lưu cốt truyện này. Mọi ô lưu khác được giữ trong bản sao lưu tự động và có thể được chọn lại sau.",
+  "Progress made after launch stays in the active saves.": "Tiến độ sau khi khởi chạy được lưu trong các tệp lưu hiện hành.",
 } satisfies Record<string, string>
