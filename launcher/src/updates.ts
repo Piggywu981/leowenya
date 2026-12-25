@@ -13,6 +13,11 @@ import { invoke } from '@tauri-apps/api/core'
 
 const laterKey = 'leowenya.updateLater'
 
+/** Beta builds keep the stable update feed but say so instead of "up to date". */
+function isBetaVersion(version: string | undefined): boolean {
+  return !!version && /^\d+\.\d+\.\d+-beta\.\d+$/i.test(version)
+}
+
 function dismissUpdate(): void {
   const version = state.updateInfo?.latestVersion
   if (!version) return
@@ -36,7 +41,7 @@ function updateMenu(): string {
   return `<button type="button" class="rail-update-btn" id="rail-update-btn" popovertarget="update-menu"
       aria-label="${tx('Leowenya version')}"></button>
     <div class="action-menu" popover id="update-menu" role="group" aria-label="${tx('Leowenya update')}">
-      <p>${tx('Installed v{0}', state.boot.appVersion)}</p>
+      <p>${tx('Installed v{0}', state.boot.appVersion)}${isBetaVersion(state.boot.appVersion) ? ` · ${tx('Beta version')}` : ''}</p>
       ${state.boot.platform?.updateMode === 'manual' ? `
       <p>${tx('Download {0} and extract it into a new folder.', state.boot.platform.archive)}</p>
       <button type="button" data-action="open-link" data-link="releases">${icons.download}${tx('Open releases')}</button>` : `
@@ -163,7 +168,9 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     }
     if (manual) showCheckResult(info.updateAvailable
       ? t('Leowenya {0} is available', info.latestVersion)
-      : t("You're up to date"))
+      : isBetaVersion(info.currentVersion || state.boot.appVersion)
+        ? t("You're using a beta version ({0}). The latest stable version is {1}.", info.currentVersion || state.boot.appVersion, info.latestVersion)
+        : t("You're up to date"))
   } catch (error) {
     if (manual) showCheckResult(backendText(String(error)), true)
   } finally {

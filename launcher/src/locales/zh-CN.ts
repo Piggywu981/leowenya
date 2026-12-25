@@ -2681,4 +2681,6 @@ export default {
   "Leowenya save bundle": "Leowenya 存档包",
   "Exported {0} saves to {1}.": "已将 {0} 个存档导出到 {1}。",
   "Imported {0} save slots from the bundle.": "已从存档包导入 {0} 个存档槽。",
+  "Beta version": "测试版",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "当前运行的是测试版 {0}，最新稳定版为 {1}。",
 } satisfies Record<string, string>

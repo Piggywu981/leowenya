@@ -2470,4 +2470,6 @@ export default {
   "Leowenya save bundle": "حزمة حفظات Leowenya",
   "Exported {0} saves to {1}.": "تم تصدير {0} حفظات إلى {1}.",
   "Imported {0} save slots from the bundle.": "تم استيراد {0} فتحة حفظ من الحزمة.",
+  "Beta version": "إصدار تجريبي",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "تستخدم إصدارًا تجريبيًا ({0}). أحدث إصدار مستقر هو {1}.",
 } satisfies Record<string, string>

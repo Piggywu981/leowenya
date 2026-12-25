@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.6-beta.1 - 2026-12-25
+
+> **Beta 1 test build.** This is the first published test build of the
+> Vodka v0.9.2 sync and the new save tools. The stable update channel stays
+> on v0.2.5; checking for updates from this build identifies it as beta.
 
 - Launcher / Saves: **one-file export and import for moving saves between
   devices**. “Export saves” writes every file in the active save tree to one
@@ -83,9 +87,14 @@
   save-slot progress cards, component installs, fork GitHub/mirror
   self-update and alternate-target development build refresh are retained.
   Kept the fork's multi-source updater and existing benchmark downloader
-  instead of adopting upstream's GTAHub-only endpoints. Experimental only:
-  not published as a release package; real-game controller/frame-pacing
-  behaviour still needs play testing.
+  instead of adopting upstream's GTAHub-only endpoints. First published as
+  this beta test build; wider real-game controller/frame-pacing and selected
+  slot play testing is still welcome.
+- Launcher / Updates: **identify beta builds when checking for updates**.
+  The version menu labels a prerelease as beta, and a manual update check
+  reports the installed beta and the latest stable version instead of
+  claiming the launcher is up to date. Beta builds keep checking the stable
+  release channel.
 - Launcher / Saves: current story saves are listed as individual slot cards,
   newest first by the game's own saved time. Each readable slot shows its
   localized mission/checkpoint node name, an automatic/manual save badge,

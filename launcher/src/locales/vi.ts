@@ -2537,4 +2537,6 @@ export default {
   "Leowenya save bundle": "Gói bản lưu Leowenya",
   "Exported {0} saves to {1}.": "Đã xuất {0} bản lưu đến {1}.",
   "Imported {0} save slots from the bundle.": "Đã nhập {0} ô lưu từ gói.",
+  "Beta version": "Phiên bản beta",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "Bạn đang dùng phiên bản beta ({0}). Phiên bản ổn định mới nhất là {1}.",
 } satisfies Record<string, string>

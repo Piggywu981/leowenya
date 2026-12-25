@@ -2720,4 +2720,6 @@ export default {
   "Leowenya save bundle": "Leowenya 存檔包",
   "Exported {0} saves to {1}.": "已將 {0} 個存檔匯出至 {1}。",
   "Imported {0} save slots from the bundle.": "已從存檔包匯入 {0} 個存檔槽。",
+  "Beta version": "測試版",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "目前執行的是測試版 {0}，最新穩定版為 {1}。",
 } satisfies Record<string, string>

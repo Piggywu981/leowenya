@@ -2470,4 +2470,6 @@ export default {
   "Leowenya save bundle": "Paquete de partidas de Leowenya",
   "Exported {0} saves to {1}.": "Se exportaron {0} partidas a {1}.",
   "Imported {0} save slots from the bundle.": "Se importaron {0} ranuras de partida del paquete.",
+  "Beta version": "Versión beta",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "Estás usando una versión beta ({0}). La última versión estable es {1}.",
 } satisfies Record<string, string>

@@ -2470,4 +2470,6 @@ export default {
   "Leowenya save bundle": "Leowenya kayıt paketi",
   "Exported {0} saves to {1}.": "{0} kayıt şuraya dışa aktarıldı: {1}.",
   "Imported {0} save slots from the bundle.": "Paketten {0} kayıt yuvası içe aktarıldı.",
+  "Beta version": "Beta sürümü",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "Bir beta sürümü ({0}) kullanıyorsunuz. En son kararlı sürüm {1}.",
 } satisfies Record<string, string>

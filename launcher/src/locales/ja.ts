@@ -2633,4 +2633,6 @@ export default {
   "Leowenya save bundle": "Leowenya セーブバンドル",
   "Exported {0} saves to {1}.": "{0} 件のセーブを {1} にエクスポートしました。",
   "Imported {0} save slots from the bundle.": "バンドルから {0} 件のセーブスロットをインポートしました。",
+  "Beta version": "ベータ版",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "現在ベータ版 {0} を使用しています。最新の安定版は {1} です。",
 } satisfies Record<string, string>

@@ -7,7 +7,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 
 // Run the actual event handlers without booting Tauri, making network calls,
 // opening native dialogs, or starting a process. Replace only their host APIs.
-const names = ['drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+const names = ['isBetaVersion', 'drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
@@ -24,7 +24,7 @@ function fixture(renderMenu = false) {
     pathFields: [], cacheEdit: undefined, el: () => null, esc: String, backendText: String,
     starting: false, process: undefined, runtimeBusy: false, updateInstalling: false, updateChecking: false,
     config: { paths: { leowenyaExe: core } }, notices, requests, icons: { chevron: '' },
-    t: (text, arg) => text.replace('{0}', arg), tx: text => text, formatBytes: String,
+    t: (text, ...args) => args.reduce((value, arg, index) => value.replace('{' + index + '}', arg), text), tx: text => text, formatBytes: String,
     setNotice: error => notices.push(String(error)),
     updateChrome() {}, boot: {}, updateInfo: null, colorSaveTimer: undefined, bindingsSaveTimer: undefined,
     settingFlushTimer: undefined, configQueue: Promise.resolve(), settingsQueue: Promise.resolve(),
@@ -335,4 +335,18 @@ test('Later survives reload only for that release and manual checks always give 
   s.requests.at(-1).reject('offline')
   await offline
   assert.equal(result.textContent, 'offline')
+})
+
+test('a beta build says it is beta when checking updates instead of claiming it is up to date', async () => {
+  const s = fixture()
+  s.boot = { appVersion: '0.2.6-beta.1' }
+  const result = { classList: { toggle() {} } }
+  s.el = id => id === 'update-result' ? result : { matches: () => true }
+  const check = s.checkForUpdates(true)
+  s.requests.at(-1).resolve({ currentVersion: '0.2.6-beta.1', latestVersion: '0.2.5', updateAvailable: false })
+  await check
+  assert.equal(result.textContent, "You're using a beta version (0.2.6-beta.1). The latest stable version is 0.2.5.")
+  assert.equal(s.isBetaVersion('0.2.6-beta.1'), true)
+  assert.equal(s.isBetaVersion('0.2.6-rc.1'), false)
+  assert.equal(s.isBetaVersion('0.2.6'), false)
 })

@@ -2682,4 +2682,6 @@ export default {
   "Leowenya save bundle": "Leowenya 저장 번들",
   "Exported {0} saves to {1}.": "{0}개의 저장을 {1}(으)로 내보냈습니다.",
   "Imported {0} save slots from the bundle.": "번들에서 저장 슬롯 {0}개를 가져왔습니다.",
+  "Beta version": "베타 버전",
+  "You're using a beta version ({0}). The latest stable version is {1}.": "현재 베타 버전 {0}을(를) 사용 중입니다. 최신 안정 버전은 {1}입니다.",
 } satisfies Record<string, string>
