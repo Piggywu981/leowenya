@@ -2684,4 +2684,6 @@ export default {
   "Imported {0} save slots from the bundle.": "번들에서 저장 슬롯 {0}개를 가져왔습니다.",
   "Beta version": "베타 버전",
   "You're using a beta version ({0}). The latest stable version is {1}.": "현재 베타 버전 {0}을(를) 사용 중입니다. 최신 안정 버전은 {1}입니다.",
+  "Alpha version": "Alpha 버전",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "현재 Alpha 버전 {0}을(를) 테스트 중입니다. 최신 안정 버전은 {1}입니다.",
 } satisfies Record<string, string>

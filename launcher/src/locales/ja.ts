@@ -2635,4 +2635,6 @@ export default {
   "Imported {0} save slots from the bundle.": "バンドルから {0} 件のセーブスロットをインポートしました。",
   "Beta version": "ベータ版",
   "You're using a beta version ({0}). The latest stable version is {1}.": "現在ベータ版 {0} を使用しています。最新の安定版は {1} です。",
+  "Alpha version": "Alpha 版",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "現在 Alpha 版 {0} をテスト中です。最新の安定版は {1} です。",
 } satisfies Record<string, string>

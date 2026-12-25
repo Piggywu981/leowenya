@@ -7,7 +7,7 @@ import { launcherScript, statements } from './launcher-source.mjs'
 
 // Run the actual event handlers without booting Tauri, making network calls,
 // opening native dialogs, or starting a process. Replace only their host APIs.
-const names = ['isBetaVersion', 'drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
+const names = ['isAlphaVersion', 'isBetaVersion', 'drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate', 'dismissUpdate', 'guardRepeat', 'updateBusy', 'showPreviousVersions', 'installUpdate', 'isBusyProcess', 'checkForUpdates', 'updateLocksClose',
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
@@ -349,4 +349,18 @@ test('a beta build says it is beta when checking updates instead of claiming it 
   assert.equal(s.isBetaVersion('0.2.6-beta.1'), true)
   assert.equal(s.isBetaVersion('0.2.6-rc.1'), false)
   assert.equal(s.isBetaVersion('0.2.6'), false)
+})
+
+test('an alpha build is identified as alpha when checking updates', async () => {
+  const s = fixture()
+  s.boot = { appVersion: '0.2.7-alpha.1' }
+  const result = { classList: { toggle() {} } }
+  s.el = id => id === 'update-result' ? result : { matches: () => true }
+  const check = s.checkForUpdates(true)
+  s.requests.at(-1).resolve({ currentVersion: '0.2.7-alpha.1', latestVersion: '0.2.6', updateAvailable: false })
+  await check
+  assert.equal(result.textContent, "You're testing an alpha version (0.2.7-alpha.1). The latest stable version is 0.2.6.")
+  assert.equal(s.isAlphaVersion('0.2.7-alpha.1'), true)
+  assert.equal(s.isAlphaVersion('0.2.6-beta.1'), false)
+  assert.equal(s.isAlphaVersion('0.2.6'), false)
 })

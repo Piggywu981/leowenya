@@ -2683,4 +2683,6 @@ export default {
   "Imported {0} save slots from the bundle.": "已从存档包导入 {0} 个存档槽。",
   "Beta version": "测试版",
   "You're using a beta version ({0}). The latest stable version is {1}.": "当前运行的是测试版 {0}，最新稳定版为 {1}。",
+  "Alpha version": "Alpha 版",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "当前运行的是 Alpha 测试版 {0}，最新稳定版为 {1}。",
 } satisfies Record<string, string>

@@ -337,7 +337,7 @@ if (-not $AllowDirty) {
 }
 
 # One version everywhere: the launcher reads its own to offer updates.
-# Supports stable X.Y.Z and SemVer prereleases X.Y.Z-beta.N / X.Y.Z-rc.N (where
+# Supports stable X.Y.Z and SemVer prereleases X.Y.Z-alpha.N / -beta.N / -rc.N (where
 # CHANGELOG.md may already carry the base X.Y.Z section header).
 $version = Get-PackageVersion (Join-Path $launcherDir 'src-tauri\Cargo.toml') 'leowenya-launcher'
 $baseVersion = ($version -split '-', 2)[0]
@@ -349,8 +349,8 @@ $versions = [ordered]@{
     'launcher/package.json' = (Get-Content -Raw -LiteralPath (Join-Path $launcherDir 'package.json') | ConvertFrom-Json).version
 }
 $mismatches = @($versions.Values | Where-Object { $_ -isnot [string] -or $_ -cne $version })
-$changelogOk = ($changelogVersion -ceq $version) -or ($version -cmatch '-(?:beta|rc)\.\d+$' -and $changelogVersion -ceq $baseVersion)
-if ($version -cnotmatch '^\d+\.\d+\.\d+(?:-(?:beta|rc)\.\d+)?$' -or $mismatches.Count -or -not $changelogOk) {
+$changelogOk = ($changelogVersion -ceq $version) -or ($version -cmatch '-(?:alpha|beta|rc)\.\d+$' -and $changelogVersion -ceq $baseVersion)
+if ($version -cnotmatch '^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$' -or $mismatches.Count -or -not $changelogOk) {
     $versions['CHANGELOG.md'] = $changelogVersion
     throw "Versions disagree: $(($versions.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')."
 }

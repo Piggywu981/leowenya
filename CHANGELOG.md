@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.2.7-alpha.1 - 2026-12-26
+
+> **Alpha test build — driving / streaming experiment.** This build is for
+> testing on the 8 GB RTX 5070 Laptop with DLSS Frame Generation 2× kept on.
+> It is not a stable release and has not yet been play-tested on the road.
+> The stable channel remains on v0.2.6.
+
+- **GPU / VRAM pressure: stop pre-emptively dropping middle-distance mips
+  when only the Frame Generation reserve is crossed.** With 2× FG on an 8 GB
+  card, v0.2.6 raised streaming pressure straight to level 2 whenever use
+  crossed the lower FG-adjusted target (about 6516 MiB in the recorded run)
+  even though the ordinary target before FG reserve (about 6900 MiB) and the
+  hardware budget (about 7123 MiB) were not reached. That repeated 106 times
+  in the recorded session and thinned band 0 by two mip levels and bands 1
+  and 2 by one. Alpha 0.2.7 uses a distinct level-1 floor for the FG reserve
+  band: only the farthest two bands lose one mip each; bands 2 and 3 keep
+  their title-chosen detail. Crossing the ordinary target still raises to
+  level 2; sustained pressure and budget overruns still raise to levels 3/4,
+  and allocation refusals and the FG burst reserve itself are unchanged.
+  This is a visual-stability hypothesis to test, not a claimed frame-rate
+  improvement or a reduction of the FG reservation.
+- **CPU / submission: widen the deferred-list translator pool on large
+  processors.** In the recorded Core Ultra 9 275HX (24 logical processors)
+  session, preparation and waiting for list translation dominated long
+  frames. Alpha uses up to 12 translator workers for 24+ logical processors
+  instead of the previous cap of 8. The existing streaming yield policy,
+  priority inheritance, explicit `LEOWENYA_THIN_THREADS` override and all
+  other processor sizes are unchanged. Setting
+  `LEOWENYA_THIN_THREADS=8` restores the v0.2.6 pool for an A/B comparison.
+- **Alpha is labelled as alpha.** The version menu and manual update check
+  identify this build as an alpha test build instead of claiming it is the
+  latest stable release. The release builder accepts the alpha identifier.
+
+Both runtime changes are isolated to the GPU crate; the stable v0.2.6 release
+and its tag remain available for rollback. GPU policy tests cover the revised
+levels, recovery, sustained emergency and refusal paths; processor-sizing
+tests cover 24/32-thread defaults and explicit overrides. Real driving,
+traffic density, texture visibility and frame-time results are still needed
+from the alpha tester before deciding whether either change belongs in a
+later stable build.
+
 ## 0.2.6 - 2026-12-25
 
 **Leowenya v0.2.6 is the stable release of the Beta 1 / Beta 2 line.**

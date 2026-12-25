@@ -367,7 +367,12 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 /// [pressure floor](CardPressure::floor). Down one after a calm of
 /// [`LOWER_FRAMES`] frames without uncovered refusals above the card's
 /// floor. Emergency levels need confirmed room below the usual margin.
-/// Using only the FG reserve allows recovery to level 2, even with a
+/// Using only the FG reserve holds level 1: the farthest two bands lose one
+/// mip each, while bands 2 and 3 keep their detail. Crossing the ordinary
+/// target (or a refusal) still raises the floor to 2 or more, so the FG
+/// reservation continues to protect the next generated-frame burst without
+/// pre-emptively dropping middle-distance textures. Allows recovery to level 2
+/// from an emergency, even with a
 /// busy pool. The calm doubles when a lowering is undone within its
 /// bounce window, up to [`MOST_BOUNCES`] doublings, and halves for each full
 /// window a lowering holds. Emergency levels use a longer window to
@@ -416,7 +421,11 @@ impl CardPressure {
     fn floor(self) -> u32 {
         match self {
             Self::Unknown | Self::Clear => 0,
-            Self::FgReserve | Self::Margin => CARD_OVER,
+            // The FG reservation alone is already covered by a gentler first
+            // tier. A real crossing of the ordinary target (Margin) still
+            // takes CARD_OVER, and sustained pressure/escalation is unchanged.
+            Self::FgReserve => FG_RESERVE_FLOOR,
+            Self::Margin => CARD_OVER,
             Self::Sustained => EMERGENCY,
             Self::OverBudget => MOST_PRESSURE,
         }
@@ -426,6 +435,10 @@ impl CardPressure {
 pub(crate) const MOST_PRESSURE: u32 = 4;
 /// Keep the nearest band whole for short excursions into the margin.
 const CARD_OVER: u32 = 2;
+/// Above the FG-adjusted target but at or below the ordinary card target:
+/// thin only the farthest bands by one mip. Crossing the ordinary target
+/// raises the floor to [`CARD_OVER`].
+const FG_RESERVE_FLOOR: u32 = 1;
 const EMERGENCY: u32 = 3;
 const SUSTAINED_FRAMES: u64 = 300;
 const RAISE_FRAMES: u32 = 8;
@@ -1579,7 +1592,7 @@ mod tests {
     }
 
     #[test]
-    fn fg_reserve_holds_far_thinning_through_map_pause_without_charging_near_mips() {
+    fn fg_reserve_thins_only_farthest_bands_and_recovers_below_its_target() {
         // #4928: 12 GiB RTX, 2x configured even while the menu pauses generation.
         let budget = 10_770 << 20;
         let target = target_for(budget, fg_headroom(1));
@@ -1588,15 +1601,19 @@ mod tests {
         let mut look = Look::default();
         let mut p = Pressure::default();
         let card = |used| Figures { budget, system: budget, used };
-        assert_eq!(run_fg(&mut look, &mut p, card(target + 1), 0, 900), [1, 2]);
+        assert_eq!(run_fg(&mut look, &mut p, card(target + 1), 0, 900), [1]);
+        assert_eq!(p.level, FG_RESERVE_FLOOR);
         for used in [10_326 << 20, base, target + 1] {
             assert!(run_fg(&mut look, &mut p, card(used), 0, 900).is_empty());
             assert_eq!(look.pressure(), CardPressure::FgReserve);
             assert_eq!(look.over_since, Some(1));
             assert_eq!(adaptive_drop(p.level, 3), 0);
+            assert_eq!(adaptive_drop(p.level, 2), 0);
+            assert_eq!(adaptive_drop(p.level, 1), 1);
+            assert_eq!(adaptive_drop(p.level, 0), 1);
         }
         // Recover far mips only once the full reserve is free.
-        assert_eq!(run_fg(&mut look, &mut p, card(target), 0, LOWER_FRAMES * 2), [1, 0]);
+        assert_eq!(run_fg(&mut look, &mut p, card(target), 0, LOWER_FRAMES * 2), [0]);
     }
 
     #[test]
@@ -1606,7 +1623,12 @@ mod tests {
             let mut p = Pressure::default();
             let base = Figures { budget, system: budget, used: target_for(budget, 0) };
             let margin = Figures { used: base.used + 1, ..base };
-            assert_eq!(run_fg(&mut look, &mut p, base, 0, 900), [1, 2]);
+            assert_eq!(run_fg(&mut look, &mut p, base, 0, 900), [1]);
+            // A real crossing of the ordinary target raises to level 2; a
+            // single frame back in the FG-reserve band clears that hot streak.
+            assert_eq!(run_fg(&mut look, &mut p, margin, 0, RAISE_FRAMES), [2]);
+            assert!(run_fg(&mut look, &mut p, base, 0, 1).is_empty());
+            assert_eq!(p.level, 2);
             for _ in 0..2 {
                 assert!(run_fg(&mut look, &mut p, margin, 0, SUSTAINED_FRAMES as u32 - 1).is_empty());
                 assert_eq!(look.pressure(), CardPressure::Margin);
@@ -1629,8 +1651,8 @@ mod tests {
             for (hot, refused) in [(spike, 0), (base, 1)] {
                 let mut look = Look::default();
                 let mut p = Pressure::default();
-                assert_eq!(run_fg(&mut look, &mut p, base, 0, 900), [1, 2]);
-                assert_eq!(run_fg(&mut look, &mut p, hot, refused, RAISE_FRAMES * 2), [3, 4]);
+                assert_eq!(run_fg(&mut look, &mut p, base, 0, 900), [1]);
+                assert_eq!(run_fg(&mut look, &mut p, hot, refused, RAISE_FRAMES * 3), [2, 3, 4]);
                 assert!(run_fg(&mut look, &mut p, margin, 0, 900).is_empty());
                 for level in [3, 2] {
                     assert!(run_fg(&mut look, &mut p, base, 0, LOWER_FRAMES - 1).is_empty());
@@ -1638,7 +1660,8 @@ mod tests {
                     assert!(run_fg(&mut look, &mut p, base, 0, LOWER_FRAMES - 1).is_empty());
                     assert_eq!(run_fg(&mut look, &mut p, base, 0, 1), [level]);
                 }
-                assert!(run_fg(&mut look, &mut p, base, 0, 900).is_empty());
+                assert_eq!(run_fg(&mut look, &mut p, base, 0, 900), [1]);
+                assert_eq!(p.level, FG_RESERVE_FLOOR);
                 assert_eq!(adaptive_drop(p.level, 3), 0);
             }
         }

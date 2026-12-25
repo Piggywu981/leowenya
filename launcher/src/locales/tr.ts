@@ -2472,4 +2472,6 @@ export default {
   "Imported {0} save slots from the bundle.": "Paketten {0} kayıt yuvası içe aktarıldı.",
   "Beta version": "Beta sürümü",
   "You're using a beta version ({0}). The latest stable version is {1}.": "Bir beta sürümü ({0}) kullanıyorsunuz. En son kararlı sürüm {1}.",
+  "Alpha version": "Alfa sürümü",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "Bir alfa sürümünü ({0}) test ediyorsunuz. En son kararlı sürüm {1}.",
 } satisfies Record<string, string>

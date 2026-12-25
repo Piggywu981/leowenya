@@ -3206,6 +3206,13 @@ fn threads_for(logical: usize, physical: usize, explicit: Option<usize>, cap_16t
         // threads on 14-16T. Larger pools can already fit both sets of
         // eight, and a 12T pool still gets its usual six translators.
         (logical / 2).min(6)
+    } else if logical >= 24 {
+        // Alpha 0.2.7 streaming/CPU pilot: let larger processors use twelve
+        // translators instead of stopping at eight. Recorded heavy-content
+        // frames waited mostly here (thin_wait_ms); the title/background
+        // placement still leaves dedicated fast cores. Explicit
+        // LEOWENYA_THIN_THREADS and the streaming yield policy still apply.
+        (logical / 2).min(12)
     } else {
         (logical / 2).min(8)
     }
@@ -5935,11 +5942,11 @@ mod scheduler_tests {
     fn translator_pool_and_streaming_boosts_follow_worker_affinity() {
         // frame threads, physical frame cores, background, available, fast, logical, workers, boost-only, active
         for (frame, physical, background, available, fast, budget, workers, boost_only, active) in [
-            (8, 8, 16, 24, false, 24, 8, 7, 8),
+            (8, 8, 16, 24, false, 24, 12, 10, 11),
             (8, 8, 16, 24, true, 8, 3, 2, 3),
             (8, 8, 16, 12, false, 12, 6, 4, 5),
             (12, 6, 8, 20, false, 20, 8, 7, 8),
-            (16, 8, 8, 24, false, 24, 8, 7, 8),
+            (16, 8, 8, 24, false, 24, 12, 10, 11),
             (8, 4, 0, 8, false, 8, 2, 1, 2),
             (12, 6, 0, 12, false, 12, 6, 4, 5),
             (16, 8, 0, 16, false, 16, 8, 6, 7),
@@ -5960,7 +5967,7 @@ mod scheduler_tests {
         for (logical, physical, expected, capped) in [
             (6, 6, 2, 2), (8, 4, 2, 2), (8, 8, 3, 3), (10, 5, 5, 5), (12, 6, 6, 6),
             (14, 7, 7, 6), (15, 0, 7, 6), (16, 8, 8, 6), (16, 4, 2, 2), (17, 0, 8, 8),
-            (24, 12, 8, 8), (32, 16, 8, 8),
+            (24, 12, 12, 12), (32, 16, 12, 12),
         ] {
             for (cap, count) in [(false, expected), (true, capped)] {
                 assert_eq!(threads_for(logical, physical, None, cap), count);

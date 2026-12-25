@@ -8,7 +8,7 @@ import { t } from '../src/i18n.ts'
 import { runtimePlan } from '../src/runtimePlan.ts'
 
 const names = [
-  'tx', 'esc', 'leowenyaRootDir', 'openRuntimeFolder', 'isBetaVersion', 'updateMenu', 'checkForUpdates', 'showPreviousVersions',
+  'tx', 'esc', 'leowenyaRootDir', 'openRuntimeFolder', 'isAlphaVersion', 'isBetaVersion', 'updateMenu', 'checkForUpdates', 'showPreviousVersions',
   'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',

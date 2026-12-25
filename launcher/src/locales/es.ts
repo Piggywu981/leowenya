@@ -2472,4 +2472,6 @@ export default {
   "Imported {0} save slots from the bundle.": "Se importaron {0} ranuras de partida del paquete.",
   "Beta version": "Versión beta",
   "You're using a beta version ({0}). The latest stable version is {1}.": "Estás usando una versión beta ({0}). La última versión estable es {1}.",
+  "Alpha version": "Versión alfa",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "Estás probando una versión alfa ({0}). La última versión estable es {1}.",
 } satisfies Record<string, string>

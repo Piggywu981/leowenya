@@ -2472,4 +2472,6 @@ export default {
   "Imported {0} save slots from the bundle.": "تم استيراد {0} فتحة حفظ من الحزمة.",
   "Beta version": "إصدار تجريبي",
   "You're using a beta version ({0}). The latest stable version is {1}.": "تستخدم إصدارًا تجريبيًا ({0}). أحدث إصدار مستقر هو {1}.",
+  "Alpha version": "إصدار ألفا",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "أنت تختبر إصدار ألفا ({0}). أحدث إصدار مستقر هو {1}.",
 } satisfies Record<string, string>

@@ -2539,4 +2539,6 @@ export default {
   "Imported {0} save slots from the bundle.": "Đã nhập {0} ô lưu từ gói.",
   "Beta version": "Phiên bản beta",
   "You're using a beta version ({0}). The latest stable version is {1}.": "Bạn đang dùng phiên bản beta ({0}). Phiên bản ổn định mới nhất là {1}.",
+  "Alpha version": "Phiên bản alpha",
+  "You're testing an alpha version ({0}). The latest stable version is {1}.": "Bạn đang thử nghiệm phiên bản alpha ({0}). Phiên bản ổn định mới nhất là {1}.",
 } satisfies Record<string, string>
