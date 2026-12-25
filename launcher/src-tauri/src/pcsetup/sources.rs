@@ -1,6 +1,6 @@
 use super::*;
 use crate::platform::fixed_drive;
-use crate::save_import::{TITLE, check_importable, plain_dir, shown_slots};
+use crate::save_import::{SaveSlotDetails, TITLE, check_importable, plain_dir, shown_slots, slot_details};
 use std::io::Read as _;
 
 const FORMER: &str = "Used before";
@@ -22,6 +22,9 @@ pub struct SaveSource {
     pub importable: bool,
     /// False for a folder used before on a network or removable drive.
     pub checked: bool,
+    /// Readable story slots, newest first, so Other save folders can show
+    /// their individual progress cards without another round trip.
+    pub slot_details: Vec<SaveSlotDetails>,
 }
 
 /// `previous` are the data folders the launcher used before. Without them only
@@ -170,6 +173,7 @@ fn collect_sources(
         }
         let checked = !former || fixed_drive(&dir);
         let (mut slots, mut newest, mut other_profiles) = (0, 0, 0);
+        let mut details = Vec::new();
         if checked && (!former || plain_dir(&dir.join(TITLE).join("saves"))) {
             let Ok(saves) = crate::save_import::separate_source(&dir, current) else {
                 continue;
@@ -181,6 +185,9 @@ fn collect_sources(
                 continue;
             }
             (slots, newest, other_profiles) = shown_slots(&saves);
+            if slots > 0 {
+                details = slot_details(&saves);
+            }
         }
         if former || slots + other_profiles > 0 {
             found.push(SaveSource {
@@ -192,6 +199,7 @@ fn collect_sources(
                 newest,
                 importable: importable && slots > 0,
                 checked,
+                slot_details: details,
             });
         }
     }

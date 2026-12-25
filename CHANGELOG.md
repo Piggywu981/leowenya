@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Launcher / Saves: **show the individual slots of every legacy save folder**.
+  Windows discovery now checks each folder directly under Local AppData for
+  the game's `data\7952987A\saves` tree, instead of recognising only a short
+  brand-name allowlist. Existing Victory and LARP progress, Vodka, renamed
+  forks and the historical nested layout are found; unrelated application
+  data is ignored and aliases remain deduplicated. Each discovered folder
+  carries its readable story slots with it, so the Other save folders
+  section displays the same progress/name cards with “Launch with this slot”
+  immediately, without first opening the folder or importing it.
 - Launcher / Saves: **choose a specific story slot to launch**, not only a
   whole save folder. Every readable slot in the current saves, each automatic
   or manual backup, and each discovered other save folder can be expanded and

@@ -9,7 +9,7 @@ import { saveSlotView } from '../src/saveSlots.ts'
 // Exercise the launcher handlers with deferred IPC and no native dialogs or file access.
 const names = ['formerFolders', 'rememberFolder', 'useSaveSource', 'clearSaveSourcesNotice', 'redrawSaves', 'saveError', 'otherProfiles', 'saveSlotRow', 'saveReason', 'backupRow', 'saveDate', 'slotCount', 'saveChangesBlocked', 'changeSaves',
   'rememberBackup', 'importSaveSource', 'isBusyProcess', 'refreshSetup', 'shaderFolderIssue', 'refreshPcChecks', 'refreshSaveSources', 'renderSaves', 'setNotice', 'runAction', 'runSaveAction', 'changePath', 'savePath',
-  'slotSetKey', 'slotLaunchAttrs', 'expandedSlots']
+  'slotSetKey', 'slotLaunchAttrs', 'slotCards', 'expandedSlots']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
 const script = new Script(launcherScript(`const FOLDERS_KEY = 'leowenya-data-folders'\nconst slotSets = new Map(), openSlotSets = new Set()\n` + handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), { filename: 'launcher:save-picker' })
@@ -476,6 +476,29 @@ test('slot browser reads readable slots from a backup and another save folder wi
   request.resolve([slots[0]])
   await showFolder
   assert.match(s.html, /class="btn sm save-slot-launch" data-slot="SARC0001" data-action="saves-launch" data-slot-source="folder" data-destination="A" data-source="source"/)
+})
+
+test('discovered AppData folders show every story slot immediately as launchable cards', () => {
+  const s = fixture()
+  const victory = {
+    ...automatic, dataDir: 'C:/Users/Player/AppData/Local/victory/data', label: 'Victory (AppData)', slots: 1, newest: 95,
+    slotDetails: [{ slot: 'SARC0015', savedAt: 95, nodeName: 'Old checkpoint', autosave: false, storyProgress: 48, overallProgress: 40 }],
+  }
+  const larp = {
+    ...automatic, dataDir: 'C:/Users/Player/AppData/Local/larp/data', label: 'LARP (AppData)', slots: 1, newest: 90,
+    slotDetails: [{ slot: 'SARC0015', savedAt: 90, nodeName: 'Earlier checkpoint', autosave: true, storyProgress: 41, overallProgress: 32 }],
+  }
+  s.saveSources = [victory, larp]
+  s.config.paths.dataDir = 'C:/Users/Player/AppData/Local/leowenya/data'
+  s.renderPane()
+  assert.match(s.html, /Victory \(AppData\)/)
+  assert.match(s.html, /LARP \(AppData\)/)
+  assert.match(s.html, /class="page-cols save-source-cards"/, 'inline cards use the full-width multi-column layout')
+  assert.equal(s.html.match(/class="btn sm save-slot-launch"/g)?.length, 2)
+  assert.match(s.html, /Old checkpoint[\s\S]*?data-source="C:\/Users\/Player\/AppData\/Local\/victory\/data"[\s\S]*?Launch with this slot/)
+  assert.match(s.html, /Earlier checkpoint[\s\S]*?data-source="C:\/Users\/Player\/AppData\/Local\/larp\/data"[\s\S]*?Launch with this slot/)
+  assert.doesNotMatch(s.html, /data-action="saves-slots"/, 'already provided slot cards need no second click to reveal them')
+  assert.equal(s.requests.filter(item => item.command === 'list_save_slots').length, 0)
 })
 
 test('launching a chosen slot confirms first, backs up through IPC, and only then starts the game', async () => {

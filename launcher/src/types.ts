@@ -450,4 +450,6 @@ export interface SaveSource {
   importable: boolean
   /** False for a folder used before on a network or removable drive. */
   checked: boolean
+  /** Readable story slots returned with discovery, newest first. */
+  slotDetails?: import('./api/saves').SaveSlotDetails[]
 }

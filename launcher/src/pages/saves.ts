@@ -167,8 +167,12 @@ function expandedSlots(dataDir: string, source: SlotSource, disabled: string): s
   if (!loaded || loaded.loading) return `<div class="save-set-slots" role="status"><p class="runtime-detail">${tx('Checking…')}</p></div>`
   if (loaded.error) return `<div class="save-set-slots">${saveError(loaded.error)}</div>`
   if (!loaded.slots?.length) return `<div class="save-set-slots"><p class="save-empty">${tx('No story saves yet.')}</p></div>`
+  return slotCards(loaded.slots, dataDir, source, disabled)
+}
+
+function slotCards(slots: SaveSlotDetails[], dataDir: string, source: SlotSource, disabled: string): string {
   const attrs = slotLaunchAttrs(dataDir, source, disabled)
-  return `<div class="save-set-slots"><div class="save-slot-list">${loaded.slots.map(slot => saveSlotRow(slot, attrs)).join('')}</div></div>`
+  return `<div class="save-set-slots"><div class="save-slot-list">${slots.map(slot => saveSlotRow(slot, attrs)).join('')}</div></div>`
 }
 
 function saveSlotRow(slot: SaveSlotDetails, launch = ''): string {
@@ -216,6 +220,7 @@ function renderSaves(): string {
   const disabled = saveChangesBlocked() ? ' disabled' : ''
   const destination = `data-destination="${esc(dataDir)}"`
   const sources = (state.saveSources ?? []).filter(src => src.dataDir !== dataDir)
+  const inlineSourceCards = sources.some(src => src.slotDetails?.length)
   const lost = current && !current.slots ? backups?.find(b => b.readable) : undefined
   const currentLaunch = slotLaunchAttrs(dataDir, { kind: 'current' }, disabled)
   const slotRows = (current?.slotDetails ?? []).map(slot => saveSlotRow(slot, currentLaunch)).join('')
@@ -236,14 +241,16 @@ function renderSaves(): string {
         ${result ? `<p class="runtime-files-note">${esc(backendText(result))}</p>` : ''}
       </div>
       <div class="runtime-actions" role="group" aria-label="${esc(src.dataDir)}">
-        ${src.slots ? `<button type="button" class="btn sm" data-action="saves-slots" data-slot-source="folder" ${attrs}>${tx('Choose a slot')}</button>` : ''}
+        ${src.slots && !src.slotDetails?.length ? `<button type="button" class="btn sm" data-action="saves-slots" data-slot-source="folder" ${attrs}>${tx('Choose a slot')}</button>` : ''}
         ${src.importable ? `<button type="button" class="btn sm primary" id="save-source-${index}" data-action="saves-import" ${attrs}>
           ${icons.download}<span>${tx('Import…')}</span>
         </button>` : ''}
         ${src.slots ? `<button type="button" class="btn sm${src.importable ? '' : ' primary'}" id="save-use-${index}" data-action="saves-use" ${attrs}>${tx('Use this folder')}</button>`
           : `<button type="button" class="btn sm" data-jump-settings="launcher" data-focus-path="dataDir">${tx('Choose data folder')}</button>`}
       </div>
-    </article>${expandedSlots(dataDir, { kind: 'folder', dataDir: src.dataDir }, disabled)}`
+    </article>${src.slotDetails?.length
+      ? slotCards(src.slotDetails, dataDir, { kind: 'folder', dataDir: src.dataDir }, disabled)
+      : expandedSlots(dataDir, { kind: 'folder', dataDir: src.dataDir }, disabled)}`
   }).join('')
   const busy = state.setupBusy === 'saves-preview' ? tx('Checking…')
     : state.setupBusy === 'saves-import' ? tx('Importing saves…')
@@ -277,7 +284,7 @@ function renderSaves(): string {
       <div class="card-head save-slots-head"><h2 class="card-title" id="save-slots-heading">${tx('Save slots')}</h2><span class="save-slots-order">${tx('Newest first')}</span></div>
       <div class="save-slot-list">${slotRows}</div>
     </section>` : ''}
-    <div class="page-cols">
+    <div class="page-cols${inlineSourceCards ? ' save-source-cards' : ''}">
     <section class="page-main" aria-labelledby="save-backups-heading">
       <div class="card-head"><h2 class="card-title" id="save-backups-heading">${tx('Backups')}</h2></div>
       ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')

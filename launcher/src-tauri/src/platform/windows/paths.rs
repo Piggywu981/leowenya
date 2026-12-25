@@ -103,31 +103,154 @@ pub(crate) fn fixed_drive(path: &Path) -> bool {
     unsafe { GetDriveTypeW(&root) == DRIVE_FIXED }
 }
 
-pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
+const SAVE_TITLE: &str = "7952987A";
+
+/// Display name for an AppData folder that actually contains this title's
+/// saves. Unknown forks keep their own folder name instead of being hidden.
+fn appdata_label(name: &str) -> String {
+    let display = match name.to_ascii_lowercase().as_str() {
+        "leowenya" => "Leowenya",
+        "larp" => "LARP",
+        "victory" => "Victory",
+        "vodka" => "Vodka",
+        _ => name,
+    };
+    format!("{display} (AppData)")
+}
+
+fn has_game_saves(data: &Path) -> bool {
+    data.join(SAVE_TITLE).join("saves").is_dir()
+}
+
+/// Find save data roots belonging to this title under a local AppData folder.
+///
+/// The old launcher forks used their own product-named folders (`larp`,
+/// `victory`, …) directly under LocalAppData. Every immediate `data\<title>\saves`
+/// tree is recognised regardless of the brand in the folder name, so renamed
+/// or future forks appear without another allowlist entry. Known historical
+/// names also keep the older nested layout that earlier discovery accepted.
+/// No configuration or save file is modified, and unrelated application data
+/// is ignored.
+fn save_candidates_in(local: &Path) -> Vec<(PathBuf, String)> {
+    use std::collections::HashSet;
     use std::fs;
-    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        candidates.push((local.join("leowenya").join("data"), "LeowenyaCity (AppData)".into()));
-        for entry in fs::read_dir(&local).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !(name.contains("leowenya") || name.contains("americas") || name.contains("gta")) {
-                continue;
+
+    let mut candidates = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |path: PathBuf, label: String| {
+        // Windows paths are case-insensitive. Folders may differ only by
+        // casing between an old shortcut and the real installation.
+        if seen.insert(path.to_string_lossy().to_lowercase()) {
+            candidates.push((path, label));
+        }
+    };
+    push(local.join("leowenya").join("data"), appdata_label("leowenya"));
+    let Ok(entries) = fs::read_dir(local) else {
+        return candidates;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let original = entry.file_name().to_string_lossy().into_owned();
+        let name = original.to_ascii_lowercase();
+        let data = path.join("data");
+        if has_game_saves(&data) {
+            push(data, appdata_label(&original));
+            continue;
+        }
+        let historical = name.contains("leowenya")
+            || name.contains("americas")
+            || name.contains("gta")
+            || name.contains("larp")
+            || name.contains("victory")
+            || name.contains("vodka")
+            || name.contains("dotka");
+        if !historical {
+            continue;
+        }
+        for sub in fs::read_dir(&path).into_iter().flatten().flatten() {
+            let nested = sub.path().join("data");
+            if has_game_saves(&nested) {
+                push(nested, appdata_label(&original));
             }
-            for sub in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
-                candidates.push((
-                    sub.path().join("data"),
-                    entry.file_name().to_string_lossy().into_owned(),
-                ));
-                for deeper in fs::read_dir(sub.path()).into_iter().flatten().flatten() {
-                    candidates.push((
-                        deeper.path().join("data"),
-                        entry.file_name().to_string_lossy().into_owned(),
-                    ));
+            for deeper in fs::read_dir(sub.path()).into_iter().flatten().flatten() {
+                let nested = deeper.path().join("data");
+                if has_game_saves(&nested) {
+                    push(nested, appdata_label(&original));
                 }
             }
         }
     }
     candidates
+}
+
+pub(crate) fn save_candidates() -> Vec<(PathBuf, String)> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|local| save_candidates_in(&local))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod save_candidate_tests {
+    use super::*;
+
+    fn story(data: &Path) {
+        let slot = data
+            .join(SAVE_TITLE)
+            .join("saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015");
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join("save"), b"story").unwrap();
+    }
+
+    #[test]
+    fn local_appdata_finds_victory_larp_and_renamed_fork_save_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().join("LocalAppData");
+        for brand in ["Victory", "larp", "Leowenya", "CustomFork", "Vodka"] {
+            story(&local.join(brand).join("data"));
+        }
+        // Other applications' data, a cache, and an unrelated nested data
+        // folder are not save candidates.
+        std::fs::create_dir_all(local.join("Unrelated/data")).unwrap();
+        std::fs::create_dir_all(local.join("Victory/cache")).unwrap();
+        let found = save_candidates_in(&local);
+        let roots: std::collections::BTreeMap<_, _> = found
+            .iter()
+            .map(|(path, label)| (path.strip_prefix(&local).unwrap().to_string_lossy().replace('\\', "/"), label.as_str()))
+            .collect();
+        let expected = std::collections::BTreeMap::from([
+            ("leowenya/data".to_owned(), "Leowenya (AppData)"),
+            ("Victory/data".to_owned(), "Victory (AppData)"),
+            ("larp/data".to_owned(), "LARP (AppData)"),
+            ("CustomFork/data".to_owned(), "CustomFork (AppData)"),
+            ("Vodka/data".to_owned(), "Vodka (AppData)"),
+        ]);
+        assert_eq!(roots, expected);
+        assert_eq!(found.len(), 5, "own root is not listed twice by casing");
+    }
+
+    #[test]
+    fn historical_nested_layout_still_finds_data_under_a_known_fork_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().join("LocalAppData");
+        story(&local.join("Victory-wrapper/package/data"));
+        story(&local.join("americas_launcher/container/inner/data"));
+        std::fs::create_dir_all(local.join("OtherWrapper/package/data")).unwrap();
+        let found = save_candidates_in(&local);
+        let names: std::collections::BTreeMap<_, _> = found
+            .iter()
+            .filter(|(path, _)| path.exists())
+            .map(|(path, label)| (path.strip_prefix(&local).unwrap().to_string_lossy().replace('\\', "/"), label.as_str()))
+            .collect();
+        let expected = std::collections::BTreeMap::from([
+            ("Victory-wrapper/package/data".to_owned(), "Victory-wrapper (AppData)"),
+            ("americas_launcher/container/inner/data".to_owned(), "americas_launcher (AppData)"),
+        ]);
+        assert_eq!(names, expected);
+    }
 }
 
 pub(crate) fn base_dir(

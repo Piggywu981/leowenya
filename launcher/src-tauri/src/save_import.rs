@@ -474,9 +474,15 @@ fn slot_source_root(data_dir: &Path, source: &SlotSource) -> Result<PathBuf> {
 
 fn source_slot_details(data_dir: &Path, source: &SlotSource) -> Result<Vec<SaveSlotDetails>> {
     let root = slot_source_root(data_dir, source)?;
-    let mut found = playable(&root);
+    Ok(slot_details(&root))
+}
+
+/// Readable story slots (newest first) at a saves root. Used by save-folder
+/// discovery so every discovered folder can render its cards immediately.
+pub(crate) fn slot_details(saves: &Path) -> Vec<SaveSlotDetails> {
+    let mut found = playable(saves);
     sort_details(&mut found);
-    Ok(found.details)
+    found.details
 }
 
 /// Make one readable story slot the only one the in-game load menu can pick,

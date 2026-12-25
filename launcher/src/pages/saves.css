@@ -5,6 +5,8 @@
 }
 .saves-page #saves-heading.save-current { padding-block: 16px; }
 .saves-page .runtime-row { padding-block: 13px; }
+.saves-page .page-cols.save-source-cards { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.saves-page .page-cols.save-source-cards > .side-card { position: static; }
 .saves-page .card-head, .saves-page .save-source, .saves-page .save-source .runtime-actions { flex-wrap: wrap; }
 .saves-page .card-head + .runtime-row { border-top: none; }
 .saves-page .runtime-info, .saves-page .runtime-detail, .save-confirm { overflow-wrap: anywhere; }
