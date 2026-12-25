@@ -2,14 +2,14 @@
 
 ## Unreleased
 
-- Launcher / Saves: **highlight the selected slot and its save archive**.
-  After a slot starts successfully, its progress card gets an accent outline,
-  tinted background and “Selected” badge; the current-save header, the
-  matching backup row, or the matching other-save-folder row gets the same
-  accent marker. The choice is stored by the launcher across restarts and
-  matched by archive plus slot, so the same SARC number in another archive is
-  not highlighted. A selected backup is reopened automatically to keep its
-  slot card visible; restoring a whole backup clears the old slot marker.
+- Launcher / Saves: **highlight only the selected slot card**. After a slot
+  is chosen successfully, that one progress card gets an accent outline,
+  tinted background and “Selected” badge. Archive headers, backup rows and
+  other-save-folder rows stay unhighlighted. The choice is stored across
+  restarts and matched by archive plus slot, so the same SARC number in
+  another archive is not highlighted. A selected backup is reopened
+  automatically to keep its chosen card visible; restoring a whole backup
+  clears the old slot marker.
 - Launcher / Saves: **show the individual slots of every legacy save folder**.
   Windows discovery now checks each folder directly under Local AppData for
   the game's `data\7952987A\saves` tree, instead of recognising only a short
@@ -23,12 +23,19 @@
   whole save folder. Every readable slot in the current saves, each automatic
   or manual backup, and each discovered other save folder can be expanded and
   launched directly. After confirmation the launcher backs up the complete
-  active save tree, keeps its non-story configuration, and exposes only the
-  chosen story slot to the game so the usual “newest slot” start rule cannot
-  pick a different progress. Other slots remain in the named automatic
-  backup and can be selected or restored later. New progress is written to
-  the active saves; backup and other-folder sources are read without changing
-  them. Available in all 14 launcher languages.
+  active save tree, keeps every other active story slot and the non-story
+  configuration, and installs/replaces only the chosen SARC slot. A Play
+  launch forwards a validated selected-slot hint to the runtime; for that
+  process the game's save enumeration hides the other story slots that
+  existed at startup, so its “newest slot” rule cannot pick another
+  progress. The launcher still reads and displays the whole active save set
+  normally—no backup restore is needed to see or choose the other slots.
+  New save containers created during the run remain visible, and the runtime
+  refuses updates/deletions of hidden original siblings so they cannot be
+  overwritten by a guessed slot name. Progress stays in the real active
+  saves; backup and other-folder sources are read without changing them.
+  Restore/import clears the launch hint. Available in all 14 launcher
+  languages.
 - **Experimental upstream sync — Vodka v0.9.2 (`330ec304`).** Ported the
   final public upstream tree over v0.9.1: the two-stage frame pacer and frame
   generation hitch diagnostics; native USB/Bluetooth DualSense inputs,

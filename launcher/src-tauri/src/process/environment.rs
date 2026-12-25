@@ -72,6 +72,7 @@ pub(super) const MANAGED_LEOWENYA_ENV_KEYS: &[&str] = &[
     "LEOWENYA_CACHE_DIR",
     "LEOWENYA_SHADER_REPLACE",
     "LEOWENYA_DATA_DIR",
+    "LEOWENYA_START_SLOT",
     "LEOWENYA_DLSS_PATH",
     "LEOWENYA_FSR_PATH",
     "LEOWENYA_XESS_PATH",
@@ -262,7 +263,10 @@ fn build_for_adapter(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    child.env("LEOWENYA_LOG", "info").env("NO_COLOR", "1");
+    child
+        .env("LEOWENYA_LOG", "info")
+        .env("NO_COLOR", "1")
+        .env_remove("LEOWENYA_START_SLOT");
     if kind == Kind::Profile {
         return Ok(child);
     }
@@ -322,6 +326,11 @@ fn build_for_adapter(
                 .context("Key bindings file (Settings → Launcher → Folders → Key bindings file)")?;
         }
         let data = config::data_dir(&paths.data_dir)?;
+        if kind == Kind::Play
+            && let Some(slot) = crate::save_import::selected_launch_slot(&data)
+        {
+            child.env("LEOWENYA_START_SLOT", slot);
+        }
         child.env("LEOWENYA_DATA_DIR", data);
         let bindings_file = if saved_bindings {
             Some(paths.bindings.clone())

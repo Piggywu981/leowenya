@@ -20,9 +20,10 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::{CString, c_char, c_void};
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use super::xasync::{self, AsyncBlock, E_INVALIDARG};
 use super::xgameruntime::{
@@ -71,6 +72,46 @@ pub const BLOB_NOT_FOUND: HRESULT = 0x8083_0008_u32 as i32;
 /// What one update may write in all, as documented.
 const MAX_UPDATE: usize = 16 << 20;
 static SAVES: LazyLock<Arc<order::Order>> = LazyLock::new(Arc::default);
+/// Launcher-selected start slot. Only the story slots that already existed
+/// when this process first opened the provider are hidden from enumeration;
+/// saves created during this run stay visible. Empty for normal launches.
+static LAUNCH_HIDDEN: OnceLock<HashSet<String>> = OnceLock::new();
+
+fn story_slot_name(name: &str) -> bool {
+    name.strip_prefix("SARC")
+        .is_some_and(|digits| digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn launch_hidden_from(existing: &[Summary], selected: Option<&str>) -> HashSet<String> {
+    let Some(selected) = selected.filter(|name| story_slot_name(name)) else {
+        return HashSet::new();
+    };
+    if !existing.iter().any(|entry| entry.name == selected) {
+        return HashSet::new();
+    }
+    existing
+        .iter()
+        .filter(|entry| entry.name != selected && story_slot_name(&entry.name))
+        .map(|entry| entry.name.clone())
+        .collect()
+}
+
+fn establish_launch_filter(existing: &[Summary]) {
+    if LAUNCH_HIDDEN.get().is_some() {
+        return;
+    }
+    let selected = std::env::var("LEOWENYA_START_SLOT").ok();
+    let hidden = launch_hidden_from(existing, selected.as_deref());
+    // A stale selection that is absent from this provider must not turn off
+    // filtering for the real configuration provider opened later.
+    if selected.as_deref().is_some_and(|name| existing.iter().any(|entry| entry.name == name)) {
+        let _ = LAUNCH_HIDDEN.set(hidden);
+    }
+}
+
+fn launch_hidden(name: &str) -> bool {
+    LAUNCH_HIDDEN.get().is_some_and(|hidden| hidden.contains(name))
+}
 
 fn saves_lock() -> order::Turn<'static> {
     SAVES.enter()
@@ -421,7 +462,8 @@ impl Provider {
             NO_ACCESS
         })?;
         let _saves = saves_lock();
-        summaries(&root); // converts old containers now
+        let existing = summaries(&root); // converts old containers now
+        establish_launch_filter(&existing);
         Ok(Provider { root })
     }
 
@@ -491,6 +533,11 @@ impl Update {
     /// Apply as one new version. Returning releases the turn before
     /// publishing status, which can run title code immediately.
     fn apply(&self, _turn: order::Turn<'_>) -> HRESULT {
+        // Other original slots are invisible to a launch with a selected slot.
+        // Never let the title overwrite one through a guessed container name.
+        if launch_hidden(&self.name) {
+            return NO_ACCESS;
+        }
         let mut current = match current(&self.dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -562,6 +609,33 @@ impl Update {
         }
         S_OK
     }
+}
+
+#[test]
+fn a_selected_launch_slot_hides_only_the_other_existing_story_slots() {
+    let summary = |name: &str| Summary {
+        dir: PathBuf::from(name),
+        name: name.to_owned(),
+        display: String::new(),
+        count: 1,
+        bytes: 1,
+    };
+    let existing = [
+        summary("SARC0000"),
+        summary("SARC0003"),
+        summary("SARC0015"),
+        summary("Player"),
+        summary("SettingsProfile"),
+        summary("SARC-new-during-run"),
+    ];
+    let hidden = launch_hidden_from(&existing, Some("SARC0003"));
+    assert_eq!(hidden, HashSet::from(["SARC0000".to_owned(), "SARC0015".to_owned()]));
+    assert!(!hidden.contains("SARC0003"), "the chosen slot must remain readable");
+    assert!(!hidden.contains("Player") && !hidden.contains("SettingsProfile"), "profile/configuration stays visible");
+    assert!(!hidden.contains("SARC-new-during-run"), "only a snapshot of existing siblings is hidden");
+    assert!(launch_hidden_from(&existing, None).is_empty(), "normal launch is untouched");
+    assert!(launch_hidden_from(&existing, Some("SARC0099")).is_empty(), "a stale selection falls back to a normal start");
+    assert!(launch_hidden_from(&existing, Some("Player")).is_empty(), "non-story names are never accepted");
 }
 
 #[cfg(test)]
@@ -1206,7 +1280,7 @@ fn report(root: &Path, keep: impl Fn(&str) -> bool, context: *mut c_void, callba
         let _saves = saves_lock();
         summaries(root)
             .into_iter()
-            .filter(|v| keep(&v.name))
+            .filter(|v| keep(&v.name) && !launch_hidden(&v.name))
             .map(|v| {
                 let modified = std::fs::metadata(v.dir.join(MANIFEST))
                     .and_then(|m| m.modified())
@@ -1290,7 +1364,9 @@ extern "system" fn delete_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let hr = match (get(provider), text(name)) {
-        (Some(p), Some(name)) if valid_container(&name) => delete(&p.root, &name),
+        (Some(p), Some(name)) if valid_container(&name) => {
+            if launch_hidden(&name) { S_OK } else { delete(&p.root, &name) }
+        }
         (Some(_), Some(_)) => INVALID_CONTAINER_NAME,
         _ => E_INVALIDARG,
     };

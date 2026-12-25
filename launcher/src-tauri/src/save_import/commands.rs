@@ -81,7 +81,10 @@ pub(crate) async fn restore_saves(
     backup_id: String,
 ) -> Reply<Option<String>> {
     change(state, SAVE_BUSY, move || {
-        backup::restore(&title(&data_dir)?, &backup_id)
+        let title = title(&data_dir)?;
+        let undo = backup::restore(&title, &backup_id)?;
+        super::clear_launch_slot(&title)?;
+        Ok(undo)
     })
     .await
 }

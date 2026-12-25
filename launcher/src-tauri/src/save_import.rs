@@ -485,10 +485,12 @@ pub(crate) fn slot_details(saves: &Path) -> Vec<SaveSlotDetails> {
     found.details
 }
 
-/// Make one readable story slot the only one the in-game load menu can pick,
-/// keeping a complete backup of the previous tree. Non-story configuration
-/// entries and other profiles stay in place. The swap uses the same staged,
-/// validated install and rollback path as restore/import.
+/// Put the chosen story slot into the active save set while retaining every
+/// other slot and non-story configuration. The runtime receives a one-run
+/// launch-slot hint so the game starts this progress without hiding the other
+/// saves from the launcher or removing them from disk. The previous complete
+/// tree is always backed up first, using the same staged install and rollback
+/// path as restore/import.
 fn activate_slot(data_dir: &Path, source: &SlotSource, slot: &str) -> Result<ActivatedSlot> {
     ensure!(!slot.is_empty(), "Choose a story save slot first.");
     let data_dir = crate::config::data_dir(data_dir)?;
@@ -504,19 +506,17 @@ fn activate_slot(data_dir: &Path, source: &SlotSource, slot: &str) -> Result<Act
         .with_context(|| format!("Save slot {slot} is no longer available in the selected save set."))?;
     let source_slot = &storage.root;
     ensure!(plain_dir(source_slot), "Save slot {} is not a plain folder.", source_slot.display());
+    let active_before = playable(&active);
 
     let staging = tempfile::tempdir_in(&title)?;
     let staged = staging.path().join("saves");
     copy_tree(&active, &staged).context("Copying the current save configuration")?;
     let staged_title = shown_title(&staged).context("The current saves have no readable game configuration.")?;
-    for entry in fs::read_dir(&staged_title).with_context(|| format!("Reading {}", staged_title.display()))? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if name.starts_with("SARC") && plain_dir(&entry.path()) {
-            fs::remove_dir_all(entry.path())
-                .with_context(|| format!("Replacing {}", entry.path().display()))?;
-        }
+    let staged_before = playable(&staged);
+    for (key, old) in staged_before.slots.iter().filter(|(key, _)| key.name == slot) {
+        ensure!(old.root.starts_with(&staged_title), "Unexpected save slot location for {}", key.name);
+        fs::remove_dir_all(&old.root)
+            .with_context(|| format!("Replacing {}", old.root.display()))?;
     }
     let file = source_slot
         .file_name()
@@ -526,15 +526,66 @@ fn activate_slot(data_dir: &Path, source: &SlotSource, slot: &str) -> Result<Act
     validate_staged_saves(&staged)?;
     let staged_inventory = playable(&staged);
     ensure!(
-        staged_inventory.slots.len() == 1
-            && staged_inventory.slots.keys().next().is_some_and(|key| key.name == slot),
+        staged_inventory.slots.keys().any(|key| key.name == slot),
         "The selected save slot could not be prepared for launch."
     );
+    ensure!(
+        active_before
+            .slots
+            .keys()
+            .filter(|key| key.name != slot)
+            .all(|key| staged_inventory.slots.contains_key(key)),
+        "The other save slots were not preserved while preparing the selected slot."
+    );
     let backup = backup::install(&staged, &title, Reason::Slot)?;
+    write_launch_slot(&title, Some(slot))?;
     Ok(ActivatedSlot {
         backup_id: backup.map(|entry| entry.id),
         slot: slot.to_owned(),
     })
+}
+
+const LAUNCH_SLOT_FILE: &str = "launch-slot";
+
+fn valid_launch_slot(slot: &str) -> bool {
+    slot.starts_with("SARC") && slot.len() <= 64 && slot.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Persist which story slot normal Play should start. This is launcher state,
+/// outside the save tree, and never changes save manifests or their bytes.
+fn write_launch_slot(title: &Path, slot: Option<&str>) -> Result<()> {
+    let path = title.join(LAUNCH_SLOT_FILE);
+    match slot {
+        Some(slot) => {
+            ensure!(valid_launch_slot(slot), "Invalid launch save slot");
+            let temporary = title.join(format!(".launch-slot-{}", std::process::id()));
+            fs::write(&temporary, format!("{slot}\n"))
+                .with_context(|| format!("Writing {}", temporary.display()))?;
+            if let Err(error) = fs::rename(&temporary, &path) {
+                let _ = fs::remove_file(&temporary);
+                return Err(error).with_context(|| format!("Installing {}", path.display()));
+            }
+            Ok(())
+        }
+        None => match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("Removing {}", path.display())),
+        },
+    }
+}
+
+fn clear_launch_slot(title: &Path) -> Result<()> {
+    write_launch_slot(title, None)
+}
+
+/// The selected story slot for the next Play launch, if the launcher state is
+/// present and valid. Missing or stale state means a normal unfiltered start.
+pub(crate) fn selected_launch_slot(data_dir: &Path) -> Option<String> {
+    let title = crate::config::data_dir(data_dir).ok()?.join(TITLE);
+    let raw = fs::read_to_string(title.join(LAUNCH_SLOT_FILE)).ok()?;
+    let slot = raw.trim();
+    valid_launch_slot(slot).then(|| slot.to_owned())
 }
 
 fn regular_directory(path: &Path) -> Result<bool> {
@@ -947,6 +998,7 @@ fn import_with_staging_hook(
         .map(str::to_owned)
         .unwrap_or_else(|| source.display().to_string());
     let backup = backup::install(&staged, &title, Reason::Import(name))?;
+    clear_launch_slot(&title)?;
     let note = backup.as_ref().map_or_else(String::new, |b| {
         format!(
             " Your previous Leowenya saves were kept in {}.",
@@ -1070,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn choosing_a_slot_backs_up_every_old_slot_and_makes_only_the_choice_visible() {
+    fn choosing_a_slot_keeps_every_other_slot_and_records_the_runtime_launch_hint() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("current");
         let title = data.join(TITLE);
@@ -1082,8 +1134,14 @@ mod tests {
         let activated = activate_slot(&data, &SlotSource::Current, "SARC0002").unwrap();
         assert_eq!(activated.slot, "SARC0002");
         let active = playable(&title.join("saves"));
-        assert_eq!(active.slots.len(), 1);
-        assert_eq!(active.slots.keys().next().unwrap().name, "SARC0002");
+        assert_eq!(active.slots.len(), 2);
+        assert!(active.slots.keys().any(|key| key.name == "SARC0001"));
+        assert!(active.slots.keys().any(|key| key.name == "SARC0002"));
+        assert_eq!(selected_launch_slot(&data).as_deref(), Some("SARC0002"));
+        assert_eq!(
+            fs::read(save_layout::container_dir(&title.join(PLAYED), "SARC0001").join("v1/0")).unwrap(),
+            b"first"
+        );
         assert_eq!(
             fs::read(save_layout::container_dir(&title.join(PLAYED), "SARC0002").join("v1/0")).unwrap(),
             b"second"
@@ -1110,15 +1168,25 @@ mod tests {
         )
         .unwrap();
         let active = playable(&title.join("saves"));
-        assert_eq!(active.slots.len(), 1);
-        assert_eq!(active.slots.keys().next().unwrap().name, "SARC0001");
+        assert_eq!(active.slots.len(), 2);
+        assert!(active.slots.keys().any(|key| key.name == "SARC0001"));
+        assert!(active.slots.keys().any(|key| key.name == "SARC0002"));
+        assert_eq!(selected_launch_slot(&data).as_deref(), Some("SARC0001"));
         assert_eq!(
             fs::read(save_layout::container_dir(&title.join(PLAYED), "SARC0001").join("v1/0")).unwrap(),
             b"first"
         );
+        assert_eq!(
+            fs::read(save_layout::container_dir(&title.join(PLAYED), "SARC0002").join("v1/0")).unwrap(),
+            b"second"
+        );
         let second_backup = backup::lookup(&title, &from_backup.backup_id.unwrap()).unwrap();
-        assert_eq!(playable(&second_backup.path).slots.keys().next().unwrap().name, "SARC0002");
+        let second_saved = playable(&second_backup.path);
+        assert_eq!(second_saved.slots.len(), 2);
+        assert!(second_saved.slots.keys().any(|key| key.name == "SARC0002"));
         assert_eq!(source_slot_details(&data, &SlotSource::Backup { id: backup_id }).unwrap().len(), 2);
+        clear_launch_slot(&title).unwrap();
+        assert_eq!(selected_launch_slot(&data), None);
     }
 
     #[test]
@@ -1159,6 +1227,7 @@ mod tests {
         }
         assert_eq!(backup::list(&data.join(TITLE)).unwrap().len(), 0);
         assert_eq!(playable(&data.join(TITLE).join("saves")).slots.len(), 1);
+        assert_eq!(selected_launch_slot(&data), None);
         assert_eq!(other_game.join(save_layout::container_dir(&other_game, "SARC0009").file_name().unwrap()).exists(), true);
 
         let activated = activate_slot(
@@ -1169,7 +1238,14 @@ mod tests {
         .unwrap();
         assert!(activated.backup_id.is_some());
         let active = playable(&data.join(TITLE).join("saves"));
-        assert_eq!(active.slots.keys().next().unwrap().name, "SARC0009");
+        assert_eq!(active.slots.len(), 2);
+        assert!(active.slots.keys().any(|key| key.name == "SARC0001"));
+        assert!(active.slots.keys().any(|key| key.name == "SARC0009"));
+        assert_eq!(selected_launch_slot(&data).as_deref(), Some("SARC0009"));
+        assert_eq!(
+            fs::read(save_layout::container_dir(&data.join(TITLE).join(PLAYED), "SARC0001").join("v1/0")).unwrap(),
+            b"current"
+        );
         assert_eq!(
             fs::read(save_layout::container_dir(&data.join(TITLE).join(PLAYED), "SARC0009").join("v3/0")).unwrap(),
             b"other progress"

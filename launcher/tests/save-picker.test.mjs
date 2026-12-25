@@ -565,18 +565,19 @@ test('launching a chosen slot confirms first, backs up through IPC, and only the
   // The activation is ahead of any inventory refresh it triggers.
   assert.equal(s.requests[afterConfirm - 1].command, 'activate_save_slot')
   assert.ok(s.requests.slice(afterConfirm).some(item => item.command === 'find_saves'))
-  // The chosen backup is reopened automatically after refresh, so both the
-  // backup row and the exact slot card remain visibly marked.
+  // The chosen backup is reopened automatically after refresh, so the exact
+  // slot card remains visible and marked without highlighting the archive.
   const reopened = s.requests.filter(item => item.command === 'list_save_slots').at(-1)
   assert.deepEqual(JSON.parse(JSON.stringify(reopened.args)), { dataDir: 'A', source: { kind: 'backup', id: 'b1' } })
   reopened.resolve([{ slot: 'SARC0001', savedAt: 90, nodeName: 'Checkpoint', autosave: false, storyProgress: 42, overallProgress: 35 }])
   await tick()
-  assert.match(s.html, /class="runtime-row save-set-selected" data-backup-row="b1" data-selected="true"/)
+  assert.match(s.html, /class="runtime-row" data-backup-row="b1"/)
   assert.match(s.html, /class="save-slot save-slot-selected" data-slot="SARC0001" data-selected="true"/)
-  assert.equal(s.html.match(/class="save-selected-badge"/g)?.length, 2, 'one badge on the archive row and one on the selected slot')
+  assert.equal(s.html.match(/class="save-selected-badge"/g)?.length, 1, 'only the selected slot carries a badge')
+  assert.doesNotMatch(s.html, /save-set-selected|data-selected="true"[^>]*data-backup-row/)
 })
 
-test('a persisted selection highlights only its own archive and slot after reopening the launcher', () => {
+test('a persisted selection highlights only the slot card after reopening the launcher', () => {
   const current = fixture()
   const currentSlots = [
     { slot: 'SARC0001', savedAt: 80, nodeName: 'Old checkpoints', autosave: false, storyProgress: 20, overallProgress: 13 },
@@ -587,11 +588,11 @@ test('a persisted selection highlights only its own archive and slot after reope
   }
   current.localStorage.setItem('leowenya-selected-save-slot', JSON.stringify({ dataDir: 'a', source: { kind: 'current' }, slot: 'SARC0003' }))
   current.renderPane()
-  assert.match(current.html, /class="save-current save-set-selected" data-selected="true"/)
+  assert.match(current.html, /class="save-current" aria-labelledby="saves-heading"/)
   assert.match(current.html, /class="save-slot save-slot-selected" data-slot="SARC0003" data-selected="true"/)
   assert.match(current.html, /class="save-slot" data-slot="SARC0001" data-selected="false"/)
   assert.equal(current.html.match(/save-slot-selected/g)?.length, 1)
-  assert.equal(current.html.match(/class="save-selected-badge"/g)?.length, 2)
+  assert.equal(current.html.match(/class="save-selected-badge"/g)?.length, 1)
 
   const folder = fixture()
   folder.localStorage.setItem('leowenya-selected-save-slot', JSON.stringify({
@@ -607,11 +608,12 @@ test('a persisted selection highlights only its own archive and slot after reope
   }
   folder.saveSources = [victory, larp]
   folder.renderPane()
-  assert.match(folder.html, /class="runtime-row save-source save-set-selected" data-selected="true"[\s\S]*?Victory \(AppData\)[\s\S]*?class="save-selected-badge">Selected/)
+  assert.match(folder.html, /class="runtime-row save-source"[\s\S]*?Victory \(AppData\)/)
   assert.match(folder.html, /data-source="C:\\Users\\Player\\AppData\\Local\\victory\\data"[^>]*>Launch with this slot/)
-  assert.match(folder.html, /class="runtime-row save-source" data-selected="false"[\s\S]*?LARP \(AppData\)/)
+  assert.match(folder.html, /class="runtime-row save-source"[\s\S]*?LARP \(AppData\)/)
   assert.equal(folder.html.match(/save-slot-selected/g)?.length, 1, 'same SARC id in another archive is not selected')
-  assert.equal(folder.html.match(/class="save-selected-badge"/g)?.length, 2)
+  assert.equal(folder.html.match(/class="save-selected-badge"/g)?.length, 1)
+  assert.doesNotMatch(folder.html, /save-set-selected/, 'archive rows and current header are not highlighted')
 })
 
 test('inline discovery failure replaces only the startup save notice and offers data folder repair', async () => {

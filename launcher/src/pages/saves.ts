@@ -184,15 +184,12 @@ function saveReason(reason: string): string {
   return version ? t('Before update to {0}', version[1]) : reason
 }
 
-function backupRow(backup: SaveBackup, destination: string, disabled: string, selected = false): string {
+function backupRow(backup: SaveBackup, destination: string, disabled: string): string {
   const date = saveDate(backup.created)
   const attrs = `data-backup="${esc(backup.id)}" data-destination="${esc(destination)}"`
-  return `<article class="runtime-row${selected ? ' save-set-selected' : ''}" data-backup-row="${esc(backup.id)}" data-selected="${selected}">
+  return `<article class="runtime-row" data-backup-row="${esc(backup.id)}">
     <div class="runtime-info">
-      <div class="runtime-title-line">
-        <h3 class="runtime-title">${esc(saveReason(backup.reason))}</h3>
-        ${selected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
-      </div>
+      <h3 class="runtime-title">${esc(saveReason(backup.reason))}</h3>
       <p class="runtime-detail">${esc([date, slotCount(backup.slots)].join(listSeparator()))}</p>
     </div>
     <div class="runtime-actions" role="group" aria-label="${esc(date)}">
@@ -283,18 +280,15 @@ function renderSaves(): string {
   const lost = current && !current.slots ? backups?.find(b => b.readable) : undefined
   const currentLaunch = slotLaunchAttrs(dataDir, { kind: 'current' }, disabled)
   const currentSource: SlotSource = { kind: 'current' }
-  const currentSelected = isSelectedSet(dataDir, currentSource)
   const slotRows = (current?.slotDetails ?? []).map(slot => saveSlotRow(slot, currentLaunch, isSelectedSlot(dataDir, currentSource, slot.slot))).join('')
   const rows = sources.map((src, index) => {
     const older = !!(current?.newest && src.newest && src.newest < current.newest)
     const result = state.setupResults['saves:' + JSON.stringify([dataDir, src.dataDir])]
     const attrs = `data-source="${esc(src.dataDir)}" ${destination}${disabled}`
-    const selected = isSelectedSet(dataDir, { kind: 'folder', dataDir: src.dataDir })
-    return `<article class="runtime-row save-source${selected ? ' save-set-selected' : ''}" data-selected="${selected}">
+    return `<article class="runtime-row save-source">
       <div class="runtime-info">
         <div class="runtime-title-line">
           <h3 class="runtime-title">${tx(src.label)}</h3>
-          ${selected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
         </div>
         <p class="runtime-detail">${src.slots ? esc(slotCount(src.slots)) : src.checked ? tx('No story saves yet.') : tx('Not checked: this folder is on a network or removable drive.')}</p>
         <bdi dir="ltr" class="runtime-detail save-path">${esc(src.dataDir)}</bdi>
@@ -321,14 +315,11 @@ function renderSaves(): string {
     : state.setupBusy === 'saves-restore' ? tx('Restoring saves…')
     : state.setupBusy === 'saves-launch' ? tx('Preparing the selected save slot…') : ''
   return `
-    <section class="save-current${currentSelected ? ' save-set-selected' : ''}" data-selected="${currentSelected}" aria-labelledby="saves-heading">
+    <section class="save-current" aria-labelledby="saves-heading">
       <div class="page-head">
         <div>
-          <div class="save-title-line">
-            <h1 id="saves-heading" tabindex="-1">${overview?.currentError ? tx('Current saves') : !current ? tx('Loading saves…')
-              : !current.slots ? tx('No story saves yet.') : current.slots === 1 ? tx('1 save slot') : tx('{0} save slots', current.slots)}</h1>
-            ${currentSelected ? `<span class="save-selected-badge">${tx('Selected')}</span>` : ''}
-          </div>
+          <h1 id="saves-heading" tabindex="-1">${overview?.currentError ? tx('Current saves') : !current ? tx('Loading saves…')
+            : !current.slots ? tx('No story saves yet.') : current.slots === 1 ? tx('1 save slot') : tx('{0} save slots', current.slots)}</h1>
           ${overview?.currentError ? saveError(overview.currentError)
             : current?.slots ? `<p>${tx('Newest save {0}', saveDate(current.newest))}${current.label ? ` · <bdi>${esc(current.label)}</bdi>` : ''}</p>` : ''}
           <p class="runtime-detail" id="total-playtime" hidden></p>
@@ -353,7 +344,7 @@ function renderSaves(): string {
     <div class="page-cols${inlineSourceCards ? ' save-source-cards' : ''}">
     <section class="page-main" aria-labelledby="save-backups-heading">
       <div class="card-head"><h2 class="card-title" id="save-backups-heading">${tx('Backups')}</h2></div>
-      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled, isSelectedSet(dataDir, { kind: 'backup', id: b.id })) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')
+      ${backups?.length ? backups.map(b => backupRow(b, dataDir, disabled) + expandedSlots(dataDir, { kind: 'backup', id: b.id }, disabled)).join('')
         : overview?.backupsError ? saveError(overview.backupsError)
         : `<p class="save-empty">${backups ? tx('No backups yet.') : tx('Loading backups…')}</p>`}
     </section>

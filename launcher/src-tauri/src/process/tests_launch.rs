@@ -222,6 +222,25 @@ fn set_frame_generation(cfg: &Config, generator: &str, multiplier: &str) {
 }
 
 #[test]
+fn play_forwards_only_a_valid_selected_slot_and_shader_preparation_never_gets_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cfg = shader_config(root);
+    let normal = prepare_command(&cfg, root, Kind::Play).unwrap();
+    assert!(child_env(&normal, "LEOWENYA_START_SLOT").is_none());
+    let state = cfg.paths.data_dir.join(crate::save_import::TITLE);
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("launch-slot"), b"SARC0003\n").unwrap();
+    let selected = prepare_command(&cfg, root, Kind::Play).unwrap();
+    assert_eq!(child_env(&selected, "LEOWENYA_START_SLOT"), Some(std::ffi::OsStr::new("SARC0003")));
+    let shaders = prepare_command(&cfg, root, Kind::Shaders).unwrap();
+    assert!(child_env(&shaders, "LEOWENYA_START_SLOT").is_none());
+    fs::write(state.join("launch-slot"), b"../../not-a-slot\n").unwrap();
+    let invalid = prepare_command(&cfg, root, Kind::Play).unwrap();
+    assert!(child_env(&invalid, "LEOWENYA_START_SLOT").is_none());
+}
+
+#[test]
 fn shader_preparation_forwards_the_profile_without_creating_it() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
