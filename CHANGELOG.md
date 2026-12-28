@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.2.7-alpha.2 - 2026-12-28
+
+> **Alpha test build — continued-streaming integration.** Still an experiment;
+> the stable channel remains v0.2.6. Includes everything from alpha.1 below.
+
+Four fixes were read from the **official Vodka Continued source on GTA Hub /
+CodeFloe**, never taken from the fake website or an unofficial binary upload.
+They are adapted to Leowenya's renamed crates and environment variables; no
+binaries from that project are bundled or executed.
+
+- **Keep the title's graphics heap on the card when VRAM is tight**
+  (`d4c75ba`, ClemEsBot1, from Baphomet's Darner work, GPL-3.0-or-later).
+  The title's graphics heap (about 174 MB) contains data every frame reads.
+  On a nearly full card Windows could move it to system memory while giving a
+  different allocation high residency, and leave it there. On native NVIDIA,
+  Leowenya now requests high residency for this heap too, provided the alias
+  pool residency policy is enabled. The log line `class="TitleHeap"
+  requested="high" applied=true` confirms the API accepted it.
+  `LEOWENYA_RESIDENCY_TITLE_HEAP=0` restores the previous default for an A/B.
+  This targets slow every-frame access after VRAM pressure, not a claim to
+  create capacity or replace Frame Generation.
+- **Order DLSS frame-generation work behind outstanding async compute**
+  (`a41228f`, xicvz, GPL-3.0-or-later). Frame-generation lists that read the
+  title's presented picture now use Leowenya's existing
+  `run_own_over_picture` submission path; overlay-only lists keep the ordinary
+  path. This closes a cross-queue ordering gap when async compute is active.
+  The previously recorded Leowenya settings had async compute off, so this is
+  protective integration rather than an expected win on that configuration.
+- **Stop missing-mip probes at the first gap in the streaming estimate**
+  (`3437750`, Ibn_razzi, GPL-3.0-or-later). The filled-level check only needs
+  to know whether every 64 KiB sampled block is present. It now returns as
+  soon as one is missing instead of querying all remaining blocks merely to
+  reject the same mip. Diagnostic builds still count all missing bytes, and
+  `mapped_bytes` retains its exact meaning for other callers. This reduces
+  CPU/kernel probe work while texture levels are still arriving; it does not
+  change which bytes are uploaded or the completeness criterion.
+- **Stop tail trimming at the cap without scanning further live blocks**
+  (`690d558`, Ibn_razzi, GPL-3.0-or-later). Once enough committed tail pages
+  have been staged for decommit, pager trimming exits before the filter seeks
+  another candidate. No policy, page count or decommit amount changes.
+
+GPU tests: 2802 passed, 85 ignored, including the new graphics-heap switch and
+sparse-block tests. Like alpha.1, this has not yet been road-tested; the
+official continued releases themselves warn that most hardware and settings
+were tested only automatically. Do not treat ported fixes as proven for every
+8 GB laptop or as a complete solution to disappearing traffic and pedestrians.
+
 ## 0.2.7-alpha.1 - 2026-12-26
 
 > **Alpha test build — driving / streaming experiment.** This build is for

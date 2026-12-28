@@ -783,7 +783,7 @@ impl Hosted {
     }
 
     /// A read of `shape`'s levels at `address` for a copy into it found
-    /// `missing` bytes of them not there: the first level from which all
+    /// missing blocks when `missing` is nonzero: the first level from which all
     /// were there is noted ([`complete_from`]). Returns the level noted
     /// before.
     fn read_for_copy(&self, address: u64, shape: &Shape, missing: u64) -> u32 {
@@ -2431,9 +2431,9 @@ enum Reader {
 /// `f` with `size` bytes from `address` of which only the pieces `runs`
 /// (offset, length) are read from title memory (pages not there read as
 /// zeros; counted by `reader`); the bytes between them are whatever this
-/// thread's buffer held, and nothing may look at them. Also returns, in
-/// diagnostics builds, the bytes of the runs that were not there (by
-/// 64 KiB block, `crate::texture::mapped_bytes`; 0 in other builds).
+/// thread's buffer held, and nothing may look at them. Diagnostics count
+/// missing bytes by 64 KiB block. Otherwise only report whether any are
+/// missing for filled-level selection (0 or 1, always 0 when disabled).
 fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, f: impl FnOnce(&[u8]) -> R) -> (R, u64) {
     READ.with(|read| {
         let mut read = read.borrow_mut();
@@ -2448,8 +2448,10 @@ fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, 
             let from = address + at as u64;
             if !crate::host::read_title(from as *const u8, piece) {
                 add(UNREADABLE + reader as usize, 1);
-                if cfg!(feature = "diagnostics") || filled_on() {
+                if cfg!(feature = "diagnostics") {
                     missing += (len as u64).saturating_sub(crate::texture::mapped_bytes(from as *const u8, len));
+                } else if missing == 0 && filled_on() {
+                    missing = u64::from(!crate::texture::blocks_present(from as *const u8, len));
                 }
                 // The piecewise copy skips what is not there: zeros first,
                 // not the bytes of an earlier read of this thread's.
@@ -2492,13 +2494,13 @@ fn not_there(r: &Registry, entry: (u64, u64), shape: &Shape, missing: u64, at_dr
 
 /// The first title level of `shape` from which every level's
 /// bytes at `address` are there now (by 64 KiB block,
-/// `crate::texture::mapped_bytes`), the levels from `l` on being the pieces
+/// `crate::texture::blocks_present`), the levels from `l` on being the pieces
 /// [`runs`] gives for `l` (the smaller levels first in each slice). Where
 /// the layout's slices are not the title's (3D, thick), all or nothing.
 /// `NONE_THERE`: not even the smallest level.
 fn complete_from(address: u64, shape: &Shape) -> u32 {
     first_complete(shape, |at, len| {
-        crate::texture::mapped_bytes((address + at) as *const u8, len as usize) >= len
+        crate::texture::blocks_present((address + at) as *const u8, len as usize)
     })
 }
 

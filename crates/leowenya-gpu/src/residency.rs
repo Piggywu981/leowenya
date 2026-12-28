@@ -109,6 +109,22 @@ pub(crate) fn heap_priority(device: &ID3D12Device, heap: &ID3D12Heap, active: bo
     priority(device, heap, name, heap_class(active), first);
 }
 
+/// The card's copy of the title's graphics heap (`crate::shadow`, some 174 MB):
+/// every frame's shaders read it, but at the default priority Windows moved it to
+/// the PC's memory when a nearly full card had to take a new heap at HIGH, and it
+/// stayed there. After Darner pull request 1180 by Baphomet (GPL-3.0-or-later),
+/// via Vodka Continued v1.1.0 / ClemEsBot1 commit d4c75ba.
+/// `LEOWENYA_RESIDENCY_TITLE_HEAP=0` leaves it at the default.
+pub(crate) fn title_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    let on = title_heap_wanted(priority_enabled(), crate::enabled_by_default("LEOWENYA_RESIDENCY_TITLE_HEAP"));
+    priority(device, heap, "TitleHeap", on.then_some(D3D12_RESIDENCY_PRIORITY_HIGH), &FIRST);
+}
+
+fn title_heap_wanted(all: bool, own: bool) -> bool {
+    all && own
+}
+
 fn prioritize_committed(budget: Option<u64>, sharing: impl FnOnce() -> bool) -> bool {
     budget.is_some_and(|b| b != 0) && !sharing()
 }
@@ -403,6 +419,13 @@ mod tests {
             assert!(prioritize_committed(Some(budget), || false));
             assert!(!prioritize_committed(Some(budget), || true));
         }
+    }
+
+    #[test]
+    fn either_switch_leaves_the_title_heap_at_the_default() {
+        assert!(title_heap_wanted(true, true));
+        assert!(!title_heap_wanted(true, false));
+        assert!(!title_heap_wanted(false, true));
     }
 
     #[test]
