@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.7-alpha.4 - 2026-12-29
+
+> **Alpha test build.** Stable remains v0.2.6. Automatic translator sizing
+> from alpha.3 is unchanged. This batch adds one memory-pressure technique
+> from the official Vodka Continued source and corrects one of our earlier
+> ports using newer Larp More Better evidence. Neither has been road-tested
+> in Leowenya yet.
+
+- **Empty pages in the title's heaps can leave RAM when the PC is short**
+  (Vodka Continued `dea345e`, ClemEsBot1, GPL-3.0-or-later). Below 6 GiB of
+  free physical RAM, an idle-priority thread walks the title's committed
+  heaps in small steps and identifies 64 KiB blocks whose resident pages are
+  all zeros. It takes those pages out of the process working set with
+  `VirtualUnlock` on memory that is not locked. Their bytes, contents and
+  commit are not discarded or changed; the next access brings them back.
+  Blocks that return twice are treated as in use and left alone. Walking
+  pauses while pipelines are bulk-building and stops once RAM recovers to
+  8 GiB. The upstream session found about 2.4 GB of zero-only title heap
+  pages; the author tested the mechanism on small allocations, not yet on a
+  road session, so benefit here is a hypothesis. Read-back and shared
+  host-memory heaps also start at 32 MiB instead of the previous larger
+  automatic allocation, because continued measured two write-back heaps
+  staying at least 95% zeros. `LEOWENYA_TRIM_EMPTY_PAGES=0` disables the
+  walker. The PC-memory summary reports `let_go_empty_mb`.
+- **Title graphics-heap HIGH residency is now limited to large cards.**
+  Continued measured the ~174 MB title-heap priority on a 12 GB card. Larp
+  More Better v0.9.0 reports that Windows residency priority below 10 GiB
+  lowered frame rate and leaves it off there. Our alpha.2/alpha.3 ports
+  enabled it on this 8 GB laptop too; that was not supported by evidence.
+  Alpha.4 enables it only when the sampled DXGI budget is at least 10 GiB.
+  The recorded 7123 MiB budget therefore leaves this heap at default. This
+  correction is a precaution supported by the other project's result, not a
+  claim that it alone explains our alpha.2 regression.
+
+GPU tests: 2805 passed, 85 ignored. The first start of the new executable
+still rebuilds its own warm manifest once; alpha.3's cache is left intact for
+rollback. No stable release is being promoted from this experiment.
+
 ## 0.2.7-alpha.3 - 2026-12-29
 
 > **Alpha test build.** Stable remains v0.2.6. This build replaces alpha.2's
