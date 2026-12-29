@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.7-alpha.3 - 2026-12-29
+
+> **Alpha test build.** Stable remains v0.2.6. This build replaces alpha.2's
+> fixed higher translator budget with automatic sizing.
+
+- **Deferred-list translators: restore automatic selection.** With
+  `LEOWENYA_THIN_THREADS` unset (or `0`), the worker count is again chosen by
+  the v0.2.6 processor-size rules. On the tested 24-logical-processor Core
+  Ultra 9 275HX this automatically selects **8** translators. Alpha.1 and
+  alpha.2 raised the large-CPU cap to 12; that experiment is withdrawn.
+  The automatic rule is not a blanket eight for every machine: it chooses by
+  logical and physical processors, while explicit
+  `LEOWENYA_THIN_THREADS=N` still overrides it. Affinity, streaming boost and
+  yield tests are restored to their original expectations.
+  Live alpha.2 A/B: 12 threads averaged 34.89 FPS across 888 gameplay samples
+  and recorded 3.59 hitches/min (0.559/min over 100 ms); the same executable
+  restarted with 8 translators averaged 35.72 FPS across 4063 samples and
+  recorded 2.66 hitches/min (0.267/min over 100 ms). These were different
+  routes and durations, so the figures justify withdrawing 12, not claiming
+  alpha is a proven overall win over stable.
+- **Other alpha experiments are still present.** This alpha.3 package keeps
+  the alpha.2 continued-derived memory/streaming ports and the alpha.1
+  FgReserve-only gentler thinning policy; only the translator default is
+  restored here, as requested. The first launch of a new executable rebuilds
+  its host-pipeline warm manifest once; alpha.2's completed cache does not
+  transfer to alpha.3's different executable hash. Alpha.3 has not been
+  road-tested yet.
+
 ## 0.2.7-alpha.2 - 2026-12-28
 
 > **Alpha test build — continued-streaming integration.** Still an experiment;
