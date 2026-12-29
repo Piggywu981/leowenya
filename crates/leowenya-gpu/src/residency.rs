@@ -117,12 +117,23 @@ pub(crate) fn heap_priority(device: &ID3D12Device, heap: &ID3D12Heap, active: bo
 /// `LEOWENYA_RESIDENCY_TITLE_HEAP=0` leaves it at the default.
 pub(crate) fn title_heap(device: &ID3D12Device, heap: &ID3D12Heap) {
     static FIRST: std::sync::Once = std::sync::Once::new();
-    let on = title_heap_wanted(priority_enabled(), crate::enabled_by_default("LEOWENYA_RESIDENCY_TITLE_HEAP"));
+    let large_card = crate::cardmem::figures().is_some_and(|f| f.budget >= TITLE_HEAP_PRIORITY_UNDER);
+    let on = title_heap_wanted(
+        priority_enabled(),
+        crate::enabled_by_default("LEOWENYA_RESIDENCY_TITLE_HEAP"),
+        large_card,
+    );
     priority(device, heap, "TitleHeap", on.then_some(D3D12_RESIDENCY_PRIORITY_HIGH), &FIRST);
 }
 
-fn title_heap_wanted(all: bool, own: bool) -> bool {
-    all && own
+/// Continued measured its title-heap priority on a 12 GB card. Larp More
+/// Better v0.9.0 independently reports that Windows residency priority below
+/// 10 GiB lowered frame rate, and leaves it off there. Keep this experiment to
+/// large cards until an 8 GB A/B proves otherwise.
+const TITLE_HEAP_PRIORITY_UNDER: u64 = 10 << 30;
+
+fn title_heap_wanted(all: bool, own: bool, large_card: bool) -> bool {
+    all && own && large_card
 }
 
 fn prioritize_committed(budget: Option<u64>, sharing: impl FnOnce() -> bool) -> bool {
@@ -423,9 +434,15 @@ mod tests {
 
     #[test]
     fn either_switch_leaves_the_title_heap_at_the_default() {
-        assert!(title_heap_wanted(true, true));
-        assert!(!title_heap_wanted(true, false));
-        assert!(!title_heap_wanted(false, true));
+        assert!(title_heap_wanted(true, true, true));
+        assert!(!title_heap_wanted(true, false, true));
+        assert!(!title_heap_wanted(false, true, true));
+        assert!(!title_heap_wanted(true, true, false));
+
+        // The recorded 8 GB laptop reports a 7123 MiB budget; a 12 GB card
+        // in the continued benchmark sits above 10 GiB.
+        assert!((7123u64 << 20) < TITLE_HEAP_PRIORITY_UNDER);
+        assert!((10_770u64 << 20) > TITLE_HEAP_PRIORITY_UNDER);
     }
 
     #[test]
